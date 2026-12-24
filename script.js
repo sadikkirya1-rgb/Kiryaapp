@@ -5,6 +5,12 @@ import { computeCartSummary, formatCurrency } from './modules/cartHelpers.js';
 import { initializeFirebase } from './modules/firebase.js';
 import { ugandaDeliveryLocationOptions, ugandaRegionalOffers, ugandaRegionalCustomers, ugandaRegionalRiders, ugandaRegionalMerchants, ugandaMbaleDemoVendors, ugandaRegionalTransactions, ugandaCategoryOffers, ugandaCategoryMerchants, ugandaCategoryTransactions } from './modules/ugandaDemoData.js';
 
+if (window.top === window) {
+    import('./modules/pwa.js').catch(error => {
+        console.error('Unable to initialize the Ingofood install/update features.', error);
+    });
+}
+
 initializeFirebase().catch(error => {
     console.error('Firebase initialization failed; the app will continue without Analytics.', error);
 });

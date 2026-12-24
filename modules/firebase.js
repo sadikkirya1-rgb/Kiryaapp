@@ -9,10 +9,21 @@ const firebaseConfig = {
 };
 
 const firebaseSdkUrl = 'https://www.gstatic.com/firebasejs/11.10.0';
+let firebaseAppPromise;
+
+export function getFirebaseApp() {
+    if (!firebaseAppPromise) {
+        firebaseAppPromise = import(`${firebaseSdkUrl}/firebase-app.js`).then(firebaseAppSdk => {
+            return firebaseAppSdk.getApps().length
+                ? firebaseAppSdk.getApp()
+                : firebaseAppSdk.initializeApp(firebaseConfig);
+        });
+    }
+    return firebaseAppPromise;
+}
 
 export async function initializeFirebase() {
-    const { initializeApp } = await import(`${firebaseSdkUrl}/firebase-app.js`);
-    const app = initializeApp(firebaseConfig);
+    const app = await getFirebaseApp();
     const analyticsSdk = await import(`${firebaseSdkUrl}/firebase-analytics.js`);
 
     if (!await analyticsSdk.isSupported()) {
@@ -23,3 +34,5 @@ export async function initializeFirebase() {
     const analytics = analyticsSdk.getAnalytics(app);
     analyticsSdk.setUserProperties(analytics, { site: 'ingofood' });
 }
+
+export { firebaseSdkUrl };
