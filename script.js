@@ -1180,7 +1180,8 @@ function populateSearchAllItems() {
             items: [
                 { name: "Double Cheese Burger", price: 25.00, emoji: "🍔", image: "assets/merchant-burger.jpg", res: "Burger King" },
                 { name: "Pepperoni Pizza", price: 45.00, emoji: "🍕", image: "assets/merchant-pizza.jpg", res: "Pizza Hut" },
-                { name: "Spicy Chicken Wings", price: 30.00, emoji: "🍗", image: "assets/merchant-wings.jpg", res: "KFC" }
+                { name: "Spicy Chicken Wings", price: 30.00, emoji: "🍗", image: "assets/merchant-wings.jpg", res: "KFC" },
+                { name: "Chicken Biryani", price: 32.00, emoji: "🍛", image: "assets/trending-chicken-biryani.jpg", res: "Biryani House" }
             ]
         },
         {
@@ -1188,7 +1189,8 @@ function populateSearchAllItems() {
             items: [
                 { name: "Caesar Salad", price: 22.00, emoji: "🥗", image: "assets/healthy-caesar-salad.jpg", res: "Healthy Bites" },
                 { name: "Grilled Chicken", price: 35.00, emoji: "🍖", image: "assets/healthy-grilled-chicken.jpg", res: "Grill House" },
-                { name: "Fresh Fruit Bowl", price: 15.00, emoji: "🍇", image: "assets/healthy-fruit-bowl.jpg", res: "Fresh & Co" }
+                { name: "Fresh Fruit Bowl", price: 15.00, emoji: "🍇", image: "assets/healthy-fruit-bowl.jpg", res: "Fresh & Co" },
+                { name: "Garden Veggie Salad", price: 18.00, emoji: "🥬", image: "assets/healthy-garden-salad.jpg", res: "Healthy Bites" }
             ]
         },
         {
@@ -1196,7 +1198,8 @@ function populateSearchAllItems() {
             items: [
                 { name: "Choco Glazed Donut", price: 8.00, emoji: "🍩", image: "assets/sweet-choco-donut.jpg", res: "Dunkin" },
                 { name: "Strawberry Cheesecake", price: 18.00, emoji: "🍰", image: "assets/sweet-strawberry-cheesecake.jpg", res: "Bakery One" },
-                { name: "Vanilla Ice Cream", price: 10.00, emoji: "🍦", image: "assets/sweet-vanilla-ice-cream.jpg", res: "Cold Stone" }
+                { name: "Vanilla Ice Cream", price: 10.00, emoji: "🍦", image: "assets/sweet-vanilla-ice-cream.jpg", res: "Cold Stone" },
+                { name: "Vanilla Cupcakes", price: 12.00, emoji: "🧁", image: "assets/sweet-vanilla-cupcakes.jpg", res: "Bakery One" }
             ]
         }
     ];
