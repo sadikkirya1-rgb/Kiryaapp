@@ -3,6 +3,7 @@ const INSTALL_DISMISS_DURATION = 7 * 24 * 60 * 60 * 1000;
 const PUSH_DISMISS_KEY = 'ingofoodPushDismissedUntil';
 const PUSH_DISABLED_KEY = 'ingofoodPushDisabled';
 const PUSH_PREFERENCES_KEY = 'ingofoodPushPreferences';
+const PUSH_WELCOME_SHOWN_KEY = 'ingofoodPushWelcomeShown';
 let deferredInstallPrompt = null;
 let installInstructionsShown = false;
 
@@ -126,6 +127,23 @@ function savePushPreferences(preferences) {
     }
 }
 
+function wasPushWelcomeShown() {
+    try {
+        return localStorage.getItem(PUSH_WELCOME_SHOWN_KEY) === 'true';
+    } catch (error) {
+        console.warn('Unable to read the notification welcome state.', error);
+        return false;
+    }
+}
+
+function savePushWelcomeShown() {
+    try {
+        localStorage.setItem(PUSH_WELCOME_SHOWN_KEY, 'true');
+    } catch (error) {
+        console.warn('Unable to save the notification welcome state.', error);
+    }
+}
+
 function showPushPrompt(force = false) {
     if (!('Notification' in window) || !('PushManager' in window)) return;
     if (Notification.permission === 'denied' || (!force && wasPushPromptDismissed())) return;
@@ -163,10 +181,17 @@ let savedPushPreferences = (() => {
 
 if (savedPushPreferences?.appUpdates === true && savedPushPreferences?.marketing === true &&
     typeof Notification !== 'undefined' && Notification.permission === 'granted') {
-    import('./firebase-push.js').then(({ enablePushNotifications }) => {
-        return enablePushNotifications(savedPushPreferences);
+    import('./firebase-push.js').then(async ({ enablePushNotifications, showWelcomeNotification }) => {
+        if (!wasPushWelcomeShown()) {
+            await showWelcomeNotification();
+            savePushWelcomeShown();
+        }
+        await enablePushNotifications(savedPushPreferences);
     }).catch(error => {
         console.error('Unable to refresh the Ingofood push subscription.', error);
+        pushCard.querySelector('.pwa-push-status').textContent =
+            `Push setup failed: ${error.message}`;
+        pushCard.hidden = false;
     });
     pushCard.hidden = true;
 } else {
@@ -189,6 +214,7 @@ pushCard.querySelector('.pwa-push-enable').addEventListener('click', async event
         appUpdates: true,
         marketing: true
     };
+    let welcomeNotificationShown = wasPushWelcomeShown();
 
     button.disabled = true;
     status.textContent = 'Requesting permission…';
@@ -202,7 +228,12 @@ pushCard.querySelector('.pwa-push-enable').addEventListener('click', async event
             return;
         }
 
-        const { enablePushNotifications } = await import('./firebase-push.js');
+        const { enablePushNotifications, showWelcomeNotification } = await import('./firebase-push.js');
+        if (!welcomeNotificationShown) {
+            await showWelcomeNotification();
+            welcomeNotificationShown = true;
+            savePushWelcomeShown();
+        }
         await enablePushNotifications(preferences);
         savePushPreferences(preferences);
         savedPushPreferences = preferences;
@@ -210,7 +241,9 @@ pushCard.querySelector('.pwa-push-enable').addEventListener('click', async event
         pushCard.hidden = true;
     } catch (error) {
         console.error('Unable to enable Ingofood notifications.', error);
-        status.textContent = 'Could not enable notifications. Check your connection and try again.';
+        status.textContent = welcomeNotificationShown
+            ? `Welcome notification shown, but push setup failed: ${error.message}`
+            : `Could not show the welcome notification: ${error.message}`;
     } finally {
         button.disabled = false;
     }
@@ -235,7 +268,7 @@ if ('serviceWorker' in navigator) {
         hadController = true;
     });
 
-    window.addEventListener('load', async () => {
+    const registerServiceWorker = async () => {
         try {
             const registration = await navigator.serviceWorker.register('/service-worker.js', {
                 scope: '/',
@@ -250,5 +283,7 @@ if ('serviceWorker' in navigator) {
         } catch (error) {
             console.error('Unable to register the Ingofood service worker.', error);
         }
-    }, { once: true });
+    };
+
+    registerServiceWorker();
 }

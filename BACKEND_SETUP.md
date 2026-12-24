@@ -533,6 +533,14 @@ python3 -m http.server 8000
 - [ ] Payments process correctly
 - [ ] Notifications are sent
 
+## Web Push Notifications
+
+The web app registers opted-in devices with Firebase Cloud Messaging and subscribes them to `ingofood_app_updates` and `ingofood_marketing` according to their saved preferences. The `scheduledPushNotifications` function sends rotating hard-coded marketing messages to the marketing topic every 30 minutes. It also checks the live `application-version` in `index.html` and sends an app-update notification when that version changes; the check can take up to 30 minutes after a Hosting release. Increment the version metadata for each app release. The first scheduled run records the current version as a baseline and does not send an update alert.
+
+Deploy the function with `firebase deploy --only functions:scheduledPushNotifications`. Scheduled Functions require the Blaze plan and Cloud Scheduler; one Scheduler job costs about $0.10 USD per month, with the first three jobs free per Google account. Marketing subscribers will receive up to 48 messages per day.
+
+Notifications require the user to grant browser permission and the app to be served over HTTPS. On iOS, web push is available only for an installed Home Screen web app on supported iOS versions. The admin app in this repository is a demo and is not an authenticated notification publisher; do not add FCM server credentials or unrestricted topic-send calls to client code.
+
 ---
 
 ## Deployment Commands

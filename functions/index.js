@@ -1,15 +1,63 @@
 import { getApps, initializeApp } from 'firebase-admin/app';
 import { getMessaging } from 'firebase-admin/messaging';
+import { getStorage } from 'firebase-admin/storage';
 import { HttpsError, onCall } from 'firebase-functions/v2/https';
+import { onSchedule } from 'firebase-functions/v2/scheduler';
 
 if (getApps().length === 0) initializeApp();
 
 const region = 'africa-south1';
+const schedulerRegion = 'europe-west1';
 const roles = ['user', 'rider', 'merchant', 'admin'];
 const appUpdateTopic = 'ingofood_app_updates';
 const marketingTopic = 'ingofood_marketing';
 const roleTopics = roles.map(role => `ingofood_role_${role}`);
 const allTopics = [appUpdateTopic, marketingTopic, ...roleTopics];
+const appUrl = 'https://ingofood.web.app';
+const marketingMessages = [
+    { title: 'Fresh picks are waiting', body: 'Explore local meals and discover something delicious on Ingofood.' },
+    { title: 'Find your next favorite', body: 'Browse Ingofood for fresh meals from local restaurants.' },
+    { title: 'Make today more delicious', body: 'Your next meal is just a tap away with Ingofood.' },
+    { title: 'Good food, delivered', body: 'Open Ingofood and find a meal you will love.' }
+];
+const appVersionPattern = /<meta\s+name=["']application-version["']\s+content=["']([^"']+)["']/i;
+
+async function getLiveAppVersion() {
+    const response = await fetch(`${appUrl}/index.html`, { cache: 'no-store' });
+    if (!response.ok) throw new Error(`Unable to check the live app version: HTTP ${response.status}.`);
+
+    const html = await response.text();
+    const version = html.match(appVersionPattern)?.[1];
+    if (!version) throw new Error('The live app does not declare an application-version.');
+    return version;
+}
+
+async function sendAppUpdateIfVersionChanged(messaging) {
+    const version = await getLiveAppVersion();
+    const versionFile = getStorage().bucket().file('notification-automation/last-app-version.txt');
+    const [exists] = await versionFile.exists();
+
+    if (!exists) {
+        await versionFile.save(version, { resumable: false });
+        return;
+    }
+
+    const [storedVersion] = await versionFile.download();
+    if (storedVersion.toString('utf8') === version) return;
+
+    await messaging.send({
+        topic: appUpdateTopic,
+        notification: {
+            title: 'Ingofood has been updated',
+            body: `Version ${version} is now available. Open Ingofood to get the latest experience.`
+        },
+        data: { url: '/' },
+        webpush: {
+            fcmOptions: { link: `${appUrl}/` }
+        }
+    });
+    await versionFile.save(version, { resumable: false });
+}
 
 function validateSubscription(request) {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Sign-in is required to register this device.');
@@ -58,4 +106,27 @@ export const unregisterPushSubscription = onCall({ region, maxInstances: 3 }, as
     const messaging = getMessaging();
     await Promise.all(allTopics.map(topic => messaging.unsubscribeFromTopic(token, topic)));
     return { unregistered: true };
+});
+
+export const scheduledPushNotifications = onSchedule({
+    region: schedulerRegion,
+    schedule: 'every 30 minutes',
+    timeZone: 'Africa/Kampala',
+    retryCount: 0,
+    maxInstances: 1
+}, async event => {
+    const messaging = getMessaging();
+    const scheduleTime = Date.parse(event.scheduleTime) || Date.now();
+    const messageIndex = Math.floor(scheduleTime / (30 * 60 * 1000)) % marketingMessages.length;
+    const message = marketingMessages[messageIndex];
+
+    await messaging.send({
+        topic: marketingTopic,
+        notification: message,
+        data: { url: '/' },
+        webpush: {
+            fcmOptions: { link: `${appUrl}/` }
+        }
+    });
+    await sendAppUpdateIfVersionChanged(messaging);
 });

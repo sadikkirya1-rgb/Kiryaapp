@@ -10,7 +10,15 @@ function getRole() {
     return ['user', 'rider', 'merchant', 'admin'].includes(role) ? role : 'user';
 }
 
-function showForegroundMessages(messagingSdk, messaging) {
+async function getServiceWorkerRegistration() {
+    const registration = await navigator.serviceWorker.register('/service-worker.js', {
+        scope: '/',
+        updateViaCache: 'none'
+    });
+    return registration.active ? registration : navigator.serviceWorker.ready;
+}
+
+function showForegroundMessages(messagingSdk, messaging, registration) {
     if (foregroundMessagingReady) return;
     foregroundMessagingReady = true;
     messagingSdk.onMessage(messaging, payload => {
@@ -21,9 +29,23 @@ function showForegroundMessages(messagingSdk, messaging) {
             badge: '/assets/ingofood-pwa-192.png',
             data: { url: payload.data?.url || '/' }
         };
-        navigator.serviceWorker.ready
-            .then(registration => registration.showNotification(title, options))
+        registration.showNotification(title, options)
             .catch(error => console.error('Unable to show an Ingofood notification.', error));
+    });
+}
+
+export async function showWelcomeNotification() {
+    if (!('Notification' in window) || !('serviceWorker' in navigator) ||
+        Notification.permission !== 'granted') {
+        throw new Error('Notification permission and service worker support are required.');
+    }
+
+    const registration = await getServiceWorkerRegistration();
+    await registration.showNotification('Welcome to Ingofood', {
+        body: "Notifications are enabled. You'll receive app updates and offers here.",
+        icon: '/assets/ingofood-pwa-192.png',
+        badge: '/assets/ingofood-pwa-192.png',
+        data: { url: '/' }
     });
 }
 
@@ -66,7 +88,7 @@ export async function enablePushNotifications(preferences) {
         marketing: preferences.marketing === true
     });
 
-    showForegroundMessages(messagingSdk, messaging);
+    showForegroundMessages(messagingSdk, messaging, registration);
 }
 
 export async function disablePushNotifications() {
@@ -79,7 +101,7 @@ export async function disablePushNotifications() {
     const messaging = messagingSdk.getMessaging(app);
 
     if (Notification.permission === 'granted') {
-        const registration = await navigator.serviceWorker.ready;
+        const registration = await getServiceWorkerRegistration();
         const token = await messagingSdk.getToken(messaging, {
             vapidKey: webPushVapidKey,
             serviceWorkerRegistration: registration
