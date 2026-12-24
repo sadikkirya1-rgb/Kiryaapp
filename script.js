@@ -6,8 +6,11 @@ import { initializeFirebase } from './modules/firebase.js';
 import { ugandaDeliveryLocationOptions, ugandaRegionalOffers, ugandaRegionalCustomers, ugandaRegionalRiders, ugandaRegionalMerchants, ugandaMbaleDemoVendors, ugandaRegionalTransactions, ugandaCategoryOffers, ugandaCategoryMerchants, ugandaCategoryTransactions } from './modules/ugandaDemoData.js';
 
 const appVersion = document.querySelector('meta[name="application-version"]')?.content;
-const appVersionLabel = document.getElementById('appVersion');
-if (appVersion && appVersionLabel) appVersionLabel.textContent = `Version ${appVersion}`;
+if (appVersion) {
+    document.querySelectorAll('#appVersion, #splashAppVersion').forEach(label => {
+        label.textContent = `Version ${appVersion}`;
+    });
+}
 
 if (window.top === window) {
     import('./modules/pwa.js').catch(error => {

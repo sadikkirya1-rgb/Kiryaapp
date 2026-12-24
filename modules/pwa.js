@@ -193,7 +193,7 @@ if (savedPushPreferences && typeof Notification !== 'undefined' && Notification.
         console.error('Unable to refresh the Ingofood push subscription.', error);
     });
     pushCard.hidden = true;
-} else if (isAppInstalled()) {
+} else {
     setTimeout(showPushPrompt, 500);
 }
 
