@@ -2,7 +2,12 @@
 import { appState, ui } from './modules/state.js';
 import { updateAddressSummary } from './modules/mapHelpers.js';
 import { computeCartSummary, formatCurrency } from './modules/cartHelpers.js';
+import { initializeFirebase } from './modules/firebase.js';
 import { ugandaDeliveryLocationOptions, ugandaRegionalOffers, ugandaRegionalCustomers, ugandaRegionalRiders, ugandaRegionalMerchants, ugandaMbaleDemoVendors, ugandaRegionalTransactions, ugandaCategoryOffers, ugandaCategoryMerchants, ugandaCategoryTransactions } from './modules/ugandaDemoData.js';
+
+initializeFirebase().catch(error => {
+    console.error('Firebase initialization failed; the app will continue without Analytics.', error);
+});
 
 // --- Shared app state ---
 
@@ -1627,7 +1632,7 @@ function renderHomeRestaurants() {
         document.getElementById('homeRestaurantList'),
         getCustomerVendorListings('Food'),
         location
-            ? `No registered restaurants currently deliver to ${location.town}. Try another category or update your delivery address.`
+            ? 'No restaurants available yet.'
             : 'Choose a delivery address to see restaurants serving your area.'
     );
 }

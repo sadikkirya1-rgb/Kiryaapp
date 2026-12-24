@@ -1,0 +1,18 @@
+{
+  "hosting": {
+    "site": "ingofood",
+    "public": ".",
+    "ignore": [
+      "firebase.json",
+      "**/.*",
+      "**/node_modules/**",
+      "**/*.md",
+      "**/package*.json",
+      ".vscode/**",
+      "packages/**",
+      "apps/*/app.js",
+      "apps/*/styles.css",
+      "apps/*/package.json"
+    ]
+  }
+}
