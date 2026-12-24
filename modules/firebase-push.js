@@ -1,6 +1,7 @@
 import { firebaseSdkUrl, getFirebaseApp } from './firebase.js';
 
 const webPushVapidKey = 'BDD5keKbnjo3lidVZ8V_8y7mI0FylgJfKmt1Zgif984sIFYBn-oIObl9rDU10vjhtbDvxnnVEz79DPH3WkM_0lQ';
+const notificationIcon = '/assets/ingofood-notification-icon.png';
 let foregroundMessagingReady = false;
 
 function getRole() {
@@ -25,8 +26,8 @@ function showForegroundMessages(messagingSdk, messaging, registration) {
         const title = payload.notification?.title || payload.data?.title || 'Ingofood';
         const options = {
             body: payload.notification?.body || payload.data?.body || '',
-            icon: '/assets/ingofood-pwa-192.png',
-            badge: '/assets/ingofood-pwa-192.png',
+            icon: notificationIcon,
+            badge: notificationIcon,
             data: { url: payload.data?.url || '/' }
         };
         registration.showNotification(title, options)
@@ -43,8 +44,8 @@ export async function showWelcomeNotification() {
     const registration = await getServiceWorkerRegistration();
     await registration.showNotification('Welcome to Ingofood', {
         body: "Notifications are enabled. You'll receive app updates and offers here.",
-        icon: '/assets/ingofood-pwa-192.png',
-        badge: '/assets/ingofood-pwa-192.png',
+        icon: notificationIcon,
+        badge: notificationIcon,
         data: { url: '/' }
     });
 }

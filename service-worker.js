@@ -7,7 +7,8 @@ const APP_SHELL = [
     '/script.js',
     '/manifest.webmanifest',
     '/assets/ingofood-pwa-192.png',
-    '/assets/ingofood-pwa-512.png'
+    '/assets/ingofood-pwa-512.png',
+    '/assets/ingofood-notification-icon.png'
 ];
 
 function getSafeNotificationPath(value) {
@@ -87,8 +88,8 @@ self.addEventListener('push', event => {
     const notification = payload.notification || payload.data || {};
     event.waitUntil(self.registration.showNotification(notification.title || 'Ingofood', {
         body: notification.body || '',
-        icon: '/assets/ingofood-pwa-192.png',
-        badge: '/assets/ingofood-pwa-192.png',
+        icon: '/assets/ingofood-notification-icon.png',
+        badge: '/assets/ingofood-notification-icon.png',
         data: { url: getSafeNotificationPath(notification.url) }
     }));
 });

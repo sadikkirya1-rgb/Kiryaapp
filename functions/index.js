@@ -53,6 +53,10 @@ async function sendAppUpdateIfVersionChanged(messaging) {
         },
         data: { url: '/' },
         webpush: {
+            notification: {
+                icon: `${appUrl}/assets/ingofood-notification-icon.png`,
+                badge: `${appUrl}/assets/ingofood-notification-icon.png`
+            },
             fcmOptions: { link: `${appUrl}/` }
         }
     });
@@ -125,6 +129,10 @@ export const scheduledPushNotifications = onSchedule({
         notification: message,
         data: { url: '/' },
         webpush: {
+            notification: {
+                icon: `${appUrl}/assets/ingofood-notification-icon.png`,
+                badge: `${appUrl}/assets/ingofood-notification-icon.png`
+            },
             fcmOptions: { link: `${appUrl}/` }
         }
     });
