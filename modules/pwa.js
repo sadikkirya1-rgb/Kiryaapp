@@ -116,43 +116,21 @@ function wasPushPromptDismissed() {
     }
 }
 
-function arePushNotificationsDisabled() {
-    try {
-        return localStorage.getItem(PUSH_DISABLED_KEY) === 'true';
-    } catch (error) {
-        console.warn('Unable to read the notification preference.', error);
-        return false;
-    }
-}
-
 function savePushPreferences(preferences) {
     try {
         localStorage.setItem(PUSH_PREFERENCES_KEY, JSON.stringify(preferences));
         localStorage.removeItem(PUSH_DISMISS_KEY);
+        localStorage.removeItem(PUSH_DISABLED_KEY);
     } catch (error) {
         console.warn('Unable to save notification preferences.', error);
     }
 }
 
-function updatePushDisabledPreference(disabled) {
-    try {
-        if (disabled) localStorage.setItem(PUSH_DISABLED_KEY, 'true');
-        else localStorage.removeItem(PUSH_DISABLED_KEY);
-    } catch (error) {
-        console.warn('Unable to save the notification preference.', error);
-    }
-}
-
-function showPushPrompt(force = false, allowDisabled = false) {
-    if ((!isAppInstalled() && !force) || !('Notification' in window) || !('PushManager' in window)) return;
+function showPushPrompt(force = false) {
+    if (!('Notification' in window) || !('PushManager' in window)) return;
     if (Notification.permission === 'denied' || (!force && wasPushPromptDismissed())) return;
-    if (arePushNotificationsDisabled() && !allowDisabled) return;
-    const preferences = savedPushPreferences || { appUpdates: true, marketing: false };
-    pushCard.querySelector('.pwa-push-updates').checked = preferences.appUpdates === true;
-    pushCard.querySelector('.pwa-push-marketing').checked = preferences.marketing === true;
-    pushCard.querySelector('.pwa-push-enable').textContent = savedPushPreferences
-        ? 'Save preferences' : 'Enable notifications';
-    pushCard.querySelector('.pwa-push-disable').hidden = !savedPushPreferences;
+    if (savedPushPreferences?.appUpdates === true && savedPushPreferences?.marketing === true &&
+        Notification.permission === 'granted') return;
     pushCard.hidden = false;
 }
 
@@ -163,13 +141,10 @@ pushCard.innerHTML = `
     <img src="/assets/ingofood-pwa-192.png" alt="" class="pwa-prompt-logo">
     <div class="pwa-prompt-copy">
         <strong>Ingofood notifications</strong>
-        <p>Choose optional app updates and marketing notifications. You can change these choices later.</p>
-        <label><input class="pwa-push-updates" type="checkbox" checked> App updates</label>
-        <label><input class="pwa-push-marketing" type="checkbox"> Offers and marketing</label>
+        <p>Enable notifications for app updates, offers, and marketing.</p>
         <p class="pwa-push-status" role="status" aria-live="polite"></p>
         <div class="pwa-prompt-actions">
             <button type="button" class="pwa-push-enable">Enable notifications</button>
-            <button type="button" class="pwa-push-disable" hidden>Turn off</button>
             <button type="button" class="pwa-push-dismiss">Not now</button>
         </div>
     </div>
@@ -186,7 +161,8 @@ let savedPushPreferences = (() => {
     }
 })();
 
-if (savedPushPreferences && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+if (savedPushPreferences?.appUpdates === true && savedPushPreferences?.marketing === true &&
+    typeof Notification !== 'undefined' && Notification.permission === 'granted') {
     import('./firebase-push.js').then(({ enablePushNotifications }) => {
         return enablePushNotifications(savedPushPreferences);
     }).catch(error => {
@@ -197,23 +173,11 @@ if (savedPushPreferences && typeof Notification !== 'undefined' && Notification.
     setTimeout(showPushPrompt, 500);
 }
 
-const managePushButton = document.createElement('button');
-managePushButton.className = 'pwa-push-manage';
-managePushButton.type = 'button';
-managePushButton.textContent = arePushNotificationsDisabled() ? 'Enable notifications' : 'Notification settings';
-managePushButton.setAttribute('aria-label', 'Manage Ingofood notifications');
-managePushButton.hidden = (!savedPushPreferences && !arePushNotificationsDisabled())
-    || (typeof Notification !== 'undefined' && Notification.permission === 'denied');
-document.body.appendChild(managePushButton);
-managePushButton.addEventListener('click', () => showPushPrompt(true, true));
-
 pushCard.querySelector('.pwa-push-dismiss').addEventListener('click', () => {
-    if (!savedPushPreferences) {
-        try {
-            localStorage.setItem(PUSH_DISMISS_KEY, String(Date.now() + INSTALL_DISMISS_DURATION));
-        } catch (error) {
-            console.warn('Unable to save the notification prompt preference.', error);
-        }
+    try {
+        localStorage.setItem(PUSH_DISMISS_KEY, String(Date.now() + INSTALL_DISMISS_DURATION));
+    } catch (error) {
+        console.warn('Unable to save the notification prompt preference.', error);
     }
     pushCard.hidden = true;
 });
@@ -222,13 +186,9 @@ pushCard.querySelector('.pwa-push-enable').addEventListener('click', async event
     const button = event.currentTarget;
     const status = pushCard.querySelector('.pwa-push-status');
     const preferences = {
-        appUpdates: pushCard.querySelector('.pwa-push-updates').checked,
-        marketing: pushCard.querySelector('.pwa-push-marketing').checked
+        appUpdates: true,
+        marketing: true
     };
-    if (!preferences.appUpdates && !preferences.marketing) {
-        status.textContent = 'Choose at least one notification type to continue.';
-        return;
-    }
 
     button.disabled = true;
     status.textContent = 'Requesting permission…';
@@ -246,40 +206,11 @@ pushCard.querySelector('.pwa-push-enable').addEventListener('click', async event
         await enablePushNotifications(preferences);
         savePushPreferences(preferences);
         savedPushPreferences = preferences;
-        updatePushDisabledPreference(false);
-        managePushButton.textContent = 'Notification settings';
-        managePushButton.hidden = false;
         status.textContent = 'Your notification preferences are saved.';
         pushCard.hidden = true;
     } catch (error) {
         console.error('Unable to enable Ingofood notifications.', error);
         status.textContent = 'Could not enable notifications. Check your connection and try again.';
-    } finally {
-        button.disabled = false;
-    }
-});
-
-pushCard.querySelector('.pwa-push-disable').addEventListener('click', async event => {
-    const button = event.currentTarget;
-    const status = pushCard.querySelector('.pwa-push-status');
-    button.disabled = true;
-    status.textContent = 'Turning off notifications…';
-    try {
-        const { disablePushNotifications } = await import('./firebase-push.js');
-        await disablePushNotifications();
-        savedPushPreferences = null;
-        try {
-            localStorage.removeItem(PUSH_PREFERENCES_KEY);
-        } catch (error) {
-            console.warn('Unable to clear saved notification preferences.', error);
-        }
-        updatePushDisabledPreference(true);
-        managePushButton.textContent = 'Enable notifications';
-        managePushButton.hidden = false;
-        pushCard.hidden = true;
-    } catch (error) {
-        console.error('Unable to turn off Ingofood notifications.', error);
-        status.textContent = 'Could not turn off notifications. Try again or change your browser settings.';
     } finally {
         button.disabled = false;
     }

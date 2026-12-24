@@ -2726,12 +2726,8 @@ body.merchant-nav-open .merchant-nav-backdrop { opacity: 1; pointer-events: auto
 .pwa-prompt-copy strong { font-size: .95rem; }
 .pwa-prompt-copy p { margin: 4px 0 10px; color: #5d7065; font-size: .8rem; line-height: 1.4; }
 .pwa-push-card { top: max(16px, env(safe-area-inset-top)); bottom: auto; max-height: min(80vh, 500px); overflow-y: auto; }
-.pwa-push-card label { display: flex; align-items: center; gap: 7px; margin: 7px 0; color: #345243; font-size: .78rem; }
-.pwa-push-card input { accent-color: #168457; }
 .pwa-push-status:empty { display: none; }
 .pwa-push-status { color: #345243 !important; }
-.pwa-push-manage { position: fixed; z-index: 10001; right: max(16px, env(safe-area-inset-right)); bottom: max(16px, env(safe-area-inset-bottom)); min-height: 38px; padding: 8px 12px; border: 1px solid #dcebe1; border-radius: 999px; background: #fff; box-shadow: 0 5px 16px rgba(20, 58, 38, .16); color: #345243; font: inherit; font-size: .75rem; font-weight: 750; cursor: pointer; }
-.pwa-push-manage[hidden] { display: none; }
 .pwa-prompt-actions { display: flex; align-items: center; gap: 8px; }
 .pwa-prompt-actions button { min-height: 36px; padding: 7px 12px; border: 0; border-radius: 9px; font: inherit; font-size: .8rem; font-weight: 750; cursor: pointer; }
 .pwa-prompt-install { background: #168457; color: #fff; }
