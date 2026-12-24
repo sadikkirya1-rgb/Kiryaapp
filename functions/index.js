@@ -2,6 +2,7 @@ import { getApps, initializeApp } from 'firebase-admin/app';
 import { getMessaging } from 'firebase-admin/messaging';
 import { getStorage } from 'firebase-admin/storage';
 import { HttpsError, onCall } from 'firebase-functions/v2/https';
+import { logger } from 'firebase-functions/logger';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 
 if (getApps().length === 0) initializeApp();
@@ -54,8 +55,8 @@ async function sendAppUpdateIfVersionChanged(messaging) {
         data: { url: '/' },
         webpush: {
             notification: {
-                icon: `${appUrl}/assets/ingofood-notification-icon.png`,
-                badge: `${appUrl}/assets/ingofood-notification-icon.png`
+                icon: `${appUrl}/assets/ingofood-pwa-192.png`,
+                badge: `${appUrl}/assets/ingofood-pwa-192.png`
             },
             fcmOptions: { link: `${appUrl}/` }
         }
@@ -114,7 +115,7 @@ export const unregisterPushSubscription = onCall({ region, maxInstances: 3 }, as
 
 export const scheduledPushNotifications = onSchedule({
     region: schedulerRegion,
-    schedule: 'every 30 minutes',
+    schedule: '0,30 * * * *',
     timeZone: 'Africa/Kampala',
     retryCount: 0,
     maxInstances: 1
@@ -124,17 +125,22 @@ export const scheduledPushNotifications = onSchedule({
     const messageIndex = Math.floor(scheduleTime / (30 * 60 * 1000)) % marketingMessages.length;
     const message = marketingMessages[messageIndex];
 
-    await messaging.send({
+    const messageId = await messaging.send({
         topic: marketingTopic,
         notification: message,
         data: { url: '/' },
         webpush: {
             notification: {
-                icon: `${appUrl}/assets/ingofood-notification-icon.png`,
-                badge: `${appUrl}/assets/ingofood-notification-icon.png`
+                icon: `${appUrl}/assets/ingofood-pwa-192.png`,
+                badge: `${appUrl}/assets/ingofood-pwa-192.png`
             },
             fcmOptions: { link: `${appUrl}/` }
         }
+    });
+    logger.info('Sent scheduled marketing push notification.', {
+        messageId,
+        scheduleTime: event.scheduleTime,
+        topic: marketingTopic
     });
     await sendAppUpdateIfVersionChanged(messaging);
 });

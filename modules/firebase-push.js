@@ -1,7 +1,7 @@
 import { firebaseSdkUrl, getFirebaseApp } from './firebase.js';
 
 const webPushVapidKey = 'BDD5keKbnjo3lidVZ8V_8y7mI0FylgJfKmt1Zgif984sIFYBn-oIObl9rDU10vjhtbDvxnnVEz79DPH3WkM_0lQ';
-const notificationIcon = '/assets/ingofood-notification-icon.png';
+const notificationIcon = '/assets/ingofood-pwa-192.png';
 let foregroundMessagingReady = false;
 
 function getRole() {

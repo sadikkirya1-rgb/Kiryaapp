@@ -156,7 +156,7 @@ const pushCard = document.createElement('aside');
 pushCard.className = 'pwa-push-card';
 pushCard.setAttribute('aria-label', 'Notification preferences');
 pushCard.innerHTML = `
-    <img src="/assets/ingofood-notification-icon.png" alt="" class="pwa-prompt-logo">
+    <img src="/assets/ingofood-pwa-192.png" alt="" class="pwa-prompt-logo">
     <div class="pwa-prompt-copy">
         <strong>Ingofood notifications</strong>
         <p>Enable notifications for app updates, offers, and marketing.</p>
