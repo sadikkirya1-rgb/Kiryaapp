@@ -9,7 +9,6 @@ import { ugandaDeliveryLocationOptions, ugandaRegionalOffers, ugandaRegionalCust
 let map = appState.map;
 let marker = appState.marker;
 let cart = appState.cart;
-let suggestedScrollInterval = appState.suggestedScrollInterval;
 let favorites = appState.favorites;
 let allergyNotes = appState.allergyNotes;
 let recipientDetails = appState.recipientDetails;
@@ -1110,18 +1109,65 @@ function openContentSearch() {
     const grid = document.getElementById('searchCategoriesGrid');
     if(grid.innerHTML.trim() === '') {
         grid.innerHTML = document.querySelector('#newHomeScreen .top-grid').innerHTML;
-        document.getElementById('searchShopsScroll').innerHTML = document.querySelector('#newHomeScreen .shop-scroll').innerHTML;
         
         // Add listeners to cloned items
         grid.querySelectorAll('.grid-item').forEach(item => {
             item.addEventListener('click', () => showDetailScreen(item.querySelector('.grid-label').textContent));
         });
-        document.getElementById('searchShopsScroll').querySelectorAll('.shop-item').forEach(item => {
-            item.addEventListener('click', () => showDetailScreen(`Shop: ${item.textContent}`));
-        });
         
+        populateSearchPopularShops();
         populateSearchAllItems();
     }
+}
+
+function populateSearchPopularShops() {
+    const container = document.getElementById('searchShopsScroll');
+    if (!container || container.childElementCount) return;
+
+    const vendors = getCustomerVendorListings('Food');
+    const shops = vendors.length
+        ? vendors.slice(0, 6).map(vendor => ({
+            name: vendor.name,
+            subtitle: `Popular near ${vendor.deliveryAreaLabel}`,
+            image: getVendorCardPhoto(vendor),
+            open: () => openRestaurant(vendor.name, vendor.demoSample ? getDemoVendorMenu(vendor) : getRegisteredVendorMenu())
+        }))
+        : categoryConfig.Food.items.slice(0, 4).map(shop => ({
+            name: shop.name,
+            subtitle: 'Popular food spot',
+            image: getDemoPhotoForImage(shop.image),
+            open: () => openRestaurant(shop.name, categoryConfig.Food.menu)
+        }));
+
+    shops.forEach(shop => {
+        const card = document.createElement('button');
+        card.className = 'search-shop-card';
+        card.type = 'button';
+        card.addEventListener('click', shop.open);
+
+        const image = document.createElement('img');
+        image.className = 'search-shop-image';
+        image.src = shop.image || getDemoPhotoForImage(shop.name);
+        image.alt = '';
+        image.loading = 'lazy';
+
+        const details = document.createElement('span');
+        details.className = 'search-shop-details';
+        const name = document.createElement('strong');
+        name.className = 'search-shop-name';
+        name.textContent = shop.name;
+        const subtitle = document.createElement('span');
+        subtitle.className = 'search-shop-subtitle';
+        subtitle.textContent = shop.subtitle;
+        details.append(name, subtitle);
+
+        const arrow = document.createElement('span');
+        arrow.className = 'search-shop-arrow';
+        arrow.setAttribute('aria-hidden', 'true');
+        arrow.textContent = '›';
+        card.append(image, details, arrow);
+        container.appendChild(card);
+    });
 }
 
 function populateSearchAllItems() {
@@ -1132,46 +1178,95 @@ function populateSearchAllItems() {
         {
             title: "Trending Dishes 🔥",
             items: [
-                { name: "Double Cheese Burger", price: 25.00, emoji: "🍔", res: "Burger King" },
-                { name: "Pepperoni Pizza", price: 45.00, emoji: "🍕", res: "Pizza Hut" },
-                { name: "Spicy Chicken Wings", price: 30.00, emoji: "🍗", res: "KFC" }
+                { name: "Double Cheese Burger", price: 25.00, emoji: "🍔", image: "assets/merchant-burger.jpg", res: "Burger King" },
+                { name: "Pepperoni Pizza", price: 45.00, emoji: "🍕", image: "assets/merchant-pizza.jpg", res: "Pizza Hut" },
+                { name: "Spicy Chicken Wings", price: 30.00, emoji: "🍗", image: "assets/merchant-wings.jpg", res: "KFC" }
             ]
         },
         {
             title: "Healthy Options 🥗",
             items: [
-                { name: "Caesar Salad", price: 22.00, emoji: "🥗", res: "Healthy Bites" },
-                { name: "Grilled Chicken", price: 35.00, emoji: "🍖", res: "Grill House" },
-                { name: "Fresh Fruit Bowl", price: 15.00, emoji: "🍇", res: "Fresh & Co" }
+                { name: "Caesar Salad", price: 22.00, emoji: "🥗", image: "assets/healthy-caesar-salad.jpg", res: "Healthy Bites" },
+                { name: "Grilled Chicken", price: 35.00, emoji: "🍖", image: "assets/healthy-grilled-chicken.jpg", res: "Grill House" },
+                { name: "Fresh Fruit Bowl", price: 15.00, emoji: "🍇", image: "assets/healthy-fruit-bowl.jpg", res: "Fresh & Co" }
             ]
         },
         {
             title: "Sweet Cravings 🍩",
             items: [
-                { name: "Choco Glazed Donut", price: 8.00, emoji: "🍩", res: "Dunkin" },
-                { name: "Strawberry Cheesecake", price: 18.00, emoji: "🍰", res: "Bakery One" },
-                { name: "Vanilla Ice Cream", price: 10.00, emoji: "🍦", res: "Cold Stone" }
+                { name: "Choco Glazed Donut", price: 8.00, emoji: "🍩", image: "assets/sweet-choco-donut.jpg", res: "Dunkin" },
+                { name: "Strawberry Cheesecake", price: 18.00, emoji: "🍰", image: "assets/sweet-strawberry-cheesecake.jpg", res: "Bakery One" },
+                { name: "Vanilla Ice Cream", price: 10.00, emoji: "🍦", image: "assets/sweet-vanilla-ice-cream.jpg", res: "Cold Stone" }
             ]
         }
     ];
 
     categories.forEach(cat => {
         const section = document.createElement('div');
-        section.className = 'search-category-section';
-        section.innerHTML = `<div class="search-cat-title">${cat.title}</div>`;
+        const isTrending = cat.title.startsWith('Trending');
+        const usesCardGrid = isTrending || cat.title.startsWith('Healthy') || cat.title.startsWith('Sweet');
+        section.className = `search-category-section${isTrending ? ' search-trending-section' : ''}${usesCardGrid ? ' search-card-grid-section' : ''}`;
+        const heading = document.createElement('div');
+        heading.className = 'search-cat-title';
+        heading.textContent = cat.title;
+        section.appendChild(heading);
         const scroll = document.createElement('div');
         scroll.className = 'search-item-scroll';
-        cat.items.forEach(item => {
-            const card = document.createElement('div');
+        cat.items.forEach((item, index) => {
+            const card = document.createElement('article');
             card.className = 'search-item-card';
-            card.innerHTML = `<div class="search-item-img">${item.emoji}</div><div class="search-item-details"><div class="search-item-name">${item.name}</div><div class="search-item-res">${item.res}</div><div class="search-item-row"><div class="search-item-price">${item.price.toFixed(2)}</div><div class="search-add-btn">+</div></div></div>`;
-            card.querySelector('.search-add-btn').addEventListener('click', (e) => { e.stopPropagation(); cart.push({ title: item.name, basePrice: item.price, quantity: 1, addons: [], image: item.emoji }); showToast(`${item.name} added!`); updateCartView(); });
+            card.style.setProperty('--search-card-index', index);
+
+            const imageWrap = document.createElement('div');
+            imageWrap.className = 'search-item-img';
+            if (item.image) {
+                const image = document.createElement('img');
+                image.src = item.image;
+                image.alt = item.name;
+                image.loading = 'lazy';
+                imageWrap.appendChild(image);
+            } else {
+                imageWrap.textContent = item.emoji;
+            }
+            if (index === 0 && cat.title.startsWith('Trending')) {
+                const badge = document.createElement('span');
+                badge.className = 'search-item-badge';
+                badge.textContent = 'TRENDING';
+                imageWrap.appendChild(badge);
+            }
+
+            const details = document.createElement('div');
+            details.className = 'search-item-details';
+            const name = document.createElement('div');
+            name.className = 'search-item-name';
+            name.textContent = item.name;
+            const restaurant = document.createElement('div');
+            restaurant.className = 'search-item-res';
+            restaurant.textContent = item.res;
+            const row = document.createElement('div');
+            row.className = 'search-item-row';
+            const price = document.createElement('div');
+            price.className = 'search-item-price';
+            price.textContent = item.price.toFixed(2);
+            const addButton = document.createElement('button');
+            addButton.className = 'search-add-btn';
+            addButton.type = 'button';
+            addButton.setAttribute('aria-label', `Add ${item.name} to cart`);
+            addButton.textContent = '+';
+            addButton.addEventListener('click', event => {
+                event.stopPropagation();
+                cart.push({ title: item.name, basePrice: item.price, quantity: 1, addons: [], image: item.image || item.emoji });
+                showToast(`${item.name} added!`);
+                updateCartView();
+            });
+            row.append(price, addButton);
+            details.append(name, restaurant, row);
+            card.append(imageWrap, details);
             scroll.appendChild(card);
         });
         section.appendChild(scroll);
         container.appendChild(section);
     });
-    initAutoScroll();
 }
 
 // Back button for Content Search Screen
@@ -1632,8 +1727,6 @@ function renderCategoryContent(category) {
     if(prefPagination) prefPagination.setAttribute('hidden', '');
   }
   
-  // Re-init auto scroll if applicable
-  initAutoScroll();
 }
 
 function showDetailScreen(title) {
@@ -2255,7 +2348,6 @@ function openCart() {
     const cartTotalAmount = document.getElementById('cartTotalAmount');
     const checkoutButton = document.querySelector('.checkout-btn');
     
-    clearInterval(suggestedScrollInterval);
     cartContent.innerHTML = '';
     let grandTotal = 0;
 
@@ -2302,7 +2394,6 @@ function openCart() {
         addMoreBtn.textContent = 'Add More Items';
         addMoreBtn.addEventListener('click', () => {
             cartScreen.classList.remove('active');
-            clearInterval(suggestedScrollInterval);
             rememberLastScreen('restaurant', { name: document.getElementById('resScreenName').textContent });
         });
         cartContent.appendChild(addMoreBtn);
@@ -2347,13 +2438,6 @@ function openCart() {
         suggestedSection.appendChild(suggestedScroll);
         cartContent.appendChild(suggestedSection);
 
-        suggestedScrollInterval = setInterval(() => {
-            if (suggestedScroll.scrollLeft + suggestedScroll.clientWidth >= suggestedScroll.scrollWidth - 10) {
-                suggestedScroll.scrollTo({ left: 0, behavior: 'smooth' });
-            } else {
-                suggestedScroll.scrollBy({ left: 160, behavior: 'smooth' });
-            }
-        }, 2500);
     }
 
     cartTotalAmount.textContent = formatCurrency(grandTotal);
@@ -2685,7 +2769,6 @@ if (viewCartBtn) {
 if (cartBackBtn) {
     cartBackBtn.addEventListener('click', () => {
         cartScreen.classList.remove('active');
-        clearInterval(suggestedScrollInterval);
         rememberLastScreen('home');
     });
 }
@@ -2745,7 +2828,6 @@ if (placeOrderBtn) {
             rememberLastScreen('home');
             setTimeout(() => {
                 cartScreen.classList.remove('active');
-                clearInterval(suggestedScrollInterval);
             }, 300);
         }
     });
@@ -9770,48 +9852,6 @@ if(savedAddressBackBtn && savedAddressScreen) {
         savedAddressScreen.classList.remove('active');
     });
 }
-
-/* Auto-scroll function for horizontal lists */
-function initAutoScroll() {
-    const scrollSelectors = [
-        '#shopScroll',
-        '.filter-scroll',
-        '#prefScroll',
-        '.text-filter-scroll',
-        '.search-item-scroll',
-        '.brands-scroll'
-    ];
-
-    scrollSelectors.forEach(selector => {
-        const elements = document.querySelectorAll(selector);
-        elements.forEach(el => {
-            if (el.dataset.autoScrollInitialized) return;
-            el.dataset.autoScrollInitialized = 'true';
-
-            let scrollInterval;
-            const startScrolling = () => {
-                clearInterval(scrollInterval);
-                scrollInterval = setInterval(() => {
-                    if (el.offsetParent === null) return; // Skip if element is hidden
-
-                    if (el.scrollLeft + el.clientWidth >= el.scrollWidth - 10) {
-                        el.scrollTo({ left: 0, behavior: 'smooth' });
-                    } else {
-                        el.scrollBy({ left: 160, behavior: 'smooth' });
-                    }
-                }, 2500);
-            };
-
-            el.addEventListener('touchstart', () => clearInterval(scrollInterval), {passive: true});
-            el.addEventListener('touchend', startScrolling, {passive: true});
-            el.addEventListener('mouseenter', () => clearInterval(scrollInterval));
-            el.addEventListener('mouseleave', startScrolling);
-
-            startScrolling();
-        });
-    });
-}
-initAutoScroll();
 
 /* Ad Banner Rotator Logic */
 function initAdBanner() {
