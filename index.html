@@ -135,7 +135,6 @@
         <h1 id="deliveryLocationTitle">Choose your region</h1>
       </div>
       <div class="delivery-location-logo-wrap" aria-hidden="true"><img src="assets/Food%20Courier.svg" alt="" class="delivery-location-logo"></div>
-      <button id="deliveryLocationCloseBtn" class="delivery-location-nav-btn" type="button" aria-label="Close address selection">×</button>
     </header>
     <div class="delivery-location-progress-group">
       <div class="delivery-location-progress-meta">
@@ -219,6 +218,12 @@
   </button>
   <div class="header">
     <div id="newHomeBackBtn" title="Go back">⬅️</div>
+    <div class="home-discovery-intro">
+      <h1>What are you craving?</h1>
+      <button id="homeSearchBtn" class="home-search-button" type="button">
+        <span aria-hidden="true">⌕</span> Search restaurants and more
+      </button>
+    </div>
     <div class="top-grid">
       <div class="grid-item"><div class="circle"><img src="assets/chicken-biryani.png" alt="Food" class="grid-category-icon"></div><div class="grid-label">Food</div></div>
       <div class="grid-item"><div class="circle"><img src="assets/grocery-basket.png" alt="Groceries" class="grid-category-icon"></div><div class="grid-label">Groceries</div></div>
@@ -229,6 +234,10 @@
     </div>
   </div>
   <div class="content">
+    <section class="home-restaurant-section" aria-labelledby="homeRestaurantHeading">
+      <h2 id="homeRestaurantHeading">Restaurants near you</h2>
+      <div id="homeRestaurantList" class="home-restaurant-list" aria-live="polite"></div>
+    </section>
     <div class="for-you-text">These Are For You</div>
     <div class="shop-scroll" id="shopScroll">
       <div class="shop-item">🛍️</div>
@@ -244,7 +253,8 @@
         <div class="shop-info ad-banner active">
           <div class="shop-info-row">
             <div>
-              <div class="headline">FreeDelivery on Your First order</div>
+              <span class="ad-kicker">WELCOME OFFER</span>
+              <div class="headline">Free delivery on your first order</div>
               <div class="sub">Treat yourself, we got it!</div>
             </div>
             <img class="ad-image" src="assets/merchant-burger.jpg" alt="Freshly made burger meal">
@@ -253,6 +263,7 @@
         <div class="shop-info ad-banner" style="background: linear-gradient(135deg, #ff6f61, #d9534f);">
           <div class="shop-info-row">
             <div>
+              <span class="ad-kicker">WEEKEND SPECIAL</span>
               <div class="headline">20% Off All Pizzas!</div>
               <div class="sub">This weekend only.</div>
             </div>
@@ -262,6 +273,7 @@
         <div class="shop-info ad-banner" style="background: linear-gradient(135deg, #26a69a, #00796b);">
           <div class="shop-info-row">
             <div>
+              <span class="ad-kicker">FRESH PICKS</span>
               <div class="headline">Fresh Drinks Delivered</div>
               <div class="sub">Stay refreshed all day.</div>
             </div>

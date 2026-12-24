@@ -66,7 +66,7 @@ let editingAdminRiderId = null;
 let returnToCheckoutAfterAddressEdit = false;
 
 const deliveryLocationSteps = [
-    { key: 'region', label: 'Region', title: 'Choose your region', hint: 'Select the region where you would like your order delivered.' },
+    { key: 'region', label: 'Region', title: 'Choose your region', hint: '' },
     { key: 'district', label: 'District', title: 'Choose your district', hint: 'Choose a district in your selected region.' },
     { key: 'town', label: 'Town / city', title: 'Choose your town or city', hint: 'Select the town or city closest to your delivery address.' },
     { key: 'landmark', label: 'Landmark', title: 'Choose a nearby landmark', hint: 'Pick a familiar place near your delivery address.' },
@@ -228,7 +228,6 @@ function renderDeliveryLocationPicker() {
     const searchInput = document.getElementById('deliveryLocationSearch');
     const search = document.querySelector('.delivery-location-search');
     const backButton = document.getElementById('deliveryLocationBackBtn');
-    const closeButton = document.getElementById('deliveryLocationCloseBtn');
     const progress = document.getElementById('deliveryLocationProgress');
     const progressBar = document.getElementById('deliveryLocationProgressBar');
     const stepCount = document.getElementById('deliveryLocationStepCount');
@@ -238,12 +237,12 @@ function renderDeliveryLocationPicker() {
 
     title.textContent = step.title;
     hint.textContent = step.hint;
+    hint.hidden = !step.hint;
     panel.classList.toggle('is-details-step', isDetailsStep);
     options.hidden = isDetailsStep;
     details.hidden = !isDetailsStep;
     search.hidden = isDetailsStep;
     backButton.hidden = deliveryLocationStep === 0 && !getSavedDeliveryLocation();
-    closeButton.hidden = !getSavedDeliveryLocation() && deliveryLocationStep === 0;
     const currentStep = deliveryLocationStep + 1;
     const totalSteps = deliveryLocationSteps.length;
     const completionPercentage = Math.round((currentStep / totalSteps) * 100);
@@ -276,6 +275,7 @@ function renderDeliveryLocationPicker() {
         pendingDeliveryLocation.town,
         pendingDeliveryLocation.landmark
     ].filter(Boolean).join('  ·  ');
+    breadcrumb.hidden = !breadcrumb.textContent;
 
     if (isDetailsStep) {
         title.textContent = 'Confirm delivery location';
@@ -294,7 +294,19 @@ function renderDeliveryLocationPicker() {
             button.type = 'button';
             button.className = 'delivery-location-option';
             button.setAttribute('role', 'option');
-            button.textContent = option.name;
+            const icon = document.createElement('span');
+            icon.className = 'delivery-location-option-icon';
+            icon.setAttribute('aria-hidden', 'true');
+            icon.textContent = {
+                region: '🗺️',
+                district: '🏘️',
+                town: '🏙️',
+                landmark: '📍'
+            }[step.key];
+            const label = document.createElement('span');
+            label.className = 'delivery-location-option-label';
+            label.textContent = step.key === 'region' ? `${option.name} Uganda` : option.name;
+            button.append(icon, label);
             button.addEventListener('click', () => selectDeliveryLocationOption(option.name));
             options.appendChild(button);
         });
@@ -306,12 +318,38 @@ function renderDeliveryLocationPicker() {
     }
 }
 
+function animateDeliveryLocationStepChange(direction) {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const offset = direction === 'forward' ? 12 : -12;
+    [
+        document.querySelector('.delivery-location-copy'),
+        document.getElementById('deliveryLocationHint'),
+        document.getElementById('deliveryLocationBreadcrumb'),
+        document.querySelector('.delivery-location-search'),
+        document.getElementById('deliveryLocationOptions'),
+        document.getElementById('deliveryLocationDetails')
+    ].filter(element => element && !element.hidden).forEach((element, index) => {
+        element.animate(
+            [
+                { opacity: 0, transform: `translateX(${offset}px)` },
+                { opacity: 1, transform: 'translateX(0)' }
+            ],
+            {
+                duration: 240,
+                delay: Math.min(index * 24, 72),
+                easing: 'cubic-bezier(.2,.75,.25,1)'
+            }
+        );
+    });
+}
+
 function selectDeliveryLocationOption(name) {
     const key = deliveryLocationSteps[deliveryLocationStep].key;
     pendingDeliveryLocation[key] = name;
     deliveryLocationStep += 1;
     document.getElementById('deliveryLocationSearch').value = '';
     renderDeliveryLocationPicker();
+    animateDeliveryLocationStepChange('forward');
 }
 
 function openDeliveryLocationPicker() {
@@ -341,6 +379,7 @@ function showDeliveryHome() {
     document.getElementById('mapScreen').style.display = 'none';
     document.getElementById('newHomeScreen').classList.add('active');
     document.getElementById('newHomeBackBtn').style.display = 'none';
+    renderHomeRestaurants();
     hideDeliveryLocationPicker(document.getElementById('selectedAddressCard'));
 }
 
@@ -660,8 +699,8 @@ function openRoleScreenFromHash() {
                     suppressLastScreenWrites = false;
                 }
         if (hash === 'user' && !getSavedDeliveryLocation()) {
-            showDeliveryLanding();
-            rememberLastScreen('home');
+            openDeliveryLocationPicker();
+            rememberLastScreen('addressPicker');
         } else if (!restoreLastScreen(hash)) {
             if (hash === 'user') showDeliveryHome();
             rememberLastScreen(hash === 'user' ? 'newHome' : hash);
@@ -676,9 +715,19 @@ document.addEventListener('DOMContentLoaded',()=>{
 
   setTimeout(()=>{
     document.getElementById('splash').style.display='none';
-    document.getElementById('loginScreen').classList.add('is-visible');
+    document.getElementById('loginScreen').classList.remove('is-visible');
+    document.body.dataset.appRole = 'user';
+    if (getSavedDeliveryLocation()) {
+        showDeliveryHome();
+        rememberLastScreen('newHome');
+    } else {
+        openDeliveryLocationPicker();
+        rememberLastScreen('addressPicker');
+    }
   },SPLASH_RIDE_DURATION);
 });
+
+document.getElementById('homeSearchBtn')?.addEventListener('click', openContentSearch);
 
 /* Open Map */
 document.getElementById('openMapBtn')?.addEventListener('click',()=>{
@@ -741,8 +790,8 @@ document.getElementById('deliveryLocationBackBtn').addEventListener('click', () 
     delete pendingDeliveryLocation[key];
     document.getElementById('deliveryLocationSearch').value = '';
     renderDeliveryLocationPicker();
+    animateDeliveryLocationStepChange('backward');
 });
-document.getElementById('deliveryLocationCloseBtn').addEventListener('click', closeDeliveryLocationPicker);
 document.getElementById('deliveryLocationSearch').addEventListener('input', renderDeliveryLocationPicker);
 document.getElementById('confirmDeliveryLocationBtn').addEventListener('click', saveDeliveryLocation);
 document.getElementById('selectedAddressCard').addEventListener('click', openDeliveryLocationPicker);
@@ -1423,6 +1472,68 @@ function getCustomerVendorListings(category) {
   return [...liveVendor, ...vendors.filter(vendor => !names.has(vendor.name.toLocaleLowerCase())), ...extraVendors];
 }
 
+function createCustomerVendorCard(vendor, index) {
+    const item = {
+        name: vendor.name,
+        image: getMerchantCategoryIcon(vendor.category),
+        photo: getVendorCardPhoto(vendor),
+        rating: 'New',
+        delivery: 'Local delivery',
+        time: `Serves ${vendor.deliveryAreaLabel}`
+    };
+    const card = document.createElement('div');
+    card.className = 'res-card animate-entry';
+    card.style.animationDelay = `${index * 0.05}s`;
+    card.innerHTML = `
+        <div class="res-image">
+          ${item.photo
+            ? `<img src="${item.photo}" alt="${escapeHtml(item.name)}" loading="lazy">`
+            : `<span class="vendor-category-icon" aria-hidden="true">${escapeHtml(item.image)}</span>`}
+          <button class="heart-btn" type="button" aria-label="Add ${escapeHtml(vendor.name)} to favorites">♡</button>
+        </div>
+        <div class="res-name">${escapeHtml(item.name)}</div>
+        <div class="pref-info">
+          <span class="pref-stat"><span aria-hidden="true">👍</span>(${item.rating})</span>
+          <span class="pref-stat"><span aria-hidden="true">🚴‍♂️</span>${item.delivery}</span>
+          <span class="pref-stat">${escapeHtml(item.time)}</span>
+        </div>
+    `;
+    card.querySelector('.heart-btn').addEventListener('click', event => {
+        event.stopPropagation();
+        toggleFavorite(vendor.name, event.currentTarget);
+    });
+    card.addEventListener('click', () => {
+        openRestaurant(vendor.name, vendor.demoSample ? getDemoVendorMenu(vendor) : getRegisteredVendorMenu());
+    });
+    return card;
+}
+
+function renderCustomerVendorCards(container, vendors, emptyMessage) {
+    if (!container) return;
+    container.replaceChildren();
+    if (!vendors.length) {
+        const emptyState = document.createElement('p');
+        emptyState.className = 'vendor-location-empty';
+        emptyState.textContent = emptyMessage;
+        container.appendChild(emptyState);
+        return;
+    }
+    vendors.forEach((vendor, index) => container.appendChild(createCustomerVendorCard(vendor, index)));
+}
+
+function renderHomeRestaurants() {
+    const location = getSavedDeliveryLocation();
+    const heading = document.getElementById('homeRestaurantHeading');
+    if (heading) heading.textContent = location?.town ? `Restaurants near ${location.town}` : 'Restaurants near you';
+    renderCustomerVendorCards(
+        document.getElementById('homeRestaurantList'),
+        getCustomerVendorListings('Food'),
+        location
+            ? `No registered restaurants currently deliver to ${location.town}. Try another category or update your delivery address.`
+            : 'Choose a delivery address to see restaurants serving your area.'
+    );
+}
+
 function getRegisteredVendorMenu() {
   const activeItems = merchantMenuItems.filter(item => item.active);
   const groups = new Map();
@@ -1498,60 +1609,17 @@ function renderCategoryContent(category) {
   }
 
   // Render Restaurants / Items
-  const generateCardHTML = (item) => `
-      <div class="res-image">
-        ${item.photo
-          ? `<img src="${item.photo}" alt="${escapeHtml(item.name)}" loading="lazy">`
-          : (typeof item.image === 'string' && /\.(png|jpe?g|svg|webp|gif)(?:[?#].*)?$/i.test(item.image)
-              ? `<img src="${item.image}" alt="${escapeHtml(item.name)}" loading="lazy">`
-              : `<span class="vendor-category-icon" aria-hidden="true">${escapeHtml(item.image)}</span>`)}
-        <button class="heart-btn">♡</button>
-      </div>
-      <div class="res-name">${escapeHtml(item.name)}</div>
-      <div class="pref-info">
-        <span class="pref-stat"><span>👍</span>(${item.rating})</span>
-        <span class="pref-stat"><span style="display:inline-block; transform:scaleX(-1);">🚴‍♂️</span>${item.delivery}</span>
-        <span class="pref-stat">${item.time}</span>
-      </div>
-  `;
-
   const restaurantList = document.getElementById('restaurantList');
   if(restaurantList) {
-    restaurantList.innerHTML = '';
     const restaurantHeading = restaurantList.closest('.restaurant-list-section')?.querySelector('h3');
     if (restaurantHeading) restaurantHeading.textContent = `Vendors delivering to ${customerLocation?.town || 'your area'}`;
-    if (!vendors.length) {
-        const emptyState = document.createElement('p');
-        emptyState.className = 'vendor-location-empty';
-        emptyState.textContent = customerLocation
-          ? `No registered vendors currently deliver to ${customerLocation.town}. Try another category or update your delivery address.`
-          : 'Choose a delivery address to see vendors serving your area.';
-        restaurantList.appendChild(emptyState);
-    }
-    vendors.forEach((vendor, index) => {
-        const item = {
-          name: vendor.name,
-          image: getMerchantCategoryIcon(vendor.category),
-          photo: getVendorCardPhoto(vendor),
-          rating: 'New',
-          delivery: 'Local delivery',
-          time: `Serves ${vendor.deliveryAreaLabel}`
-        };
-        const card = document.createElement('div');
-        card.className = 'res-card animate-entry';
-        card.style.animationDelay = `${index * 0.05}s`;
-        card.innerHTML = generateCardHTML(item);
-        
-        card.querySelector('.heart-btn').addEventListener('click', (e) => {
-            e.stopPropagation();
-            toggleFavorite(vendor.name, e.target);
-        });
-        card.addEventListener('click', (e) => {
-             if(e.target.classList.contains('heart-btn')) return;
-             openRestaurant(vendor.name, vendor.demoSample ? getDemoVendorMenu(vendor) : getRegisteredVendorMenu());
-        });
-        restaurantList.appendChild(card);
-    });
+    renderCustomerVendorCards(
+        restaurantList,
+        vendors,
+        customerLocation
+            ? `No registered vendors currently deliver to ${customerLocation.town}. Try another category or update your delivery address.`
+            : 'Choose a delivery address to see vendors serving your area.'
+    );
   }
 
   // Hide unlocated sample vendor rows until they have structured service areas.
