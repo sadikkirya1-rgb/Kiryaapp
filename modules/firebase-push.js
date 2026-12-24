@@ -62,7 +62,8 @@ export async function enablePushNotifications(preferences) {
     await registerSubscription({
         token,
         role: getRole(),
-        appUpdates: preferences.appUpdates === true
+        appUpdates: preferences.appUpdates === true,
+        marketing: preferences.marketing === true
     });
 
     showForegroundMessages(messagingSdk, messaging);

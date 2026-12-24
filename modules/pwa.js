@@ -147,8 +147,9 @@ function showPushPrompt(force = false, allowDisabled = false) {
     if ((!isAppInstalled() && !force) || !('Notification' in window) || !('PushManager' in window)) return;
     if (Notification.permission === 'denied' || (!force && wasPushPromptDismissed())) return;
     if (arePushNotificationsDisabled() && !allowDisabled) return;
-    const preferences = savedPushPreferences || { appUpdates: true };
+    const preferences = savedPushPreferences || { appUpdates: true, marketing: false };
     pushCard.querySelector('.pwa-push-updates').checked = preferences.appUpdates === true;
+    pushCard.querySelector('.pwa-push-marketing').checked = preferences.marketing === true;
     pushCard.querySelector('.pwa-push-enable').textContent = savedPushPreferences
         ? 'Save preferences' : 'Enable notifications';
     pushCard.querySelector('.pwa-push-disable').hidden = !savedPushPreferences;
@@ -162,8 +163,9 @@ pushCard.innerHTML = `
     <img src="/assets/ingofood-pwa-192.png" alt="" class="pwa-prompt-logo">
     <div class="pwa-prompt-copy">
         <strong>Ingofood notifications</strong>
-        <p>Receive app updates. Browser notification permission is always optional.</p>
+        <p>Choose optional app updates and marketing notifications. You can change these choices later.</p>
         <label><input class="pwa-push-updates" type="checkbox" checked> App updates</label>
+        <label><input class="pwa-push-marketing" type="checkbox"> Offers and marketing</label>
         <p class="pwa-push-status" role="status" aria-live="polite"></p>
         <div class="pwa-prompt-actions">
             <button type="button" class="pwa-push-enable">Enable notifications</button>
@@ -220,10 +222,11 @@ pushCard.querySelector('.pwa-push-enable').addEventListener('click', async event
     const button = event.currentTarget;
     const status = pushCard.querySelector('.pwa-push-status');
     const preferences = {
-        appUpdates: pushCard.querySelector('.pwa-push-updates').checked
+        appUpdates: pushCard.querySelector('.pwa-push-updates').checked,
+        marketing: pushCard.querySelector('.pwa-push-marketing').checked
     };
-    if (!preferences.appUpdates) {
-        status.textContent = 'Choose app updates to continue.';
+    if (!preferences.appUpdates && !preferences.marketing) {
+        status.textContent = 'Choose at least one notification type to continue.';
         return;
     }
 
@@ -285,23 +288,19 @@ pushCard.querySelector('.pwa-push-disable').addEventListener('click', async even
 const updateCard = document.createElement('aside');
 updateCard.className = 'pwa-update-card';
 updateCard.setAttribute('role', 'status');
-updateCard.innerHTML = `
-    <span>A new Ingofood update is ready.</span>
-    <button type="button" class="pwa-update-reload">Refresh</button>
-    <button type="button" class="pwa-update-dismiss" aria-label="Dismiss update notice">×</button>
-`;
+updateCard.textContent = 'Installing the latest Ingofood update…';
 updateCard.hidden = true;
 document.body.appendChild(updateCard);
 
-updateCard.querySelector('.pwa-update-reload').addEventListener('click', () => window.location.reload());
-updateCard.querySelector('.pwa-update-dismiss').addEventListener('click', () => {
-    updateCard.hidden = true;
-});
-
 if ('serviceWorker' in navigator) {
     let hadController = Boolean(navigator.serviceWorker.controller);
+    let reloadingForUpdate = false;
     navigator.serviceWorker.addEventListener('controllerchange', () => {
-        if (hadController) updateCard.hidden = false;
+        if (hadController && !reloadingForUpdate) {
+            reloadingForUpdate = true;
+            updateCard.hidden = false;
+            window.location.reload();
+        }
         hadController = true;
     });
 
