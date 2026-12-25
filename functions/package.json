@@ -6,7 +6,8 @@
     "node": "22"
   },
   "scripts": {
-    "bootstrap:admin": "node scripts/bootstrap-admin.js"
+    "bootstrap:admin": "node scripts/bootstrap-admin.js",
+    "test": "node --test"
   },
   "main": "index.js",
   "dependencies": {

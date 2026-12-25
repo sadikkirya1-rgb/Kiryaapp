@@ -880,8 +880,13 @@ loginPassword?.addEventListener('input', () => signupConfirmPassword.setCustomVa
 toggleSignupMode?.addEventListener('click', () => setSignupMode(!isSignupMode));
 
 function openRoleScreenFromHash() {
-    const role = requestedAppRole;
+    const ordersRequested = (window.location.hash || '').replace('#', '').trim().toLowerCase() === 'orders';
+    const role = requestedAppRole || (ordersRequested ? 'user' : null);
     if (!role) return false;
+    if (ordersRequested) {
+        requestedAppRole = 'user';
+        ordersAfterCustomerLogin = true;
+    }
     configureLoginRole(role);
 
     setTimeout(async () => {
@@ -889,7 +894,10 @@ function openRoleScreenFromHash() {
             const { getCurrentCustomer } = await import('./modules/customer-auth.js');
             const user = await getCurrentCustomer();
             if (!user) {
-                if (role === 'user') launchAuthenticatedWorkspace('user');
+                if (ordersRequested) {
+                    launchAuthenticatedWorkspace('user');
+                    openCustomerOrders();
+                } else if (role === 'user') launchAuthenticatedWorkspace('user');
                 else showLoginForRole(role, `Sign in to continue to the ${role} app.`);
                 return;
             }
@@ -1285,7 +1293,9 @@ function populateSearchPopularShops() {
     const vendors = getCustomerVendorListings('Food');
     const shops = vendors.slice(0, 6).map(vendor => ({
         name: vendor.name,
-        subtitle: vendor.orderingEnabled ? `Serving ${vendor.deliveryAreaLabel}` : 'Launch listing · not taking orders',
+        subtitle: vendor.orderingOpen
+            ? `Accepting orders · ${vendor.deliveryAreaLabel}`
+            : vendor.orderingEnabled ? 'Closed to new orders' : 'Launch listing · not taking orders',
         image: getVendorCardPhoto(vendor),
         open: () => openRestaurant(vendor.name, getCustomerVendorMenu(vendor), vendor)
     }));
@@ -1365,7 +1375,7 @@ function populateSearchAllItems() {
         const addButton = document.createElement('button');
         addButton.className = 'search-add-btn';
         addButton.type = 'button';
-        addButton.disabled = !vendor.orderingEnabled || vendor.sampleData;
+        addButton.disabled = !vendor.orderingOpen || vendor.sampleData;
         addButton.setAttribute('aria-label', addButton.disabled ? `${product.name} is not available to order yet` : `Add ${product.name} to cart`);
         addButton.textContent = addButton.disabled ? 'Soon' : '+';
         addButton.addEventListener('click', event => {
@@ -1693,7 +1703,9 @@ function createCustomerVendorCard(vendor, index) {
         image: getMerchantCategoryIcon(vendor.category),
         photo: getVendorCardPhoto(vendor),
         rating: 'New',
-        delivery: vendor.orderingEnabled ? 'Cash on delivery' : 'Orders opening soon',
+        delivery: vendor.orderingOpen
+            ? 'Cash on delivery'
+            : vendor.orderingEnabled ? 'Closed now' : 'Orders opening soon',
         time: vendor.sampleData ? 'Launch sample listing' : `Serves ${vendor.deliveryAreaLabel}`
     };
     const card = document.createElement('div');
@@ -2004,13 +2016,16 @@ function openRestaurant(name, menuData, vendor = null) {
   
   navContainer.innerHTML = '';
   contentContainer.innerHTML = '';
-  const canOrderFromVendor = vendor?.orderingEnabled === true && vendor.sampleData !== true;
+  const canOrderFromVendor = vendor?.orderingEnabled === true &&
+      vendor.orderingOpen === true && vendor.sampleData !== true;
   const orderingNotice = document.createElement('p');
   orderingNotice.className = 'catalog-ordering-notice';
   orderingNotice.textContent = canOrderFromVendor
       ? 'Cash on delivery is available for this verified merchant.'
       : vendor?.sampleData
           ? 'Illustrative launch listing. This merchant has not confirmed availability; orders are disabled.'
+          : vendor?.orderingEnabled
+              ? 'This business is currently closed to new orders. You can browse its menu and try again later.'
           : 'This menu is for browsing only. Choose a verified live merchant to place an order.';
   contentContainer.appendChild(orderingNotice);
 
@@ -3313,9 +3328,269 @@ async function openProfile() {
 }
 
 function openRider() {
-    document.getElementById('riderScreen').classList.add('active');
-    initializeRiderWorkspace();
+    const screen = document.getElementById('riderScreen');
+    screen.classList.add('rider-live-mode', 'active');
+    initializeRiderOperationalWorkspace();
     rememberLastScreen('rider');
+}
+
+const riderOperationalState = {
+    initialized: false,
+    online: false,
+    loading: false,
+    locationWatchId: null,
+    lastLocationUploadAt: 0
+};
+
+function initializeRiderOperationalWorkspace() {
+    const toggle = document.getElementById('riderOperationalAvailabilityToggle');
+    const refresh = document.getElementById('riderOperationalRefresh');
+    const list = document.getElementById('riderOperationalOrdersList');
+    if (!toggle || !refresh || !list) return;
+
+    if (!riderOperationalState.initialized) {
+        riderOperationalState.initialized = true;
+        toggle.addEventListener('click', toggleRiderOperationalAvailability);
+        refresh.addEventListener('click', refreshRiderOperationalWorkspace);
+        list.addEventListener('click', handleRiderOperationalOrderAction);
+        document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'hidden') {
+                stopRiderOperationalLocationTracking();
+            } else if (riderOperationalState.online) {
+                startRiderOperationalLocationTracking();
+                void refreshRiderOperationalWorkspace();
+            }
+        });
+        window.setInterval(() => {
+            if (document.visibilityState === 'visible' &&
+                document.getElementById('riderScreen')?.classList.contains('active')) {
+                void refreshRiderOperationalWorkspace();
+            }
+        }, 12000);
+    }
+
+    void refreshRiderOperationalWorkspace();
+}
+
+function getRiderDeviceLocation() {
+    if (!navigator.geolocation) {
+        return Promise.reject(new Error('This device does not support location sharing.'));
+    }
+    return new Promise((resolve, reject) => {
+        navigator.geolocation.getCurrentPosition(
+            position => resolve({
+                latitude: position.coords.latitude,
+                longitude: position.coords.longitude
+            }),
+            error => reject(new Error(error.code === error.PERMISSION_DENIED
+                ? 'Allow location access in your browser settings to go online.'
+                : 'Your current location could not be determined. Try again outside or near a window.')),
+            { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 }
+        );
+    });
+}
+
+function updateRiderOperationalAvailabilityButton() {
+    const button = document.getElementById('riderOperationalAvailabilityToggle');
+    const label = document.getElementById('riderOperationalAvailability');
+    if (!button || !label) return;
+    button.setAttribute('aria-pressed', String(riderOperationalState.online));
+    button.textContent = riderOperationalState.online ? 'Go offline' : 'Go online';
+    label.textContent = riderOperationalState.online ? 'Online' : 'Offline';
+}
+
+async function toggleRiderOperationalAvailability() {
+    const button = document.getElementById('riderOperationalAvailabilityToggle');
+    const status = document.getElementById('riderOperationalLocationStatus');
+    if (!button || !status) return;
+    button.disabled = true;
+    try {
+        const { setRiderAvailability } = await import('./modules/customer-auth.js');
+        if (riderOperationalState.online) {
+            await setRiderAvailability(false);
+            riderOperationalState.online = false;
+            stopRiderOperationalLocationTracking();
+            status.textContent = 'You are offline. Your device location is no longer being shared.';
+        } else {
+            const location = await getRiderDeviceLocation();
+            await setRiderAvailability(true, location);
+            riderOperationalState.online = true;
+            status.textContent = 'You are online. Keep this app open and location enabled to receive delivery offers.';
+            startRiderOperationalLocationTracking();
+        }
+        updateRiderOperationalAvailabilityButton();
+        await refreshRiderOperationalWorkspace();
+    } catch (error) {
+        console.error('Unable to change rider availability.', error);
+        status.textContent = error.message || 'Rider availability could not be changed.';
+        showToast(error.message || 'Rider availability could not be changed.');
+    } finally {
+        button.disabled = false;
+    }
+}
+
+function startRiderOperationalLocationTracking() {
+    if (riderOperationalState.locationWatchId !== null ||
+        !riderOperationalState.online || document.visibilityState === 'hidden' ||
+        !navigator.geolocation) return;
+
+    riderOperationalState.locationWatchId = navigator.geolocation.watchPosition(
+        position => {
+            const now = Date.now();
+            if (now - riderOperationalState.lastLocationUploadAt < 15000) return;
+            riderOperationalState.lastLocationUploadAt = now;
+            const location = {
+                latitude: position.coords.latitude,
+                longitude: position.coords.longitude
+            };
+            const status = document.getElementById('riderOperationalLocationStatus');
+            if (status) status.textContent = 'Online · securely sharing recent device location with dispatch and active customers.';
+            import('./modules/customer-auth.js')
+                .then(({ updateRiderLocation }) => updateRiderLocation(location))
+                .catch(error => {
+                    console.error('Unable to update rider location.', error);
+                    if (status) status.textContent = error.message || 'Location sharing needs attention.';
+                });
+        },
+        error => {
+            console.error('Rider device location tracking failed.', error);
+            const status = document.getElementById('riderOperationalLocationStatus');
+            if (status) status.textContent = error.code === error.PERMISSION_DENIED
+                ? 'Location permission was removed. Re-enable it to receive new assignments.'
+                : 'Location is temporarily unavailable; dispatch will treat you as offline until it refreshes.';
+        },
+        { enableHighAccuracy: true, maximumAge: 10000, timeout: 20000 }
+    );
+}
+
+function stopRiderOperationalLocationTracking() {
+    if (riderOperationalState.locationWatchId !== null && navigator.geolocation) {
+        navigator.geolocation.clearWatch(riderOperationalState.locationWatchId);
+        riderOperationalState.locationWatchId = null;
+    }
+}
+
+async function refreshRiderOperationalWorkspace() {
+    const status = document.getElementById('riderOperationalLocationStatus');
+    const list = document.getElementById('riderOperationalOrdersList');
+    if (!status || !list || riderOperationalState.loading) return;
+    riderOperationalState.loading = true;
+    try {
+        const { getRiderOperationalStatus, listRiderOperationalOrders } =
+            await import('./modules/customer-auth.js');
+        const [riderStatus, orders] = await Promise.all([
+            getRiderOperationalStatus(),
+            listRiderOperationalOrders()
+        ]);
+        riderOperationalState.online = riderStatus.availability === 'online';
+        updateRiderOperationalAvailabilityButton();
+        if (riderOperationalState.online) {
+            status.textContent = 'Online · device location must remain enabled for new delivery assignments.';
+            startRiderOperationalLocationTracking();
+        } else {
+            stopRiderOperationalLocationTracking();
+            status.textContent = riderStatus.activeOrderId
+                ? 'You have an active delivery. Resume location sharing to continue the trip.'
+                : 'Go online to share your device location and receive assigned offers.';
+        }
+        renderRiderOperationalOrders(orders);
+    } catch (error) {
+        console.error('Unable to refresh rider operations.', error);
+        status.textContent = error.message || 'Rider operations could not be refreshed.';
+        list.innerHTML = '<p class="rider-operational-note">Your live deliveries could not be loaded. Refresh when the connection is available.</p>';
+    } finally {
+        riderOperationalState.loading = false;
+    }
+}
+
+function renderRiderOperationalOrders(orders) {
+    const list = document.getElementById('riderOperationalOrdersList');
+    if (!list) return;
+    if (!orders.length) {
+        list.innerHTML = '<p class="admin-live-empty">No delivery offers or active deliveries are assigned to your account.</p>';
+        return;
+    }
+    const statusLabels = {
+        offered: 'New offer',
+        accepted: 'Accepted',
+        'picked-up': 'Picked up',
+        'in-transit': 'On the way',
+        delivered: 'Delivered',
+        cancelled: 'Cancelled'
+    };
+    list.innerHTML = `<div class="rider-operational-order-list">${orders.map(order => {
+        const items = order.items.map(item => `${item.quantity} × ${escapeMerchantText(item.name)}`).join(', ');
+        const pickupLink = order.merchantAddress
+            ? `<a href="https://maps.google.com/?q=${encodeURIComponent(order.merchantAddress)}" target="_blank" rel="noopener noreferrer">Navigate to pickup</a>`
+            : '';
+        const dropoffLink = order.deliveryAddress
+            ? `<a href="https://maps.google.com/?q=${encodeURIComponent(order.deliveryAddress)}" target="_blank" rel="noopener noreferrer">Navigate to customer</a>`
+            : '';
+        const phone = String(order.contactPhone || '').replace(/[^\d+]/g, '');
+        const contactLink = phone ? `<a href="tel:${escapeMerchantText(phone)}">Call customer</a>` : '';
+        const expired = order.status === 'offered' &&
+            (!order.riderOfferExpiresAt || Date.parse(order.riderOfferExpiresAt) <= Date.now());
+        const actions = order.status === 'offered' && !expired
+            ? `<button class="rider-operational-action" type="button" data-rider-live-action="accept" data-order-id="${escapeMerchantText(order.id)}">Accept offer</button><button class="rider-operational-action secondary" type="button" data-rider-live-action="decline" data-order-id="${escapeMerchantText(order.id)}">Decline</button>`
+            : order.status === 'accepted'
+                ? `<button class="rider-operational-action" type="button" data-rider-live-action="picked-up" data-order-id="${escapeMerchantText(order.id)}">Confirm pickup</button>`
+                : order.status === 'picked-up'
+                    ? `<button class="rider-operational-action" type="button" data-rider-live-action="in-transit" data-order-id="${escapeMerchantText(order.id)}">Start delivery</button>`
+                    : order.status === 'in-transit'
+                        ? `<button class="rider-operational-action" type="button" data-rider-live-action="delivered" data-order-id="${escapeMerchantText(order.id)}">Mark delivered</button>`
+                        : '';
+        const offerNote = expired ? '<p>This offer has expired. Dispatch will release it shortly.</p>' : '';
+        return `<article class="rider-operational-order-card">
+          <div class="rider-operational-order-heading"><strong>${escapeMerchantText(order.id)} · ${escapeMerchantText(order.merchantName || 'Business')}</strong><span>${escapeMerchantText(statusLabels[order.status] || order.status)}</span></div>
+          <p><strong>Pickup:</strong> ${escapeMerchantText(order.merchantAddress || 'Pickup address unavailable')}</p>
+          ${pickupLink}
+          <p><strong>Items:</strong> ${items}</p>
+          <p><strong>Customer:</strong> ${escapeMerchantText(order.customerName || 'Customer')} · ${escapeMerchantText(order.deliveryAddress || 'Address unavailable')}</p>
+          ${dropoffLink}
+          ${contactLink}
+          ${order.paymentMethod === 'cash_on_delivery' ? `<p><strong>Cash to collect:</strong> ${formatMerchantCurrency(order.total)}</p>` : ''}
+          ${order.notes ? `<p><strong>Instructions:</strong> ${escapeMerchantText(order.notes)}</p>` : ''}
+          ${offerNote}
+          <div class="rider-operational-actions">${actions}</div>
+        </article>`;
+    }).join('')}</div>`;
+}
+
+async function handleRiderOperationalOrderAction(event) {
+    const button = event.target.closest('[data-rider-live-action]');
+    if (!button) return;
+    const orderId = button.dataset.orderId;
+    const action = button.dataset.riderLiveAction;
+    if (!orderId) return;
+    let reason = '';
+    if (action === 'decline') {
+        reason = window.prompt('Why are you declining this delivery offer?')?.trim() || '';
+        if (reason.length < 3) {
+            showToast('Enter a short reason to decline the offer.');
+            return;
+        }
+    }
+    if (action === 'delivered' && !window.confirm('Confirm that this order has been handed to the customer?')) return;
+
+    button.disabled = true;
+    try {
+        const { respondToRiderOffer, updateRiderOrderStatus } =
+            await import('./modules/customer-auth.js');
+        if (action === 'accept' || action === 'decline') {
+            const result = await respondToRiderOffer(orderId, action, reason);
+            showToast(result.status === 'expired' ? 'This offer expired and was released.' :
+                action === 'accept' ? 'Delivery accepted. Confirm pickup when you have the order.' : 'Offer declined.');
+        } else {
+            await updateRiderOrderStatus(orderId, action);
+            showToast(action === 'delivered' ? 'Delivery marked complete.' :
+                action === 'picked-up' ? 'Pickup confirmed.' : 'Delivery started.');
+        }
+        await refreshRiderOperationalWorkspace();
+    } catch (error) {
+        console.error('Unable to update the rider delivery.', error);
+        showToast(error.message || 'The delivery could not be updated.');
+        button.disabled = false;
+    }
 }
 
 async function renderCustomerOrders() {
@@ -3353,28 +3628,44 @@ async function renderCustomerOrders() {
         list.innerHTML = '<div class="rider-empty-state">You have not placed any orders yet.</div>';
         return;
     }
-    const orderSteps = ['new', 'preparing', 'ready', 'delivered'];
+    const orderSteps = ['new', 'preparing', 'ready', 'accepted', 'picked-up', 'in-transit', 'delivered'];
     clearCustomerTrackingMaps();
     list.innerHTML = orders.map(order => {
-        const completedThrough = order.status === 'delivered'
-            ? 3
-            : order.status === 'ready' ? 2
-                : order.status === 'preparing' ? 1 : 0;
-        const progress = orderSteps.map((step, index) =>
-            `<span class="${index <= completedThrough ? 'complete' : ''}">${step === 'new' ? 'Received' : step[0].toUpperCase() + step.slice(1)}</span>`
-        ).join('');
+        const progressStatus = order.status === 'offered' ? 'ready' : order.status;
+        const completedThrough = orderSteps.indexOf(progressStatus);
+        const progress = order.status === 'cancelled'
+            ? '<span class="complete">Cancelled</span>'
+            : orderSteps.map((step, index) =>
+                `<span class="${index <= completedThrough ? 'complete' : ''}">${({
+                    new: 'Received',
+                    preparing: 'Preparing',
+                    ready: 'Ready',
+                    accepted: 'Rider assigned',
+                    'picked-up': 'Picked up',
+                    'in-transit': 'On the way',
+                    delivered: 'Delivered'
+                })[step]}</span>`
+            ).join('');
         const status = ({
             new: 'Order received',
             preparing: 'Being prepared',
             ready: 'Ready for rider',
+            offered: 'Waiting for rider response',
+            accepted: 'Rider accepted',
+            'picked-up': 'Picked up',
+            'in-transit': 'On the way',
             delivered: 'Delivered',
             cancelled: 'Cancelled'
         }[order.status] || order.status);
+        const riderLocation = order.riderLocation
+            ? `<p class="customer-rider-location"><a href="https://maps.google.com/?q=${encodeURIComponent(`${order.riderLocation.latitude},${order.riderLocation.longitude}`)}" target="_blank" rel="noopener noreferrer">View rider location</a> · updated ${escapeMerchantText(new Date(order.riderLocation.updatedAt).toLocaleTimeString())}</p>`
+            : '';
         return `<article class="customer-order-card">
           <div class="customer-order-heading"><span>${escapeMerchantText(order.id)} · ${escapeMerchantText(order.merchant || 'Restaurant')}</span><span class="customer-order-status">${escapeMerchantText(status)}</span></div>
           <p>${escapeMerchantText(order.items || '')}<br>${escapeMerchantText(order.total || '')}</p>
           ${order.deliveryAddress ? `<p>Delivering to ${escapeMerchantText(order.deliveryAddress)}</p>` : ''}
           ${order.createdAt ? `<p>Placed ${escapeMerchantText(new Date(order.createdAt).toLocaleString())}</p>` : ''}
+          ${riderLocation}
           <div class="customer-order-progress">${progress}</div>
         </article>`;
     }).join('');
@@ -3399,6 +3690,13 @@ async function openCustomerOrders() {
     }
     document.getElementById('customerOrdersScreen').classList.add('active');
     rememberLastScreen('orders');
+    const customerOrdersScreen = document.getElementById('customerOrdersScreen');
+    if (customerOrdersScreen.dataset.polling !== 'true') {
+        customerOrdersScreen.dataset.polling = 'true';
+        window.setInterval(() => {
+            if (customerOrdersScreen.classList.contains('active')) void renderCustomerOrders();
+        }, 15000);
+    }
     await renderCustomerOrders();
 }
 
@@ -3410,6 +3708,7 @@ document.getElementById('customerOrdersBack')?.addEventListener('click', () => {
 function openAdmin() {
     document.getElementById('adminScreen').classList.add('active');
     rememberLastScreen('admin');
+    bindAdminLiveOperations();
     renderAdminDemoMetrics();
     renderAdminMarketplaceRequests();
     renderAdminMarketplaceAudit();
@@ -3428,6 +3727,119 @@ function openAdmin() {
         initAdminMarketplaceMap();
         setTimeout(() => adminMarketplaceMap?.invalidateSize(), 100);
     }
+}
+
+function bindAdminLiveOperations() {
+    const refreshButton = document.getElementById('adminLiveOperationsRefresh');
+    const list = document.getElementById('adminLiveOperationsList');
+    if (!refreshButton || !list) return;
+
+    if (refreshButton.dataset.bound !== 'true') {
+        refreshButton.dataset.bound = 'true';
+        refreshButton.addEventListener('click', refreshAdminLiveOperations);
+        list.addEventListener('click', async event => {
+            const button = event.target.closest('[data-admin-dispatch-order]');
+            if (!button) return;
+            const orderId = button.dataset.adminDispatchOrder;
+            const riderSelect = list.querySelector(`[data-admin-rider-select="${CSS.escape(orderId)}"]`);
+            const riderUid = riderSelect?.value;
+            if (!riderUid) {
+                showToast('Choose an available rider before dispatching.');
+                return;
+            }
+
+            button.disabled = true;
+            try {
+                const { dispatchOrderToRider } = await import('./modules/customer-auth.js');
+                await dispatchOrderToRider(orderId, riderUid);
+                showToast(`Delivery offer sent for ${orderId}.`);
+                await refreshAdminLiveOperations();
+            } catch (error) {
+                console.error('Unable to dispatch the live order.', error);
+                showToast(error.message || 'The delivery offer could not be sent.');
+                button.disabled = false;
+            }
+        });
+        window.setInterval(() => {
+            if (document.getElementById('adminScreen')?.classList.contains('active')) {
+                void refreshAdminLiveOperations();
+            }
+        }, 15000);
+    }
+
+    void refreshAdminLiveOperations();
+}
+
+async function refreshAdminLiveOperations() {
+    const status = document.getElementById('adminLiveOperationsStatus');
+    const list = document.getElementById('adminLiveOperationsList');
+    const refreshButton = document.getElementById('adminLiveOperationsRefresh');
+    if (!status || !list || list.dataset.loading === 'true') return;
+
+    list.dataset.loading = 'true';
+    if (refreshButton) refreshButton.disabled = true;
+    status.textContent = 'Refreshing server-backed order and rider data…';
+    try {
+        const { listAdminOperationalOrders, listAdminOperationalRiders } =
+            await import('./modules/customer-auth.js');
+        const [orders, riders] = await Promise.all([
+            listAdminOperationalOrders(),
+            listAdminOperationalRiders()
+        ]);
+        renderAdminLiveOperations(orders, riders);
+        const onlineCount = riders.filter(rider =>
+            rider.status === 'active' && rider.availability === 'online' && !rider.activeOrderId
+        ).length;
+        status.textContent = `Live Firebase data · ${orders.length} recent orders · ${onlineCount} available rider${onlineCount === 1 ? '' : 's'}.`;
+    } catch (error) {
+        console.error('Unable to load admin live operations.', error);
+        status.textContent = error.message || 'Live operations could not be loaded.';
+        list.replaceChildren();
+    } finally {
+        list.dataset.loading = 'false';
+        if (refreshButton) refreshButton.disabled = false;
+    }
+}
+
+function renderAdminLiveOperations(orders, riders) {
+    const list = document.getElementById('adminLiveOperationsList');
+    if (!list) return;
+    const eligibleRiders = riders.filter(rider =>
+        rider.status === 'active' && rider.availability === 'online' && !rider.activeOrderId
+    );
+    if (!orders.length) {
+        list.innerHTML = '<p class="admin-live-empty">No server-backed orders have been placed yet.</p>';
+        return;
+    }
+
+    list.innerHTML = orders.map(order => {
+        const offerExpired = order.status === 'offered' &&
+            (!order.riderOfferExpiresAt || Date.parse(order.riderOfferExpiresAt) <= Date.now());
+        const canDispatch = order.status === 'ready' || offerExpired;
+        const items = order.items.map(item =>
+            `${item.quantity} × ${escapeMerchantText(item.name)}`
+        ).join(', ');
+        const riderControls = canDispatch
+            ? `<div class="admin-live-dispatch-controls">
+                <select data-admin-rider-select="${escapeMerchantText(order.id)}" aria-label="Select rider for order ${escapeMerchantText(order.id)}">
+                  <option value="">Choose available rider</option>
+                  ${eligibleRiders.map(rider => `<option value="${escapeMerchantText(rider.uid)}">${escapeMerchantText(rider.name)} · online</option>`).join('')}
+                </select>
+                <button class="mini-btn" type="button" data-admin-dispatch-order="${escapeMerchantText(order.id)}" ${eligibleRiders.length ? '' : 'disabled'}>Send rider offer</button>
+              </div>`
+            : order.status === 'offered'
+                ? `<p>Rider offer expires ${escapeMerchantText(new Date(order.riderOfferExpiresAt).toLocaleTimeString())}.</p>`
+                : '';
+        return `<article class="admin-live-order-card">
+          <div class="admin-live-order-heading"><strong>${escapeMerchantText(order.id)} · ${escapeMerchantText(order.merchantName || 'Business')}</strong><span>${escapeMerchantText(order.status)}</span></div>
+          <p>${escapeMerchantText(order.customerName || 'Customer')} · ${escapeMerchantText(order.contactPhone || 'No contact number')}</p>
+          <p>${items}</p>
+          <p><strong>${formatMerchantCurrency(order.total)}</strong> · ${escapeMerchantText(order.paymentMethod || 'Payment method pending')}</p>
+          <p>${escapeMerchantText(order.deliveryAddress || 'Delivery address missing')}</p>
+          ${order.status === 'offered' && order.riderUid ? `<p>Assigned rider account: ${escapeMerchantText(order.riderUid)}</p>` : ''}
+          ${riderControls}
+        </article>`;
+    }).join('');
 }
 
 document.getElementById('adminBackBtn')?.addEventListener('click', () => {
@@ -4970,8 +5382,62 @@ function bindAdminDashboard() {
 
 function openShopPortal() {
     navigateMerchantView('dashboard');
+    bindMerchantOrderingAvailability();
     bindMerchantLiveOrderInbox();
     setTimeout(initMerchantCharts, 300); // Delay to ensure canvas is visible
+}
+
+function bindMerchantOrderingAvailability() {
+    const button = document.getElementById('merchantOrderingAvailabilityToggle');
+    if (!button) return;
+    if (button.dataset.bound !== 'true') {
+        button.dataset.bound = 'true';
+        button.addEventListener('click', async () => {
+            const isOpen = button.dataset.isOpen === 'true';
+            button.disabled = true;
+            try {
+                const { setMerchantOrderingAvailability } = await import('./modules/customer-auth.js');
+                await setMerchantOrderingAvailability(!isOpen);
+                showToast(!isOpen ? 'Your business is now accepting customer orders.' : 'Customer ordering is paused.');
+                await refreshMerchantOrderingAvailability();
+                await refreshMerchantLiveOrders();
+            } catch (error) {
+                console.error('Unable to change merchant ordering availability.', error);
+                document.getElementById('merchantOrderingAvailabilityStatus').textContent =
+                    error.message || 'Store availability could not be updated.';
+                button.disabled = false;
+            }
+        });
+    }
+    void refreshMerchantOrderingAvailability();
+}
+
+async function refreshMerchantOrderingAvailability() {
+    const button = document.getElementById('merchantOrderingAvailabilityToggle');
+    const status = document.getElementById('merchantOrderingAvailabilityStatus');
+    if (!button || !status) return;
+    button.disabled = true;
+    try {
+        const { getMerchantOperationalStatus } = await import('./modules/customer-auth.js');
+        const merchant = await getMerchantOperationalStatus();
+        button.dataset.isOpen = String(merchant.orderingOpen);
+        if (!merchant.orderingEnabled) {
+            status.textContent = `${merchant.name || 'This business'} is not yet approved to accept orders. Contact an administrator after completing business verification and menu setup.`;
+            button.textContent = 'Orders not approved';
+            return;
+        }
+        status.textContent = merchant.orderingOpen
+            ? `${merchant.name} is open and can receive new customer orders.`
+            : `${merchant.name} is closed to new orders. Existing orders continue through the live inbox.`;
+        button.textContent = merchant.orderingOpen ? 'Pause new orders' : 'Start accepting orders';
+        button.disabled = false;
+        const headerStatus = document.getElementById('merchantStoreStatusText');
+        if (headerStatus) headerStatus.textContent = merchant.orderingOpen ? 'Open for orders' : 'Closed to orders';
+    } catch (error) {
+        console.error('Unable to load merchant ordering availability.', error);
+        status.textContent = error.message || 'Store availability could not be loaded.';
+        button.textContent = 'Store status unavailable';
+    }
 }
 
 function bindMerchantLiveOrderInbox() {
@@ -5000,6 +5466,11 @@ function bindMerchantLiveOrderInbox() {
             }
         });
         refreshButton.addEventListener('click', refreshMerchantLiveOrders);
+        window.setInterval(() => {
+            if (document.getElementById('shopPortalScreen')?.classList.contains('active')) {
+                void refreshMerchantLiveOrders();
+            }
+        }, 15000);
     }
 
     refreshMerchantLiveOrders();

@@ -2213,6 +2213,196 @@ body.merchant-nav-open .merchant-nav-backdrop { opacity: 1; pointer-events: auto
   #newHomeScreen .shop-item.is-active{ transform:scale(1.06); }
 }
 
+.admin-live-operations-list {
+  display:grid;
+  gap:12px;
+  margin-top:12px;
+}
+.admin-live-order-card {
+  display:grid;
+  gap:7px;
+  padding:14px;
+  border:1px solid #e1e9e5;
+  border-radius:12px;
+  background:#fff;
+}
+.admin-live-order-card p {
+  margin:0;
+  color:#56665d;
+  font-size:.86rem;
+  line-height:1.45;
+  overflow-wrap:anywhere;
+}
+.admin-live-order-heading,
+.admin-live-dispatch-controls {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:10px;
+}
+.admin-live-order-heading span {
+  padding:4px 8px;
+  border-radius:999px;
+  background:#edf5ef;
+  color:#22633e;
+  font-size:.72rem;
+  font-weight:800;
+  text-transform:capitalize;
+}
+.admin-live-dispatch-controls select {
+  min-width:0;
+  min-height:40px;
+  flex:1;
+  padding:8px;
+  border:1px solid #d6e1db;
+  border-radius:8px;
+  background:#fff;
+  font:inherit;
+}
+.admin-live-empty {
+  margin:0;
+  padding:18px;
+  border:1px dashed #d1ded5;
+  border-radius:10px;
+  color:#66766d;
+}
+
+#riderScreen.rider-live-mode > :not(#riderOperationalWorkspace) {
+  display:none !important;
+}
+#riderOperationalWorkspace {
+  position:absolute;
+  inset:0;
+  z-index:5;
+  display:flex;
+  flex-direction:column;
+  gap:16px;
+  overflow-y:auto;
+  padding:calc(18px + env(safe-area-inset-top)) 16px calc(20px + env(safe-area-inset-bottom));
+  background:#f4f8f5;
+  color:#203b2d;
+}
+.rider-operational-header,
+.rider-operational-availability,
+.rider-operational-orders-heading {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:12px;
+}
+.rider-operational-header span,
+.rider-operational-orders-heading span {
+  color:#52705e;
+  font-size:.68rem;
+  font-weight:850;
+  letter-spacing:.12em;
+}
+.rider-operational-header h1,
+.rider-operational-orders-heading h2 {
+  margin:4px 0 0;
+}
+.rider-operational-availability,
+.rider-operational-orders,
+.rider-operational-note {
+  padding:16px;
+  border:1px solid #e0e9e2;
+  border-radius:16px;
+  background:#fff;
+  box-shadow:0 6px 18px rgba(31,74,48,.05);
+}
+.rider-operational-availability strong {
+  font-size:1.1rem;
+}
+.rider-operational-availability p,
+.rider-operational-note {
+  margin:5px 0 0;
+  color:#68776e;
+  font-size:.84rem;
+  line-height:1.5;
+}
+#riderOperationalAvailabilityToggle,
+.rider-operational-action {
+  min-height:42px;
+  padding:9px 13px;
+  border:0;
+  border-radius:10px;
+  background:#138453;
+  color:#fff;
+  font:inherit;
+  font-weight:800;
+  cursor:pointer;
+}
+#riderOperationalAvailabilityToggle[aria-pressed="true"] {
+  background:#a43b35;
+}
+.rider-operational-orders {
+  flex:1;
+}
+.rider-operational-orders-heading {
+  margin-bottom:12px;
+}
+.rider-operational-orders-heading h2 {
+  font-size:1.1rem;
+}
+.rider-operational-order-list {
+  display:grid;
+  gap:12px;
+}
+.rider-operational-order-card {
+  display:grid;
+  gap:8px;
+  padding:14px;
+  border:1px solid #e1e9e5;
+  border-radius:12px;
+  background:#fbfdfb;
+}
+.rider-operational-order-card p {
+  margin:0;
+  color:#53645a;
+  font-size:.84rem;
+  line-height:1.45;
+  overflow-wrap:anywhere;
+}
+.rider-operational-order-card a {
+  color:#087a5b;
+  font-weight:750;
+}
+.rider-operational-order-heading {
+  display:flex;
+  justify-content:space-between;
+  gap:10px;
+  font-weight:850;
+}
+.rider-operational-order-heading span {
+  color:#28764a;
+  font-size:.78rem;
+  text-transform:capitalize;
+}
+.rider-operational-actions {
+  display:flex;
+  flex-wrap:wrap;
+  gap:8px;
+}
+.rider-operational-action.secondary {
+  border:1px solid #c9d8cd;
+  background:#fff;
+  color:#3e5546;
+}
+.rider-operational-note {
+  margin:0;
+}
+
+@media (max-width: 600px) {
+  .admin-live-dispatch-controls {
+    align-items:stretch;
+    flex-direction:column;
+  }
+  .rider-operational-availability {
+    align-items:flex-start;
+    flex-direction:column;
+  }
+}
+
 /* Food ordering screens */
 #restaurantScreen {
   background: #f7f8f4;

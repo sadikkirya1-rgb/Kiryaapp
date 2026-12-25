@@ -1012,6 +1012,28 @@
 </div>
 
 <div id="riderScreen" class="generic-screen">
+  <section id="riderOperationalWorkspace" aria-labelledby="riderOperationalHeading">
+    <header class="rider-operational-header">
+      <div>
+        <span>VERIFIED RIDER WORKSPACE</span>
+        <h1 id="riderOperationalHeading">Delivery operations</h1>
+      </div>
+      <button class="mini-btn" type="button" data-auth-sign-out>Sign out</button>
+    </header>
+    <div class="rider-operational-availability">
+      <div><strong id="riderOperationalAvailability">Offline</strong><p id="riderOperationalLocationStatus" role="status" aria-live="polite">Go online to share your device location and receive assigned offers.</p></div>
+      <button id="riderOperationalAvailabilityToggle" type="button" aria-pressed="false">Go online</button>
+    </div>
+    <section class="rider-operational-orders" aria-labelledby="riderOperationalOrdersHeading">
+      <div class="rider-operational-orders-heading">
+        <div><span>SERVER-BACKED WORK QUEUE</span><h2 id="riderOperationalOrdersHeading">Your deliveries</h2></div>
+        <button id="riderOperationalRefresh" class="mini-btn" type="button">Refresh</button>
+      </div>
+      <div id="riderOperationalOrdersList" aria-live="polite">Loading assigned deliveries…</div>
+    </section>
+    <p class="rider-operational-note">Delivery pay and payouts are not shown until the platform’s rider compensation policy is configured. Keep device location enabled while online; location sharing stops when you go offline.</p>
+  </section>
+
   <div id="riderMap" class="rider-map-container"></div>
   
   <div class="rider-overlay-ui">
@@ -1200,6 +1222,18 @@
 
       <div class="generic-content admin-dashboard">
         <div class="admin-section active" data-section="overview">
+          <section class="dashboard-card admin-live-operations" aria-labelledby="adminLiveOperationsHeading">
+            <div class="section-header">
+              <div>
+                <h3 id="adminLiveOperationsHeading">Live order operations</h3>
+                <p class="admin-vendor-description">Server-backed orders and currently available verified riders. Dispatching a ready order creates a five-minute rider offer.</p>
+              </div>
+              <button class="mini-btn" id="adminLiveOperationsRefresh" type="button">Refresh live queue</button>
+            </div>
+            <p id="adminLiveOperationsStatus" class="login-status" role="status" aria-live="polite">Loading live orders and rider availability…</p>
+            <div id="adminLiveOperationsList" class="admin-live-operations-list" aria-live="polite"></div>
+          </section>
+
           <div class="admin-toolbar">
             <div class="admin-chip-row">
               <button class="admin-chip active" data-filter="all" type="button">All</button>
@@ -1756,6 +1790,13 @@
   <div class="merchant-layout">
     <main class="merchant-main">
     <div class="generic-content" id="merchantPortalContent">
+    <section class="merchant-record-panel" aria-labelledby="merchantOrderingAvailabilityHeading">
+      <div class="merchant-section-heading">
+        <h2 id="merchantOrderingAvailabilityHeading">Customer ordering</h2>
+        <button class="merchant-button-primary" id="merchantOrderingAvailabilityToggle" type="button" aria-pressed="false" disabled>Loading store status…</button>
+      </div>
+      <p id="merchantOrderingAvailabilityStatus" role="status" aria-live="polite">Checking the verified business status…</p>
+    </section>
     <section class="merchant-record-panel" aria-labelledby="merchantLiveOrdersHeading">
       <div class="merchant-section-heading">
         <h2 id="merchantLiveOrdersHeading">Live order inbox</h2>

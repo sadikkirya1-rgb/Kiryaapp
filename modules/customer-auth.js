@@ -15,6 +15,17 @@ async function getAuthContext() {
     return authContextPromise;
 }
 
+async function callAppFunction(name, data) {
+    const [app, functionsSdk] = await Promise.all([
+        getFirebaseApp(),
+        import(`${firebaseSdkUrl}/firebase-functions.js`)
+    ]);
+    const functions = functionsSdk.getFunctions(app, 'africa-south1');
+    const callable = functionsSdk.httpsCallable(functions, name);
+    const result = await callable(data);
+    return result.data;
+}
+
 export async function getCurrentCustomer() {
     const { auth, authSdk } = await getAuthContext();
     await auth.authStateReady();
@@ -186,4 +197,54 @@ export async function updateMerchantOrderStatus(orderId, status) {
     const updateStatus = functionsSdk.httpsCallable(functions, 'updateMerchantOrderStatus');
     const result = await updateStatus({ orderId, status });
     return result.data;
+}
+
+export async function getMerchantOperationalStatus() {
+    return callAppFunction('getMerchantOperationalStatus');
+}
+
+export async function setMerchantOrderingAvailability(isOpen) {
+    return callAppFunction('setMerchantOrderingAvailability', { isOpen });
+}
+
+export async function listAdminOperationalOrders() {
+    const result = await callAppFunction('listAdminOperationalOrders');
+    if (!Array.isArray(result?.orders)) throw new Error('The live order queue response is invalid.');
+    return result.orders;
+}
+
+export async function listAdminOperationalRiders() {
+    const result = await callAppFunction('listAdminOperationalRiders');
+    if (!Array.isArray(result?.riders)) throw new Error('The active rider response is invalid.');
+    return result.riders;
+}
+
+export async function dispatchOrderToRider(orderId, riderUid) {
+    return callAppFunction('dispatchOrderToRider', { orderId, riderUid });
+}
+
+export async function listRiderOperationalOrders() {
+    const result = await callAppFunction('listRiderOperationalOrders');
+    if (!Array.isArray(result?.orders)) throw new Error('The rider order response is invalid.');
+    return result.orders;
+}
+
+export async function setRiderAvailability(isOnline, location) {
+    return callAppFunction('setRiderAvailability', { isOnline, ...location });
+}
+
+export async function getRiderOperationalStatus() {
+    return callAppFunction('getRiderOperationalStatus');
+}
+
+export async function updateRiderLocation(location) {
+    return callAppFunction('updateRiderLocation', location);
+}
+
+export async function respondToRiderOffer(orderId, action, reason = '') {
+    return callAppFunction('respondToRiderOffer', { orderId, action, reason });
+}
+
+export async function updateRiderOrderStatus(orderId, status) {
+    return callAppFunction('updateRiderOrderStatus', { orderId, status });
 }

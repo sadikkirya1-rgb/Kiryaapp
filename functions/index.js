@@ -7,6 +7,7 @@ import { FieldValue, getFirestore } from 'firebase-admin/firestore';
 import { HttpsError, onCall } from 'firebase-functions/v2/https';
 import { logger } from 'firebase-functions/logger';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
+import { canTransitionOrderStatus } from './order-workflow.js';
 
 if (getApps().length === 0) initializeApp();
 
@@ -77,6 +78,107 @@ const launchCatalog = [
 
 function isNonAnonymousUser(request) {
     return Boolean(request.auth && request.auth.token.firebase?.sign_in_provider !== 'anonymous');
+}
+
+async function requireStaffAccount(request, role) {
+    if (!isNonAnonymousUser(request)) {
+        throw new HttpsError('unauthenticated', 'A staff sign-in is required.');
+    }
+    if (request.auth.token.role !== role) {
+        throw new HttpsError('permission-denied', `Only ${role} accounts can perform this action.`);
+    }
+
+    const snapshot = await getFirestore().collection('staffDirectory').doc(request.auth.uid).get();
+    const staff = snapshot.data();
+    if (!snapshot.exists || staff?.role !== role || staff.status !== 'active') {
+        throw new HttpsError('permission-denied', 'This staff account is not active.');
+    }
+    return staff;
+}
+
+function appendOrderStatusHistory(order, status, actorUid, actorRole, reason) {
+    const history = Array.isArray(order.statusHistory) ? order.statusHistory.slice(-49) : [];
+    return [...history, {
+        status,
+        at: new Date().toISOString(),
+        actorUid,
+        actorRole,
+        ...(reason ? { reason } : {})
+    }];
+}
+
+function timestampToIso(value) {
+    return value?.toDate?.().toISOString() || null;
+}
+
+function validateOrderId(orderId) {
+    if (typeof orderId !== 'string' || !/^[A-Za-z0-9_-]{1,120}$/.test(orderId)) {
+        throw new HttpsError('invalid-argument', 'A valid order ID is required.');
+    }
+    return orderId;
+}
+
+async function sendOperationalNotification(uid, notificationType, title, body, orderId) {
+    if (typeof uid !== 'string' || !uid) return;
+    try {
+        const db = getFirestore();
+        const devices = await db.collection('pushSubscriptions')
+            .where('uid', '==', uid)
+            .limit(50)
+            .get();
+        const tokenDocuments = devices.docs.filter(document =>
+            typeof document.data().token === 'string' && document.data().token
+        );
+        for (let offset = 0; offset < tokenDocuments.length; offset += 500) {
+            const batch = tokenDocuments.slice(offset, offset + 500);
+            const tokens = batch.map(document => document.data().token);
+            const result = await getMessaging().sendEachForMulticast({
+                tokens,
+                notification: { title, body },
+                data: {
+                    url: '/#orders',
+                    orderId,
+                    notificationType
+                },
+                webpush: {
+                    notification: {
+                        icon: `${appUrl}/assets/ingofood-pwa-512.png`,
+                        badge: `${appUrl}/assets/food-delivery-rider-badge-96.png`,
+                        tag: `${notificationType}-${orderId}`,
+                        requireInteraction: true,
+                        vibrate: [200, 100, 200]
+                    },
+                    fcmOptions: { link: `${appUrl}/#orders` }
+                }
+            });
+            const invalidCodes = new Set([
+                'messaging/registration-token-not-registered',
+                'messaging/invalid-registration-token'
+            ]);
+            const cleanup = [];
+            result.responses.forEach((response, index) => {
+                if (response.success) return;
+                if (invalidCodes.has(response.error?.code)) {
+                    cleanup.push(batch[index].ref.delete());
+                } else {
+                    logger.warn('Failed to send an operational push notification.', {
+                        uid,
+                        orderId,
+                        notificationType,
+                        errorCode: response.error?.code || 'unknown'
+                    });
+                }
+            });
+            await Promise.all(cleanup);
+        }
+    } catch (error) {
+        logger.error('Unable to deliver an operational push notification.', {
+            uid,
+            orderId,
+            notificationType,
+            error
+        });
+    }
 }
 
 const marketingMessages = [
@@ -193,9 +295,6 @@ function validateSubscription(request) {
     if (typeof data.appUpdates !== 'boolean' || typeof data.marketing !== 'boolean') {
         throw new HttpsError('invalid-argument', 'Notification preferences are invalid.');
     }
-    if (!data.appUpdates && !data.marketing) {
-        throw new HttpsError('invalid-argument', 'Select at least one notification type.');
-    }
     return data;
 }
 
@@ -214,6 +313,16 @@ export const registerPushSubscription = onCall({ region, maxInstances: 3 }, asyn
             : messaging.unsubscribeFromTopic(data.token, marketingTopic)
     ];
     await Promise.all(subscriptions);
+    await getFirestore().collection('pushSubscriptions')
+        .doc(createHash('sha256').update(data.token).digest('hex'))
+        .set({
+            uid: request.auth.uid,
+            token: data.token,
+            role: data.role,
+            appUpdates: data.appUpdates,
+            marketing: data.marketing,
+            updatedAt: FieldValue.serverTimestamp()
+        }, { merge: true });
 
     return { registered: true };
 });
@@ -227,6 +336,9 @@ export const unregisterPushSubscription = onCall({ region, maxInstances: 3 }, as
 
     const messaging = getMessaging();
     await Promise.all(allTopics.map(topic => messaging.unsubscribeFromTopic(token, topic)));
+    await getFirestore().collection('pushSubscriptions')
+        .doc(createHash('sha256').update(token).digest('hex'))
+        .delete();
     return { unregistered: true };
 });
 
@@ -272,9 +384,7 @@ export const saveCustomerProfile = onCall({ region, maxInstances: 5 }, async req
 });
 
 export const createStaffAccount = onCall({ region, maxInstances: 5 }, async request => {
-    if (!isNonAnonymousUser(request) || request.auth.token.role !== 'admin') {
-        throw new HttpsError('permission-denied', 'Only an app administrator can create staff accounts.');
-    }
+    await requireStaffAccount(request, 'admin');
 
     const data = request.data;
     if (!data || typeof data !== 'object' || Array.isArray(data)) {
@@ -360,6 +470,14 @@ export const createStaffAccount = onCall({ region, maxInstances: 5 }, async requ
                 updatedAt: FieldValue.serverTimestamp(),
                 ...(!originalClaims.role ? { createdAt: FieldValue.serverTimestamp() } : {})
             }, { merge: true });
+            if (staffRole === 'rider') {
+                transaction.set(db.collection('riderProfiles').doc(user.uid), {
+                    uid: user.uid,
+                    availability: 'offline',
+                    updatedAt: FieldValue.serverTimestamp(),
+                    ...(!originalClaims.role ? { createdAt: FieldValue.serverTimestamp() } : {})
+                }, { merge: true });
+            }
             if (merchantPrivateRef) {
                 transaction.set(merchantPrivateRef, {
                     ownerUid: user.uid,
@@ -422,6 +540,14 @@ export const bootstrapFirstAdmin = onCall({ region, maxInstances: 2 }, async req
     });
 
     await auth.setCustomUserClaims(user.uid, { ...user.customClaims, role: 'admin' });
+    await db.collection('staffDirectory').doc(user.uid).set({
+        uid: user.uid,
+        email: initialAdminEmail,
+        displayName: user.displayName || 'Platform Administrator',
+        role: 'admin',
+        status: 'active',
+        updatedAt: FieldValue.serverTimestamp()
+    }, { merge: true });
     await bootstrapRef.set({
         uid: user.uid,
         email: initialAdminEmail,
@@ -522,6 +648,11 @@ export const listCustomerCatalog = onCall({ region, maxInstances: 5 }, async () 
                     merchant.orderingEnabled === true &&
                     merchant.sampleData !== true &&
                     Boolean(privateSnapshot.data()?.ownerUid),
+                orderingOpen: merchant.status === 'active' &&
+                    merchant.orderingEnabled === true &&
+                    merchant.orderingOpen === true &&
+                    merchant.sampleData !== true &&
+                    Boolean(privateSnapshot.data()?.ownerUid),
                 deliveryFee: Number.isSafeInteger(merchant.deliveryFee) ? merchant.deliveryFee : null,
                 minimumOrder: Number.isSafeInteger(merchant.minimumOrder) ? merchant.minimumOrder : null,
                 products: productsSnapshot.docs.map(productDocument => ({
@@ -538,9 +669,7 @@ export const listCustomerCatalog = onCall({ region, maxInstances: 5 }, async () 
 });
 
 export const saveMerchantCatalog = onCall({ region, maxInstances: 5 }, async request => {
-    if (!isNonAnonymousUser(request) || request.auth.token.role !== 'admin') {
-        throw new HttpsError('permission-denied', 'Only an app administrator can manage business listings.');
-    }
+    await requireStaffAccount(request, 'admin');
 
     const data = request.data;
     if (!data || typeof data !== 'object' || Array.isArray(data)) {
@@ -623,7 +752,8 @@ export const saveMerchantCatalog = onCall({ region, maxInstances: 5 }, async req
         deliveryFee,
         minimumOrder,
         status,
-        orderingEnabled: false,
+        orderingEnabled: existingSnapshot.data()?.orderingEnabled === true,
+        orderingOpen: false,
         sampleData: false,
         updatedAt: FieldValue.serverTimestamp(),
         ...(!existingSnapshot.exists ? { createdAt: FieldValue.serverTimestamp() } : {})
@@ -633,9 +763,7 @@ export const saveMerchantCatalog = onCall({ region, maxInstances: 5 }, async req
 });
 
 export const activateMerchantOrdering = onCall({ region, maxInstances: 5 }, async request => {
-    if (!isNonAnonymousUser(request) || request.auth.token.role !== 'admin') {
-        throw new HttpsError('permission-denied', 'Only an app administrator can activate a business.');
-    }
+    await requireStaffAccount(request, 'admin');
     const merchantId = request.data?.merchantId;
     if (typeof merchantId !== 'string' || !/^[A-Za-z0-9_-]{1,120}$/.test(merchantId)) {
         throw new HttpsError('invalid-argument', 'A valid business ID is required.');
@@ -657,11 +785,60 @@ export const activateMerchantOrdering = onCall({ region, maxInstances: 5 }, asyn
     await merchantRef.update({
         status: 'active',
         orderingEnabled: true,
+        orderingOpen: false,
         orderingEnabledAt: FieldValue.serverTimestamp(),
         updatedAt: FieldValue.serverTimestamp()
     });
     logger.info('Activated ordering for a merchant.', { merchantId, administratorUid: request.auth.uid });
     return { merchantId, status: 'active', orderingEnabled: true };
+});
+
+export const getMerchantOperationalStatus = onCall({ region, maxInstances: 5 }, async request => {
+    const staff = await requireStaffAccount(request, 'merchant');
+    if (typeof staff.merchantId !== 'string' || !staff.merchantId) {
+        throw new HttpsError('failed-precondition', 'This merchant account is not linked to a business.');
+    }
+    const snapshot = await getFirestore().collection('merchants').doc(staff.merchantId).get();
+    if (!snapshot.exists) throw new HttpsError('not-found', 'The linked business record no longer exists.');
+    const merchant = snapshot.data();
+    return {
+        merchantId: staff.merchantId,
+        name: String(merchant.name || ''),
+        status: String(merchant.status || 'pending'),
+        orderingEnabled: merchant.orderingEnabled === true && merchant.sampleData !== true,
+        orderingOpen: merchant.orderingOpen === true && merchant.orderingEnabled === true &&
+            merchant.status === 'active' && merchant.sampleData !== true
+    };
+});
+
+export const setMerchantOrderingAvailability = onCall({ region, maxInstances: 5 }, async request => {
+    const staff = await requireStaffAccount(request, 'merchant');
+    const isOpen = request.data?.isOpen;
+    if (typeof isOpen !== 'boolean') {
+        throw new HttpsError('invalid-argument', 'Store availability must be true or false.');
+    }
+
+    if (typeof staff.merchantId !== 'string' || !staff.merchantId) {
+        throw new HttpsError('failed-precondition', 'This merchant account is not linked to a business.');
+    }
+    const merchantRef = getFirestore().collection('merchants').doc(staff.merchantId);
+    const merchantSnapshot = await merchantRef.get();
+    const merchant = merchantSnapshot.data();
+    if (!merchantSnapshot.exists || merchant.status !== 'active' ||
+        merchant.orderingEnabled !== true || merchant.sampleData === true) {
+        throw new HttpsError('failed-precondition', 'This business is not approved to accept orders.');
+    }
+    await merchantRef.update({
+        orderingOpen: isOpen,
+        orderingAvailabilityUpdatedAt: FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp()
+    });
+    logger.info('Merchant changed ordering availability.', {
+        merchantId: staff.merchantId,
+        merchantUid: request.auth.uid,
+        isOpen
+    });
+    return { merchantId: staff.merchantId, isOpen };
 });
 
 export const createCashOnDeliveryOrder = onCall({ region, maxInstances: 10 }, async request => {
@@ -765,7 +942,8 @@ export const createCashOnDeliveryOrder = onCall({ region, maxInstances: 10 }, as
         }
         const merchant = merchantSnapshot.data();
         const merchantPrivate = merchantPrivateSnapshot.data();
-        if (merchant.status !== 'active' || merchant.orderingEnabled !== true || merchant.sampleData === true ||
+        if (merchant.status !== 'active' || merchant.orderingEnabled !== true ||
+            merchant.orderingOpen !== true || merchant.sampleData === true ||
             merchant.town !== 'Mbale City' ||
             typeof merchantPrivate.ownerUid !== 'string' || !merchantPrivate.ownerUid) {
             throw new HttpsError('failed-precondition', 'This restaurant is not accepting Mbale orders.');
@@ -814,6 +992,8 @@ export const createCashOnDeliveryOrder = onCall({ region, maxInstances: 10 }, as
             merchantId,
             merchantOwnerUid: merchantPrivate.ownerUid,
             merchantName: String(merchant.name || ''),
+            merchantAddress: String(merchant.address || ''),
+            merchantCoordinates: merchant.coordinates || null,
             items: lines,
             deliveryAddress: deliveryAddress.fullAddress.trim(),
             contactPhone,
@@ -840,7 +1020,14 @@ export const createCashOnDeliveryOrder = onCall({ region, maxInstances: 10 }, as
             total,
             createdAt: FieldValue.serverTimestamp()
         });
-        return { id: orderRef.id, repeated: false, subtotal, deliveryFee: merchant.deliveryFee, total };
+        return {
+            id: orderRef.id,
+            repeated: false,
+            subtotal,
+            deliveryFee: merchant.deliveryFee,
+            total,
+            merchantOwnerUid: merchantPrivate.ownerUid
+        };
     });
 
     logger.info('Created cash-on-delivery order.', {
@@ -849,7 +1036,22 @@ export const createCashOnDeliveryOrder = onCall({ region, maxInstances: 10 }, as
         merchantId,
         repeated: order.repeated
     });
-    return order;
+    if (!order.repeated) {
+        await sendOperationalNotification(
+            order.merchantOwnerUid,
+            'merchant-new-order',
+            'New customer order',
+            `Order ${order.id} is waiting in your live order inbox.`,
+            order.id
+        );
+    }
+    return {
+        id: order.id,
+        repeated: order.repeated,
+        subtotal: order.subtotal,
+        deliveryFee: order.deliveryFee,
+        total: order.total
+    };
 });
 
 export const listCustomerOrders = onCall({ region, maxInstances: 10 }, async request => {
@@ -858,15 +1060,23 @@ export const listCustomerOrders = onCall({ region, maxInstances: 10 }, async req
         throw new HttpsError('permission-denied', 'Only customer accounts can view customer order history.');
     }
 
-    const snapshot = await getFirestore()
+    const db = getFirestore();
+    const snapshot = await db
         .collection('orders')
         .where('customerUid', '==', request.auth.uid)
         .orderBy('createdAt', 'desc')
         .limit(50)
         .get();
     return {
-        orders: snapshot.docs.map(document => {
+        orders: await Promise.all(snapshot.docs.map(async document => {
             const order = document.data();
+            const activeDelivery = ['accepted', 'picked-up', 'in-transit'].includes(order.status);
+            const riderSnapshot = activeDelivery && typeof order.riderUid === 'string'
+                ? await db.collection('riderProfiles').doc(order.riderUid).get()
+                : null;
+            const rider = riderSnapshot?.data();
+            const lastLocationAt = rider?.lastLocationAt?.toDate?.() || null;
+            const locationIsFresh = lastLocationAt && Date.now() - lastLocationAt.getTime() <= 120000;
             return {
                 id: document.id,
                 merchantName: order.merchantName || '',
@@ -875,18 +1085,29 @@ export const listCustomerOrders = onCall({ region, maxInstances: 10 }, async req
                 total: order.total,
                 currency: order.currency || 'UGX',
                 status: order.status || 'new',
+                statusHistory: Array.isArray(order.statusHistory)
+                    ? order.statusHistory.slice(-20).map(event => ({
+                        status: String(event.status || ''),
+                        at: String(event.at || ''),
+                        ...(event.reason ? { reason: String(event.reason).slice(0, 300) } : {})
+                    }))
+                    : [],
+                riderLocation: locationIsFresh && rider?.location
+                    ? {
+                        latitude: rider.location.latitude,
+                        longitude: rider.location.longitude,
+                        updatedAt: lastLocationAt.toISOString()
+                    }
+                    : null,
                 createdAt: order.createdAt?.toDate?.().toISOString() || null,
                 updatedAt: order.updatedAt?.toDate?.().toISOString() || null
             };
-        })
+        }))
     };
 });
 
 export const listMerchantOrders = onCall({ region, maxInstances: 10 }, async request => {
-    if (!isNonAnonymousUser(request)) throw new HttpsError('unauthenticated', 'A merchant account is required to view orders.');
-    if (request.auth.token.role !== 'merchant') {
-        throw new HttpsError('permission-denied', 'Only merchant accounts can view merchant orders.');
-    }
+    await requireStaffAccount(request, 'merchant');
 
     const snapshot = await getFirestore()
         .collection('orders')
@@ -904,6 +1125,7 @@ export const listMerchantOrders = onCall({ region, maxInstances: 10 }, async req
                 contactPhone: order.contactPhone || '',
                 items: Array.isArray(order.items) ? order.items : [],
                 deliveryAddress: order.deliveryAddress || '',
+                merchantAddress: order.merchantAddress || '',
                 notes: order.notes || '',
                 needsCutlery: order.needsCutlery === true,
                 subtotal: order.subtotal,
@@ -919,10 +1141,7 @@ export const listMerchantOrders = onCall({ region, maxInstances: 10 }, async req
 });
 
 export const updateMerchantOrderStatus = onCall({ region, maxInstances: 10 }, async request => {
-    if (!isNonAnonymousUser(request)) throw new HttpsError('unauthenticated', 'A merchant account is required to update orders.');
-    if (request.auth.token.role !== 'merchant') {
-        throw new HttpsError('permission-denied', 'Only merchant accounts can update merchant orders.');
-    }
+    await requireStaffAccount(request, 'merchant');
 
     const data = request.data;
     if (!data || typeof data !== 'object' || Array.isArray(data)) {
@@ -939,8 +1158,9 @@ export const updateMerchantOrderStatus = onCall({ region, maxInstances: 10 }, as
     }
     if (reason.length > 300) throw new HttpsError('invalid-argument', 'Cancellation reason must be 300 characters or fewer.');
 
-    const orderRef = getFirestore().collection('orders').doc(orderId);
-    return getFirestore().runTransaction(async transaction => {
+    const db = getFirestore();
+    const orderRef = db.collection('orders').doc(orderId);
+    const outcome = await db.runTransaction(async transaction => {
         const orderSnapshot = await transaction.get(orderRef);
         if (!orderSnapshot.exists) throw new HttpsError('not-found', 'This order does not exist.');
         const order = orderSnapshot.data();
@@ -949,27 +1169,489 @@ export const updateMerchantOrderStatus = onCall({ region, maxInstances: 10 }, as
         }
         if (order.status === status) return { orderId, status, repeated: true };
 
-        const transitions = {
-            new: ['preparing', 'cancelled'],
-            preparing: ['ready', 'cancelled']
-        };
-        if (!transitions[order.status]?.includes(status)) {
+        if (!canTransitionOrderStatus('merchant', order.status, status)) {
             throw new HttpsError('failed-precondition', `An order cannot move from ${order.status} to ${status}.`);
         }
-        const updatedAt = new Date().toISOString();
-        const statusHistory = Array.isArray(order.statusHistory) ? order.statusHistory : [];
         transaction.update(orderRef, {
             status,
             ...(status === 'cancelled' ? { cancellationReason: reason || 'Cancelled by merchant.' } : {}),
-            statusHistory: [...statusHistory, {
-                status,
-                at: updatedAt,
-                actor: request.auth.uid
-            }],
+            statusHistory: appendOrderStatusHistory(order, status, request.auth.uid, 'merchant', reason),
             updatedAt: FieldValue.serverTimestamp()
         });
-        return { orderId, status, repeated: false };
+        return {
+            orderId,
+            status,
+            repeated: false,
+            customerUid: order.customerUid
+        };
     });
+    if (!outcome.repeated) {
+        await sendOperationalNotification(
+            outcome.customerUid,
+            'customer-order-status',
+            'Order update',
+            `Order ${orderId} is now ${status.replace('-', ' ')}.`,
+            orderId
+        );
+    }
+    return { orderId, status, repeated: outcome.repeated };
+});
+
+export const listAdminOperationalOrders = onCall({ region, maxInstances: 5 }, async request => {
+    await requireStaffAccount(request, 'admin');
+    const snapshot = await getFirestore().collection('orders')
+        .orderBy('createdAt', 'desc')
+        .limit(100)
+        .get();
+    return {
+        orders: snapshot.docs.map(document => {
+            const order = document.data();
+            return {
+                id: document.id,
+                merchantId: order.merchantId || '',
+                merchantName: order.merchantName || '',
+                customerName: order.recipientName || '',
+                contactPhone: order.contactPhone || '',
+                items: Array.isArray(order.items) ? order.items : [],
+                deliveryAddress: order.deliveryAddress || '',
+                notes: order.notes || '',
+                subtotal: order.subtotal,
+                deliveryFee: order.deliveryFee,
+                total: order.total,
+                currency: order.currency || 'UGX',
+                paymentMethod: order.paymentMethod || '',
+                status: order.status || 'new',
+                riderUid: order.riderUid || '',
+                riderOfferExpiresAt: timestampToIso(order.riderOfferExpiresAt),
+                createdAt: timestampToIso(order.createdAt),
+                updatedAt: timestampToIso(order.updatedAt)
+            };
+        })
+    };
+});
+
+export const listAdminOperationalRiders = onCall({ region, maxInstances: 5 }, async request => {
+    await requireStaffAccount(request, 'admin');
+    const db = getFirestore();
+    const staffSnapshot = await db.collection('staffDirectory')
+        .where('role', '==', 'rider')
+        .limit(200)
+        .get();
+    const riders = await Promise.all(staffSnapshot.docs.map(async document => {
+        const staff = document.data();
+        const profileSnapshot = await db.collection('riderProfiles').doc(document.id).get();
+        const profile = profileSnapshot.data() || {};
+        const lastLocationAt = profile.lastLocationAt?.toDate?.() || null;
+        const online = staff.status === 'active' &&
+            profile.availability === 'online' &&
+            lastLocationAt &&
+            Date.now() - lastLocationAt.getTime() <= 120000;
+        return {
+            uid: document.id,
+            name: staff.displayName || '',
+            email: staff.email || '',
+            phoneNumber: staff.phoneNumber || '',
+            status: staff.status || 'unknown',
+            availability: online ? 'online' : 'offline',
+            lastLocationAt: timestampToIso(profile.lastLocationAt),
+            activeOrderId: profile.activeOrderId || ''
+        };
+    }));
+    return { riders };
+});
+
+export const setRiderAvailability = onCall({ region, maxInstances: 10 }, async request => {
+    await requireStaffAccount(request, 'rider');
+    const isOnline = request.data?.isOnline;
+    if (typeof isOnline !== 'boolean') {
+        throw new HttpsError('invalid-argument', 'Rider availability must be true or false.');
+    }
+
+    let location = null;
+    if (isOnline) {
+        const { latitude, longitude } = request.data;
+        if (!Number.isFinite(latitude) || latitude < -90 || latitude > 90 ||
+            !Number.isFinite(longitude) || longitude < -180 || longitude > 180) {
+            throw new HttpsError('invalid-argument', 'Device location is required to go online.');
+        }
+        location = { latitude, longitude };
+    }
+
+    const db = getFirestore();
+    const profileRef = db.collection('riderProfiles').doc(request.auth.uid);
+    return db.runTransaction(async transaction => {
+        const profileSnapshot = await transaction.get(profileRef);
+        if (!profileSnapshot.exists) {
+            throw new HttpsError('failed-precondition', 'This rider profile has not been activated.');
+        }
+        const profile = profileSnapshot.data();
+        if (!isOnline && profile.activeOrderId) {
+            const activeOrderRef = db.collection('orders').doc(profile.activeOrderId);
+            const activeOrderSnapshot = await transaction.get(activeOrderRef);
+            if (activeOrderSnapshot.exists &&
+                ['offered', 'accepted', 'picked-up', 'in-transit'].includes(activeOrderSnapshot.data().status)) {
+                throw new HttpsError('failed-precondition', 'Complete or resolve the active delivery before going offline.');
+            }
+        }
+        transaction.set(profileRef, {
+            availability: isOnline ? 'online' : 'offline',
+            ...(location ? { location, lastLocationAt: FieldValue.serverTimestamp() } : {}),
+            updatedAt: FieldValue.serverTimestamp(),
+            ...(!isOnline ? { activeOrderId: FieldValue.delete() } : {})
+        }, { merge: true });
+        return { availability: isOnline ? 'online' : 'offline' };
+    });
+});
+
+export const updateRiderLocation = onCall({ region, maxInstances: 10 }, async request => {
+    await requireStaffAccount(request, 'rider');
+    const { latitude, longitude } = request.data || {};
+    if (!Number.isFinite(latitude) || latitude < -90 || latitude > 90 ||
+        !Number.isFinite(longitude) || longitude < -180 || longitude > 180) {
+        throw new HttpsError('invalid-argument', 'A valid device location is required.');
+    }
+
+    const profileRef = getFirestore().collection('riderProfiles').doc(request.auth.uid);
+    return getFirestore().runTransaction(async transaction => {
+        const profileSnapshot = await transaction.get(profileRef);
+        if (!profileSnapshot.exists || profileSnapshot.data().availability !== 'online') {
+            throw new HttpsError('failed-precondition', 'Go online before sharing your location.');
+        }
+        const lastUpdate = profileSnapshot.data().lastLocationAt?.toDate?.().getTime() || 0;
+        if (Date.now() - lastUpdate < 10000) return { updated: false };
+        transaction.update(profileRef, {
+            location: { latitude, longitude },
+            lastLocationAt: FieldValue.serverTimestamp(),
+            updatedAt: FieldValue.serverTimestamp()
+        });
+        return { updated: true };
+    });
+});
+
+export const getRiderOperationalStatus = onCall({ region, maxInstances: 10 }, async request => {
+    await requireStaffAccount(request, 'rider');
+    const snapshot = await getFirestore().collection('riderProfiles').doc(request.auth.uid).get();
+    if (!snapshot.exists) {
+        throw new HttpsError('failed-precondition', 'This rider profile has not been activated.');
+    }
+    const profile = snapshot.data();
+    const lastLocationAt = profile.lastLocationAt?.toDate?.() || null;
+    const online = profile.availability === 'online' && lastLocationAt &&
+        Date.now() - lastLocationAt.getTime() <= 120000;
+    return {
+        availability: online ? 'online' : 'offline',
+        lastLocationAt: timestampToIso(profile.lastLocationAt),
+        activeOrderId: profile.activeOrderId || ''
+    };
+});
+
+export const listRiderOperationalOrders = onCall({ region, maxInstances: 10 }, async request => {
+    await requireStaffAccount(request, 'rider');
+    const snapshot = await getFirestore().collection('orders')
+        .where('riderUid', '==', request.auth.uid)
+        .orderBy('createdAt', 'desc')
+        .limit(50)
+        .get();
+    return {
+        orders: snapshot.docs.map(document => {
+            const order = document.data();
+            return {
+                id: document.id,
+                merchantName: order.merchantName || '',
+                merchantAddress: order.merchantAddress || '',
+                customerName: order.recipientName || '',
+                contactPhone: order.contactPhone || '',
+                items: Array.isArray(order.items) ? order.items : [],
+                deliveryAddress: order.deliveryAddress || '',
+                notes: order.notes || '',
+                total: order.total,
+                currency: order.currency || 'UGX',
+                paymentMethod: order.paymentMethod || '',
+                status: order.status || '',
+                riderOfferExpiresAt: timestampToIso(order.riderOfferExpiresAt),
+                createdAt: timestampToIso(order.createdAt),
+                updatedAt: timestampToIso(order.updatedAt)
+            };
+        })
+    };
+});
+
+export const dispatchOrderToRider = onCall({ region, maxInstances: 10 }, async request => {
+    await requireStaffAccount(request, 'admin');
+    const orderId = validateOrderId(request.data?.orderId);
+    const riderUid = request.data?.riderUid;
+    if (typeof riderUid !== 'string' || riderUid.length < 1 || riderUid.length > 128) {
+        throw new HttpsError('invalid-argument', 'Choose an active rider.');
+    }
+
+    const db = getFirestore();
+    const orderRef = db.collection('orders').doc(orderId);
+    const riderStaffRef = db.collection('staffDirectory').doc(riderUid);
+    const riderProfileRef = db.collection('riderProfiles').doc(riderUid);
+    const result = await db.runTransaction(async transaction => {
+        const [orderSnapshot, riderStaffSnapshot, riderProfileSnapshot] = await Promise.all([
+            transaction.get(orderRef),
+            transaction.get(riderStaffRef),
+            transaction.get(riderProfileRef)
+        ]);
+        if (!orderSnapshot.exists) throw new HttpsError('not-found', 'This order does not exist.');
+        if (!riderStaffSnapshot.exists || riderStaffSnapshot.data().role !== 'rider' ||
+            riderStaffSnapshot.data().status !== 'active' || !riderProfileSnapshot.exists) {
+            throw new HttpsError('failed-precondition', 'The selected rider account is not active.');
+        }
+
+        const order = orderSnapshot.data();
+        const now = Date.now();
+        const offerExpiresAt = order.riderOfferExpiresAt?.toDate?.().getTime() || 0;
+        const expiredOffer = order.status === 'offered' && offerExpiresAt <= now;
+        if (order.status !== 'ready' && !expiredOffer) {
+            throw new HttpsError('failed-precondition', 'Only ready orders without a live rider offer can be dispatched.');
+        }
+        const riderProfile = riderProfileSnapshot.data();
+        const lastLocationAt = riderProfile.lastLocationAt?.toDate?.().getTime() || 0;
+        if (riderProfile.availability !== 'online' || now - lastLocationAt > 120000) {
+            throw new HttpsError('failed-precondition', 'The selected rider is offline or their location is stale.');
+        }
+
+        let previousRiderProfileRef = null;
+        let previousRiderProfile = null;
+        if (typeof order.riderUid === 'string' && order.riderUid !== riderUid) {
+            previousRiderProfileRef = db.collection('riderProfiles').doc(order.riderUid);
+            const previousRiderSnapshot = await transaction.get(previousRiderProfileRef);
+            previousRiderProfile = previousRiderSnapshot.data() || null;
+        }
+
+        const activeOrderId = riderProfile.activeOrderId;
+        if (activeOrderId && activeOrderId !== orderId) {
+            const activeOrderRef = db.collection('orders').doc(activeOrderId);
+            const activeOrderSnapshot = await transaction.get(activeOrderRef);
+            const activeOrder = activeOrderSnapshot.data();
+            const staleOffer = activeOrder?.status === 'offered' &&
+                (activeOrder.riderOfferExpiresAt?.toDate?.().getTime() || 0) <= now;
+            if (activeOrder && ['offered', 'accepted', 'picked-up', 'in-transit'].includes(activeOrder.status) && !staleOffer) {
+                throw new HttpsError('failed-precondition', 'The selected rider already has an active delivery.');
+            }
+            if (staleOffer) {
+                transaction.update(activeOrderRef, {
+                    status: 'ready',
+                    riderUid: null,
+                    riderOfferExpiresAt: FieldValue.delete(),
+                    statusHistory: appendOrderStatusHistory(activeOrder, 'ready', request.auth.uid, 'admin', 'Rider offer expired.'),
+                    updatedAt: FieldValue.serverTimestamp()
+                });
+            }
+        }
+
+        if (previousRiderProfileRef && previousRiderProfile?.activeOrderId === orderId) {
+            transaction.update(previousRiderProfileRef, {
+                activeOrderId: FieldValue.delete(),
+                updatedAt: FieldValue.serverTimestamp()
+            });
+        }
+        transaction.update(riderProfileRef, {
+            activeOrderId: orderId,
+            updatedAt: FieldValue.serverTimestamp()
+        });
+        transaction.update(orderRef, {
+            status: 'offered',
+            riderUid,
+            riderOfferExpiresAt: new Date(now + 5 * 60 * 1000),
+            statusHistory: appendOrderStatusHistory(order, 'offered', request.auth.uid, 'admin'),
+            updatedAt: FieldValue.serverTimestamp()
+        });
+        return { orderId, riderUid, status: 'offered' };
+    });
+    logger.info('Admin dispatched an order to a rider.', {
+        orderId,
+        riderUid,
+        administratorUid: request.auth.uid
+    });
+    await sendOperationalNotification(
+        riderUid,
+        'rider-delivery-offer',
+        'New delivery offer',
+        `Order ${orderId} is ready for your response.`,
+        orderId
+    );
+    return result;
+});
+
+export const respondToRiderOffer = onCall({ region, maxInstances: 10 }, async request => {
+    await requireStaffAccount(request, 'rider');
+    const orderId = validateOrderId(request.data?.orderId);
+    const action = request.data?.action;
+    const reason = typeof request.data?.reason === 'string' ? request.data.reason.trim() : '';
+    if (!['accept', 'decline'].includes(action) || reason.length > 300) {
+        throw new HttpsError('invalid-argument', 'Choose accept or decline and provide a valid optional reason.');
+    }
+    if (action === 'decline' && reason.length < 3) {
+        throw new HttpsError('invalid-argument', 'Provide a short reason when declining a delivery.');
+    }
+
+    const db = getFirestore();
+    const orderRef = db.collection('orders').doc(orderId);
+    const profileRef = db.collection('riderProfiles').doc(request.auth.uid);
+    const outcome = await db.runTransaction(async transaction => {
+        const [orderSnapshot, profileSnapshot] = await Promise.all([
+            transaction.get(orderRef),
+            transaction.get(profileRef)
+        ]);
+        if (!orderSnapshot.exists) throw new HttpsError('not-found', 'This delivery offer no longer exists.');
+        const order = orderSnapshot.data();
+        const profile = profileSnapshot.data() || {};
+        if (order.riderUid !== request.auth.uid || order.status !== 'offered' ||
+            profile.activeOrderId !== orderId) {
+            throw new HttpsError('failed-precondition', 'This offer is no longer assigned to your rider account.');
+        }
+
+        const expiresAt = order.riderOfferExpiresAt?.toDate?.().getTime() || 0;
+        if (expiresAt <= Date.now()) {
+            transaction.update(orderRef, {
+                status: 'ready',
+                riderUid: null,
+                riderOfferExpiresAt: FieldValue.delete(),
+                statusHistory: appendOrderStatusHistory(order, 'ready', request.auth.uid, 'rider', 'Offer expired.'),
+                updatedAt: FieldValue.serverTimestamp()
+            });
+            transaction.update(profileRef, {
+                activeOrderId: FieldValue.delete(),
+                updatedAt: FieldValue.serverTimestamp()
+            });
+            return { orderId, status: 'expired' };
+        }
+
+        const nextStatus = action === 'accept' ? 'accepted' : 'ready';
+        if (!canTransitionOrderStatus('rider', 'offered', nextStatus)) {
+            throw new HttpsError('failed-precondition', 'This offer cannot be updated.');
+        }
+        transaction.update(orderRef, {
+            status: nextStatus,
+            ...(action === 'decline' ? { riderUid: null, riderDeclineReason: reason } : {}),
+            riderOfferExpiresAt: FieldValue.delete(),
+            statusHistory: appendOrderStatusHistory(order, nextStatus, request.auth.uid, 'rider', reason),
+            updatedAt: FieldValue.serverTimestamp()
+        });
+        if (action === 'decline') {
+            transaction.update(profileRef, {
+                activeOrderId: FieldValue.delete(),
+                updatedAt: FieldValue.serverTimestamp()
+            });
+        }
+        return { orderId, status: nextStatus, customerUid: order.customerUid };
+    });
+    if (outcome.status === 'accepted') {
+        await sendOperationalNotification(
+            outcome.customerUid,
+            'customer-rider-assigned',
+            'A rider accepted your order',
+            `A rider is now assigned to order ${orderId}.`,
+            orderId
+        );
+    }
+    return { orderId, status: outcome.status };
+});
+
+export const updateRiderOrderStatus = onCall({ region, maxInstances: 10 }, async request => {
+    await requireStaffAccount(request, 'rider');
+    const orderId = validateOrderId(request.data?.orderId);
+    const nextStatus = request.data?.status;
+    if (!['picked-up', 'in-transit', 'delivered'].includes(nextStatus)) {
+        throw new HttpsError('invalid-argument', 'Choose a valid delivery status.');
+    }
+
+    const db = getFirestore();
+    const orderRef = db.collection('orders').doc(orderId);
+    const profileRef = db.collection('riderProfiles').doc(request.auth.uid);
+    const outcome = await db.runTransaction(async transaction => {
+        const [orderSnapshot, profileSnapshot] = await Promise.all([
+            transaction.get(orderRef),
+            transaction.get(profileRef)
+        ]);
+        if (!orderSnapshot.exists) throw new HttpsError('not-found', 'This delivery no longer exists.');
+        const order = orderSnapshot.data();
+        const profile = profileSnapshot.data() || {};
+        if (order.riderUid !== request.auth.uid || profile.activeOrderId !== orderId) {
+            throw new HttpsError('permission-denied', 'This delivery is not assigned to your rider account.');
+        }
+        if (!canTransitionOrderStatus('rider', order.status, nextStatus)) {
+            throw new HttpsError('failed-precondition', `A delivery cannot move from ${order.status} to ${nextStatus}.`);
+        }
+
+        transaction.update(orderRef, {
+            status: nextStatus,
+            statusHistory: appendOrderStatusHistory(order, nextStatus, request.auth.uid, 'rider'),
+            updatedAt: FieldValue.serverTimestamp()
+        });
+        if (nextStatus === 'delivered') {
+            transaction.update(profileRef, {
+                activeOrderId: FieldValue.delete(),
+                updatedAt: FieldValue.serverTimestamp()
+            });
+        }
+        return { orderId, status: nextStatus, customerUid: order.customerUid };
+    });
+    await sendOperationalNotification(
+        outcome.customerUid,
+        'customer-delivery-status',
+        'Delivery update',
+        `Order ${orderId} is now ${nextStatus.replace('-', ' ')}.`,
+        orderId
+    );
+    return { orderId, status: outcome.status };
+});
+
+export const expireRiderOffers = onSchedule({
+    region: schedulerRegion,
+    schedule: 'every 1 minutes',
+    timeZone: 'Africa/Kampala',
+    retryCount: 0,
+    maxInstances: 1
+}, async () => {
+    const db = getFirestore();
+    const expiredOffers = await db.collection('orders')
+        .where('status', '==', 'offered')
+        .where('riderOfferExpiresAt', '<=', new Date())
+        .limit(100)
+        .get();
+    let expiredCount = 0;
+    for (const offerDocument of expiredOffers.docs) {
+        try {
+            const didExpire = await db.runTransaction(async transaction => {
+                const orderSnapshot = await transaction.get(offerDocument.ref);
+                if (!orderSnapshot.exists) return false;
+                const order = orderSnapshot.data();
+                if (order.status !== 'offered' ||
+                    (order.riderOfferExpiresAt?.toDate?.().getTime() || 0) > Date.now()) return false;
+
+                const riderUid = typeof order.riderUid === 'string' ? order.riderUid : '';
+                const riderProfileRef = riderUid ? db.collection('riderProfiles').doc(riderUid) : null;
+                const riderProfileSnapshot = riderProfileRef
+                    ? await transaction.get(riderProfileRef)
+                    : null;
+                transaction.update(offerDocument.ref, {
+                    status: 'ready',
+                    riderUid: null,
+                    riderOfferExpiresAt: FieldValue.delete(),
+                    statusHistory: appendOrderStatusHistory(order, 'ready', 'system', 'system', 'Rider offer expired.'),
+                    updatedAt: FieldValue.serverTimestamp()
+                });
+                if (riderProfileRef && riderProfileSnapshot?.data()?.activeOrderId === offerDocument.id) {
+                    transaction.update(riderProfileRef, {
+                        activeOrderId: FieldValue.delete(),
+                        updatedAt: FieldValue.serverTimestamp()
+                    });
+                }
+                return true;
+            });
+            if (didExpire) expiredCount += 1;
+        } catch (error) {
+            logger.error('Failed to expire a rider offer.', {
+                orderId: offerDocument.id,
+                error
+            });
+        }
+    }
+    if (expiredCount) logger.info('Expired rider offers.', { expiredCount });
 });
 
 export const scheduledPushNotifications = onSchedule({
