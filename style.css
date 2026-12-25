@@ -220,24 +220,34 @@ html,body{ width:100%; height:100%; overflow-x:hidden; background:#e2f2e6; }
   #deliveryLocationScreen,#newHomeScreen,#contentSearchScreen,#categoryScreen,#restaurantScreen{ transition:none; }
 }
 
-/* Modern Floating Navbar */
-#home > nav {
-  display:flex; justify-content:space-around; align-items:stretch;
-  background:#fff;
-  position:fixed; bottom:0; left:0; right:0; width:100%;
-  z-index:1000;
+/* Customer bottom navigation */
+#customerBottomNav {
+  display:none;
+  justify-content:space-around;
+  align-items:stretch;
+  position:fixed;
+  bottom:0;
+  left:0;
+  right:0;
+  width:100%;
+  z-index:1600;
   border-top:1px solid #e8e8e8;
-  box-shadow:0 -4px 18px rgba(0,0,0,0.08);
+  background:rgba(255,255,255,.97);
+  box-shadow:0 -4px 18px rgba(0,0,0,.08);
   padding:6px 4px calc(6px + env(safe-area-inset-bottom));
+  backdrop-filter:blur(14px);
+}
+body[data-app-role="user"] #customerBottomNav {
+  display:flex; justify-content:space-around; align-items:stretch;
 }
 #adminScreen:not(.active) { display:none !important; }
-.nav-item { flex:1; min-width:0; min-height:48px; padding:2px 1px; text-align:center; color:#555; cursor:pointer; font-size:1em; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:3px; transition:color .2s, transform .2s; position:relative; }
+.nav-item { flex:1; min-width:0; min-height:48px; padding:2px 1px; border:0; background:transparent; font:inherit; text-align:center; color:#555; cursor:pointer; font-size:1em; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:3px; transition:color .2s, transform .2s; position:relative; }
 .nav-icon { display:block; width:18px; height:18px; flex:none; }
 .nav-item span { display:block; color:inherit; font-size:9px; font-weight:600; line-height:1.1; white-space:nowrap; }
 .nav-item.active { color:#e87500; background:#fff1df; border-radius:12px; transform:none; }
 .nav-item:hover { color:#111; }
 .nav-item:active { transform: scale(0.96); }
-.nav-item #customerActiveOrderCount { position: absolute; top: -7px; left: calc(50% + 2px); min-width: 17px; padding: 2px 4px; border-radius: 10px; background: #d9534f; color: #fff; font-size: 0.62rem; font-weight: 800; line-height: 1.1; }
+.nav-item .customer-active-order-count { position: absolute; top: -2px; left: calc(50% + 2px); min-width: 17px; padding: 2px 4px; border-radius: 10px; background: #d9534f; color: #fff; font-size: 0.62rem; font-weight: 800; line-height: 1.1; }
 
 /* Map */
 #mapScreen{ display:none; position:fixed; top:0; left:0; right:0; bottom:0; z-index:10; }
@@ -439,7 +449,7 @@ html,body{ width:100%; height:100%; overflow-x:hidden; background:#e2f2e6; }
 #ad-container {
     position: fixed;
     right: 14px;
-    bottom: calc(12px + env(safe-area-inset-bottom));
+    bottom: calc(78px + env(safe-area-inset-bottom));
     left: 14px;
     width: min(520px, calc(100% - 28px));
     margin: 0 auto;
@@ -511,24 +521,22 @@ html,body{ width:100%; height:100%; overflow-x:hidden; background:#e2f2e6; }
 #newHomeScreen .home-restaurant-list .vendor-location-empty{ grid-column:1/-1; margin:0; }
 #newHomeScreen.active .animate-entry{ animation:fadeInUp .5s cubic-bezier(.16,1,.3,1) forwards; }
 
-/* Navbar inside newHomeScreen */
-#newHomeScreen nav{
-  position:absolute;
-  bottom:25px;
-  left:20px;
-  right:20px;
-  display:flex;
-  justify-content:space-evenly;
-  padding:12px 5px;
-  background:#fff;
-  border:none;
-  border-radius:35px;
-  box-shadow:0 8px 30px rgba(0,0,0,0.12);
-  z-index:1001;
+#profileScreen .profile-menu-item {
+  width:100%;
+  border:0;
+  font:inherit;
+  text-align:left;
 }
-/* Specific overrides if any */
-#newHomeScreen nav .nav-item { flex:1; padding:0; font-size:1.5em; }
-#newHomeScreen nav .nav-item span { display:none; }
+#profileScreen [hidden] { display:none !important; }
+#profileScreen .profile-staff-access {
+  overflow:hidden;
+  border-radius:12px;
+  background:#fff;
+  box-shadow:0 2px 5px rgba(0,0,0,.05);
+}
+#profileScreen [data-staff-login-role] {
+  padding-left:56px;
+}
 
 /* Content Search Screen */
 #contentSearchScreen {
@@ -546,7 +554,7 @@ html,body{ width:100%; height:100%; overflow-x:hidden; background:#e2f2e6; }
 #contentSearchScreen .cs-search-bar { background: #f5f8f6; border: 1px solid #e8efea; border-radius: 15px; padding: 12px 15px; display: flex; align-items: center; gap: 10px; flex: 1; box-shadow: inset 0 1px 2px rgba(26,69,44,.035); }
 #contentSearchScreen .cs-search-bar input { border: none; background: transparent; outline: none; width: 100%; font-size: 1.1em; color: #263d31; }
 #contentSearchScreen .cs-search-bar:focus-within { border-color: #9bd5b0; box-shadow: 0 0 0 4px rgba(25,150,99,.09); }
-#contentSearchScreen .cs-content { flex: 1; width: 100%; max-width: 1040px; box-sizing: border-box; align-self: center; overflow-y: auto; padding: 22px 0 30px; background: radial-gradient(ellipse at 92% 3%,rgba(204,241,216,.34),transparent 30%),linear-gradient(180deg,#f9fcfa,#f5f9f6); }
+#contentSearchScreen .cs-content { flex: 1; width: 100%; max-width: 1040px; box-sizing: border-box; align-self: center; overflow-y: auto; padding: 22px 0 calc(90px + env(safe-area-inset-bottom)); background: radial-gradient(ellipse at 92% 3%,rgba(204,241,216,.34),transparent 30%),linear-gradient(180deg,#f9fcfa,#f5f9f6); }
 #contentSearchScreen h3 { font-size: 1.08em; font-weight: 850; letter-spacing: -.025em; color: #203d2c; margin: 25px 0 13px; padding: 0 20px; }
 #contentSearchScreen h3:first-child { margin-top: 5px; }
 
@@ -2146,7 +2154,7 @@ body.merchant-nav-open .merchant-nav-backdrop { opacity: 1; pointer-events: auto
   #contentSearchScreen .cs-search-bar{ min-height:42px; gap:8px; padding:0 11px; border:1px solid #e4ece6; border-radius:12px; background:#fff; box-shadow:0 3px 10px rgba(27,77,50,.05); }
   #contentSearchScreen .cs-search-bar .map-pin-badge{ width:17px; height:17px; }
   #contentSearchScreen .cs-search-bar input{ min-width:0; height:40px; font-size:.84rem; }
-  #contentSearchScreen .cs-content{ padding:10px 0 calc(18px + env(safe-area-inset-bottom)); background:#fbfdfb; }
+  #contentSearchScreen .cs-content{ padding:10px 0 calc(90px + env(safe-area-inset-bottom)); background:#fbfdfb; }
   #contentSearchScreen h3{ margin:16px 0 9px; padding:0 15px; color:#2b4235; font-size:.98rem; font-weight:700; letter-spacing:-.01em; }
   #contentSearchScreen h3:first-child{ margin-top:4px; }
   #contentSearchScreen .top-grid{ grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px 6px; padding:6px 14px 12px; }

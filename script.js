@@ -398,6 +398,7 @@ function showDeliveryHome() {
     document.getElementById('mapScreen').style.display = 'none';
     document.getElementById('newHomeScreen').classList.add('active');
     document.getElementById('newHomeBackBtn').style.display = 'none';
+    setCustomerBottomNavActive('home');
     renderHomeRestaurants();
     hideDeliveryLocationPicker(document.getElementById('selectedAddressCard'));
 }
@@ -1096,46 +1097,6 @@ function navigateBack() {
     }
 }
 
-/* Search Error on Home */
-document.querySelector('#home nav .nav-item:nth-child(2)')?.addEventListener('click', () => {
-  showSearchErrorState();
-});
-
-function showSearchErrorState() {
-  document.getElementById('home').style.display = 'none';
-  document.getElementById('mapScreen').style.display = 'block';
-  hideMap();
-  document.getElementById('bottomCard').classList.remove('show');
-
-  // Hide floating buttons on map screen since we are in error state
-  document.getElementById('backBtn').style.display = 'none';
-  document.getElementById('currentLocationBtn').style.display = 'none';
-
-  const searchCard = document.getElementById('searchCard');
-  document.getElementById('searchNormalContent').style.display = 'none';
-  document.getElementById('searchErrorContent').classList.add('active');
-
-  searchCard.classList.add('show');
-  searchCard.classList.add('expanded');
-  
-  // Back button in error state
-  document.getElementById('errorBackBtn').onclick = function() {
-    searchCard.classList.remove('show');
-    searchCard.classList.remove('expanded');
-    document.getElementById('mapScreen').style.display = 'none';
-    document.getElementById('home').style.display = 'block';
-    
-    // Restore buttons for normal map usage
-    document.getElementById('backBtn').style.display = 'flex';
-    document.getElementById('currentLocationBtn').style.display = 'flex';
-
-    setTimeout(() => {
-        document.getElementById('searchNormalContent').style.display = 'flex';
-        document.getElementById('searchErrorContent').classList.remove('active');
-    }, 400);
-  };
-}
-
 /* Show search card */
 function showSearchCard(){
   document.getElementById('searchNormalContent').style.display = 'flex';
@@ -1298,6 +1259,7 @@ draggables.forEach((tile, index)=>{
 function openContentSearch() {
     const screen = document.getElementById('contentSearchScreen');
     screen.classList.add('active');
+    setCustomerBottomNavActive('discover');
     rememberLastScreen('contentSearch');
     
     // Populate if empty
@@ -1436,6 +1398,7 @@ const csBackBtn = document.getElementById('csBackBtn');
 if(csBackBtn) {
     csBackBtn.addEventListener('click', () => {
         document.getElementById('contentSearchScreen').classList.remove('active');
+        setCustomerBottomNavActive('home');
         rememberLastScreen('newHome');
     });
 }
@@ -2534,6 +2497,7 @@ const cartScreen = document.getElementById('cartScreen');
 const cartBackBtn = document.getElementById('cartBackBtn');
 
 function openCart() {
+    setCustomerBottomNavActive('cart');
     const cartContent = document.getElementById('cartContent');
     const cartTotalAmount = document.getElementById('cartTotalAmount');
     const checkoutButton = document.querySelector('.checkout-btn');
@@ -3321,15 +3285,30 @@ function closeProfile() {
     rememberLastScreen('home');
 }
 
-function openProfile() {
+async function openProfile() {
     const nameDisplay = document.getElementById('profileNameDisplay');
     const phoneDisplay = document.getElementById('profilePhoneDisplay');
-    
+
+    let customer;
+    try {
+        const { getCurrentCustomer } = await import('./modules/customer-auth.js');
+        customer = await getCurrentCustomer();
+    } catch (error) {
+        console.error('Unable to check the customer session.', error);
+        showToast('Account details are temporarily unavailable.');
+        return;
+    }
+
+    document.getElementById('profileSignInBtn').hidden = Boolean(customer);
+    document.querySelectorAll('#profileScreen [data-auth-sign-out]').forEach(button => {
+        button.hidden = !customer;
+    });
     nameDisplay.textContent = recipientDetails.name || 'Guest User';
     phoneDisplay.textContent = userPhoneNumber || recipientDetails.phone || 'No phone set';
     
     document.getElementById('sideMenuOverlay').classList.add('active');
     profileScreen.classList.add('active');
+    setCustomerBottomNavActive('profile');
     rememberLastScreen('profile');
 }
 
@@ -3364,11 +3343,10 @@ async function renderCustomerOrders() {
     }));
     customerTrackingOrders = orders;
     const activeCount = orders.filter(order => !['delivered', 'cancelled'].includes(order.status)).length;
-    const orderBadge = document.getElementById('customerActiveOrderCount');
-    if (orderBadge) {
+    document.querySelectorAll('.customer-active-order-count').forEach(orderBadge => {
         orderBadge.textContent = String(activeCount);
         orderBadge.hidden = activeCount === 0;
-    }
+    });
 
     if (!orders.length) {
         clearCustomerTrackingMaps();
@@ -3403,6 +3381,7 @@ async function renderCustomerOrders() {
 }
 
 async function openCustomerOrders() {
+    setCustomerBottomNavActive('orders');
     try {
         const { getCurrentCustomer } = await import('./modules/customer-auth.js');
         if (!await getCurrentCustomer()) {
@@ -5178,35 +5157,70 @@ function setupGlobalNavigation() {
     document.querySelectorAll('.nav-item').forEach(item => {
         const span = item.querySelector('span');
         if (!span) return;
-        const text = span.textContent.trim();
         const roleApp = item.dataset.roleApp;
-
-        if (['Cart', 'Orders', 'Rider', 'Admin', 'Shop', 'Profile'].includes(text)) {
-            item.addEventListener('click', () => {
-                if (text === 'Cart') openCart();
-                else if (text === 'Orders') openCustomerOrders();
-                else if (text === 'Rider') requestRoleWorkspace('rider');
-                else if (text === 'Admin') requestRoleWorkspace('admin');
-                else if (text === 'Shop') requestRoleWorkspace('merchant');
-                else if (text === 'Profile') openProfile();
-            });
-            if (roleApp === 'orders') item.addEventListener('keydown', event => {
-                if (event.key === 'Enter' || event.key === ' ') {
-                    event.preventDefault();
-                    openCustomerOrders();
-                }
-            });
-        }
-
-        if (roleApp === 'rider') {
-            item.title = 'Open rider screen';
-        } else if (roleApp === 'admin') {
-            item.title = 'Open admin screen';
-        } else if (roleApp === 'merchant') {
-            item.title = 'Open merchant screen';
-        }
+        item.addEventListener('click', () => {
+            if (roleApp === 'home') {
+                document.getElementById('contentSearchScreen').classList.remove('active');
+                showDeliveryHome();
+            }
+            else if (roleApp === 'discover') openContentSearch();
+            else if (roleApp === 'orders') openCustomerOrders();
+            else if (roleApp === 'cart') openCart();
+            else if (roleApp === 'profile') openProfile();
+        });
     });
 }
+
+function setCustomerBottomNavActive(roleApp) {
+    document.querySelectorAll('#customerBottomNav .nav-item').forEach(item => {
+        const active = item.dataset.roleApp === roleApp;
+        item.classList.toggle('active', active);
+        if (active) item.setAttribute('aria-current', 'page');
+        else item.removeAttribute('aria-current');
+    });
+}
+
+document.getElementById('profileSignInBtn')?.addEventListener('click', () => {
+    closeProfile();
+    setSignupMode(false);
+    showLoginForRole('user', 'Sign in or create a customer account to manage your profile.');
+});
+
+document.getElementById('profileStaffAccessBtn')?.addEventListener('click', event => {
+    const button = event.currentTarget;
+    const choices = document.getElementById('profileStaffRoleChoices');
+    const expanded = button.getAttribute('aria-expanded') === 'true';
+    button.setAttribute('aria-expanded', String(!expanded));
+    choices.hidden = expanded;
+});
+
+document.querySelectorAll('[data-staff-login-role]').forEach(button => {
+    button.addEventListener('click', async () => {
+        const role = button.dataset.staffLoginRole;
+        if (!['admin', 'merchant', 'rider'].includes(role)) return;
+        button.disabled = true;
+        try {
+            const { getCurrentCustomer, getCurrentAppRole, signOutCurrentUser } =
+                await import('./modules/customer-auth.js');
+            const customer = await getCurrentCustomer();
+            if (customer) {
+                const currentRole = await getCurrentAppRole(customer);
+                if (currentRole !== role && !window.confirm('Sign out of your current account before opening the staff sign-in?')) {
+                    return;
+                }
+                if (currentRole !== role) await signOutCurrentUser();
+            }
+            closeProfile();
+            window.location.hash = role;
+            window.location.reload();
+        } catch (error) {
+            console.error('Unable to open the staff sign-in.', error);
+            showToast(error.message || 'Staff sign-in is temporarily unavailable.');
+        } finally {
+            button.disabled = false;
+        }
+    });
+});
 setupAdminMobileSidebar();
 setupGlobalNavigation();
 document.querySelectorAll('[data-auth-sign-out]').forEach(button => {
