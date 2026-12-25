@@ -8,6 +8,7 @@ import { HttpsError, onCall } from 'firebase-functions/v2/https';
 import { logger } from 'firebase-functions/logger';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { canTransitionOrderStatus } from './order-workflow.js';
+import { isMarketingCampaignEnabled } from './marketing-campaign.js';
 
 if (getApps().length === 0) initializeApp();
 
@@ -1681,7 +1682,7 @@ export const scheduledPushNotifications = onSchedule({
     region: schedulerRegion,
     schedule: '0 * * * *',
     timeZone: 'Africa/Kampala',
-    retryCount: 0,
+    retryCount: 3,
     maxInstances: 1
 }, async event => {
     const messaging = getMessaging();
@@ -1690,7 +1691,7 @@ export const scheduledPushNotifications = onSchedule({
         .collection('notificationSettings')
         .doc('marketing')
         .get();
-    if (marketingSettings.data()?.enabled === true) {
+    if (isMarketingCampaignEnabled(marketingSettings.data())) {
         const messageIndex = Math.floor(scheduleTime / (60 * 60 * 1000)) % marketingMessages.length;
         const message = marketingMessages[messageIndex];
         const messageId = await messaging.send({
@@ -1713,9 +1714,13 @@ export const scheduledPushNotifications = onSchedule({
             topic: marketingTopic
         });
     } else {
-        logger.info('Skipped scheduled marketing push; campaigns are not approved.', {
+        logger.info('Skipped scheduled marketing push; campaigns are explicitly disabled.', {
             scheduleTime: event.scheduleTime
         });
     }
-    await sendAppUpdateIfVersionChanged(messaging);
+    try {
+        await sendAppUpdateIfVersionChanged(messaging);
+    } catch (error) {
+        logger.error('Unable to check for an app update notification.', { error });
+    }
 });

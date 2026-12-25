@@ -12,6 +12,40 @@ if (appVersion) {
     });
 }
 
+const appActivityStatus = document.getElementById('appActivityStatus');
+const appActivities = new Map();
+let nextAppActivityId = 0;
+
+function beginAppActivity(message) {
+    if (!appActivityStatus) return () => {};
+    const activityId = ++nextAppActivityId;
+    appActivities.set(activityId, message);
+    appActivityStatus.lastElementChild.textContent = message;
+    appActivityStatus.hidden = false;
+    let ended = false;
+    return () => {
+        if (ended) return;
+        ended = true;
+        appActivities.delete(activityId);
+        const currentMessages = [...appActivities.values()];
+        const currentMessage = currentMessages[currentMessages.length - 1];
+        if (currentMessage) {
+            appActivityStatus.lastElementChild.textContent = currentMessage;
+        } else {
+            appActivityStatus.hidden = true;
+        }
+    };
+}
+
+async function withAppActivity(message, operation) {
+    const finishActivity = beginAppActivity(message);
+    try {
+        return await operation();
+    } finally {
+        finishActivity();
+    }
+}
+
 if (window.top === window) {
     import('./modules/pwa.js').catch(error => {
         console.error('Unable to initialize the Ingofood install/update features.', error);
@@ -569,8 +603,6 @@ function updateAddAddressBtn(){
 }
 
 // --- App startup and navigation ---
-const SPLASH_RIDE_DURATION = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 1 : 6000;
-
 const loginForm = document.getElementById('loginForm');
 const loginStatus = document.getElementById('loginStatus');
 const loginWelcome = document.getElementById('loginWelcome');
@@ -754,6 +786,7 @@ async function finishAuthentication(user) {
 }
 
 async function requestRoleWorkspace(role) {
+    const finishActivity = beginAppActivity('Checking access to your workspace…');
     try {
         const { getCurrentAppRole, getCurrentCustomer } = await import('./modules/customer-auth.js');
         const user = await getCurrentCustomer();
@@ -771,6 +804,8 @@ async function requestRoleWorkspace(role) {
     } catch (error) {
         console.error('Unable to verify access to the requested app.', error);
         showToast(error.message || 'Access could not be verified. Please try again.');
+    } finally {
+        finishActivity();
     }
 }
 
@@ -796,6 +831,7 @@ loginForm?.addEventListener('submit', async event => {
     const submitButton = loginForm.querySelector('.login-submit');
     submitButton.disabled = true;
     loginStatus.textContent = isSignupMode ? 'Creating your account…' : 'Signing in…';
+    const finishActivity = beginAppActivity(isSignupMode ? 'Creating your account…' : 'Signing in…');
     try {
         const {
             createCustomerAccount,
@@ -833,12 +869,14 @@ loginForm?.addEventListener('submit', async event => {
         loginStatus.textContent = getAuthenticationErrorMessage(error);
     } finally {
         submitButton.disabled = false;
+        finishActivity();
     }
 });
 
 loginGoogle?.addEventListener('click', async () => {
     loginGoogle.disabled = true;
     loginStatus.textContent = 'Connecting to Google…';
+    const finishActivity = beginAppActivity('Connecting to Google…');
     try {
         if (['merchant', 'rider'].includes(requestedAppRole)) {
             throw new Error('Merchant and rider access is granted only to accounts created by an app administrator.');
@@ -852,6 +890,7 @@ loginGoogle?.addEventListener('click', async () => {
         loginStatus.textContent = getAuthenticationErrorMessage(error);
     } finally {
         loginGoogle.disabled = false;
+        finishActivity();
     }
 });
 
@@ -864,6 +903,7 @@ forgotPasswordBtn?.addEventListener('click', async () => {
     }
     forgotPasswordBtn.disabled = true;
     loginStatus.textContent = 'Sending password reset email…';
+    const finishActivity = beginAppActivity('Sending your password reset email…');
     try {
         const { sendCustomerPasswordReset } = await import('./modules/customer-auth.js');
         await sendCustomerPasswordReset(email);
@@ -873,6 +913,7 @@ forgotPasswordBtn?.addEventListener('click', async () => {
         loginStatus.textContent = error.message || 'Password reset could not be sent. Please try again.';
     } finally {
         forgotPasswordBtn.disabled = false;
+        finishActivity();
     }
 });
 
@@ -890,7 +931,7 @@ function openRoleScreenFromHash() {
     }
     configureLoginRole(role);
 
-    setTimeout(async () => {
+    void (async () => {
         try {
             const { getCurrentCustomer } = await import('./modules/customer-auth.js');
             const user = await getCurrentCustomer();
@@ -907,7 +948,7 @@ function openRoleScreenFromHash() {
             console.error('Unable to verify the signed-in app role.', error);
             showLoginForRole(role, error.message || 'Sign-in could not be verified. Please try again.');
         }
-    }, SPLASH_RIDE_DURATION);
+    })();
     return true;
 }
 
@@ -915,7 +956,7 @@ function openRoleScreenFromHash() {
 document.addEventListener('DOMContentLoaded', () => {
     if (openRoleScreenFromHash()) return;
 
-    setTimeout(async () => {
+    void (async () => {
         try {
             const { getCurrentCustomer } = await import('./modules/customer-auth.js');
             const user = await getCurrentCustomer();
@@ -928,7 +969,7 @@ document.addEventListener('DOMContentLoaded', () => {
             console.error('Unable to restore the signed-in session.', error);
             showLoginForRole(null, error.message || 'Sign-in is temporarily unavailable.');
         }
-    }, SPLASH_RIDE_DURATION);
+    })();
 });
 
 document.getElementById('homeSearchBtn')?.addEventListener('click', openContentSearch);
@@ -1679,14 +1720,16 @@ function getCustomerVendorMenu(vendor) {
 }
 
 async function loadCustomerCatalog() {
-  try {
-      const { listCustomerCatalog } = await import('./modules/customer-auth.js');
-      customerCatalogVendors = await listCustomerCatalog();
-      customerCatalogError = false;
-  } catch (error) {
-      customerCatalogError = true;
-      console.error('Unable to load the live customer catalog.', error);
-  }
+  await withAppActivity('Loading restaurants and menus…', async () => {
+    try {
+        const { listCustomerCatalog } = await import('./modules/customer-auth.js');
+        customerCatalogVendors = await listCustomerCatalog();
+        customerCatalogError = false;
+    } catch (error) {
+        customerCatalogError = true;
+        console.error('Unable to load the live customer catalog.', error);
+    }
+  });
 
   renderHomeRestaurants();
   if (categoryScreen?.classList.contains('active')) {
@@ -2642,7 +2685,8 @@ document.querySelector('.checkout-btn').addEventListener('click', async () => {
     if (cart.length > 0) {
         try {
             const { getCurrentCustomer } = await import('./modules/customer-auth.js');
-            if (!await getCurrentCustomer()) {
+            const customer = await withAppActivity('Checking your account…', getCurrentCustomer);
+            if (!customer) {
                 checkoutAfterCustomerLogin = true;
                 ordersAfterCustomerLogin = false;
                 setSignupMode(false);
@@ -3017,6 +3061,7 @@ if (placeOrderBtn) {
 
             placeOrderBtn.disabled = true;
             placeOrderBtn.textContent = 'Submitting order…';
+            const finishActivity = beginAppActivity('Submitting your order…');
             try {
                 const { placeCashOnDeliveryOrder } = await import('./modules/customer-auth.js');
                 const order = await placeCashOnDeliveryOrder({ ...orderInput, requestId: orderRequestId });
@@ -3034,6 +3079,7 @@ if (placeOrderBtn) {
             } finally {
                 placeOrderBtn.disabled = false;
                 placeOrderBtn.textContent = 'Place order';
+                finishActivity();
             }
         }
     });
@@ -3302,6 +3348,7 @@ function closeProfile() {
 }
 
 async function openProfile() {
+    const finishActivity = beginAppActivity('Loading your profile…');
     let customer;
     try {
         const { getCurrentCustomer } = await import('./modules/customer-auth.js');
@@ -3310,6 +3357,8 @@ async function openProfile() {
         console.error('Unable to check the customer session.', error);
         showToast('Account details are temporarily unavailable.');
         return;
+    } finally {
+        finishActivity();
     }
 
     if (customer) await loadAndRenderCustomerProfile(customer);
@@ -3371,6 +3420,7 @@ function renderCustomerProfile(user, savedProfile) {
 }
 
 async function loadAndRenderCustomerProfile(user) {
+    const finishActivity = beginAppActivity('Refreshing your profile details…');
     let savedProfile = {};
     try {
         const { getCustomerProfile } = await import('./modules/customer-auth.js');
@@ -3378,6 +3428,8 @@ async function loadAndRenderCustomerProfile(user) {
     } catch (error) {
         console.error('Unable to load the customer profile.', error);
         showToast('Your profile details could not be refreshed. Please try again.');
+    } finally {
+        finishActivity();
     }
     renderCustomerProfile(user, savedProfile);
 }
@@ -3459,6 +3511,9 @@ async function toggleRiderOperationalAvailability() {
     const status = document.getElementById('riderOperationalLocationStatus');
     if (!button || !status) return;
     button.disabled = true;
+    const finishActivity = beginAppActivity(
+        riderOperationalState.online ? 'Going offline…' : 'Requesting your location and going online…'
+    );
     try {
         const { setRiderAvailability } = await import('./modules/customer-auth.js');
         if (riderOperationalState.online) {
@@ -3481,6 +3536,7 @@ async function toggleRiderOperationalAvailability() {
         showToast(error.message || 'Rider availability could not be changed.');
     } finally {
         button.disabled = false;
+        finishActivity();
     }
 }
 
@@ -3530,6 +3586,7 @@ async function refreshRiderOperationalWorkspace() {
     const list = document.getElementById('riderOperationalOrdersList');
     if (!status || !list || riderOperationalState.loading) return;
     riderOperationalState.loading = true;
+    const finishActivity = beginAppActivity('Loading your delivery assignments…');
     try {
         const { getRiderOperationalStatus, listRiderOperationalOrders } =
             await import('./modules/customer-auth.js');
@@ -3555,6 +3612,7 @@ async function refreshRiderOperationalWorkspace() {
         list.innerHTML = '<p class="rider-operational-note">Your live deliveries could not be loaded. Refresh when the connection is available.</p>';
     } finally {
         riderOperationalState.loading = false;
+        finishActivity();
     }
 }
 
@@ -3628,6 +3686,7 @@ async function handleRiderOperationalOrderAction(event) {
     if (action === 'delivered' && !window.confirm('Confirm that this order has been handed to the customer?')) return;
 
     button.disabled = true;
+    const finishActivity = beginAppActivity('Updating your delivery…');
     try {
         const { respondToRiderOffer, updateRiderOrderStatus } =
             await import('./modules/customer-auth.js');
@@ -3645,6 +3704,8 @@ async function handleRiderOperationalOrderAction(event) {
         console.error('Unable to update the rider delivery.', error);
         showToast(error.message || 'The delivery could not be updated.');
         button.disabled = false;
+    } finally {
+        finishActivity();
     }
 }
 
@@ -3655,7 +3716,7 @@ async function renderCustomerOrders() {
     let orders;
     try {
         const { listCustomerOrders } = await import('./modules/customer-auth.js');
-        orders = await listCustomerOrders();
+        orders = await withAppActivity('Loading your order history…', listCustomerOrders);
     } catch (error) {
         console.error('Unable to load customer orders.', error);
         list.innerHTML = '<div class="rider-empty-state">Your orders could not be loaded. Please try again.</div>';
@@ -3728,6 +3789,7 @@ async function renderCustomerOrders() {
 
 async function openCustomerOrders() {
     setCustomerBottomNavActive('orders');
+    const finishActivity = beginAppActivity('Checking your account…');
     try {
         const { getCurrentCustomer } = await import('./modules/customer-auth.js');
         if (!await getCurrentCustomer()) {
@@ -3742,6 +3804,8 @@ async function openCustomerOrders() {
         console.error('Unable to verify the customer session.', error);
         showToast('Sign-in is temporarily unavailable. Please try again.');
         return;
+    } finally {
+        finishActivity();
     }
     document.getElementById('customerOrdersScreen').classList.add('active');
     rememberLastScreen('orders');
@@ -3804,6 +3868,7 @@ function bindAdminLiveOperations() {
             }
 
             button.disabled = true;
+            const finishActivity = beginAppActivity('Sending the delivery offer…');
             try {
                 const { dispatchOrderToRider } = await import('./modules/customer-auth.js');
                 await dispatchOrderToRider(orderId, riderUid);
@@ -3813,6 +3878,8 @@ function bindAdminLiveOperations() {
                 console.error('Unable to dispatch the live order.', error);
                 showToast(error.message || 'The delivery offer could not be sent.');
                 button.disabled = false;
+            } finally {
+                finishActivity();
             }
         });
         window.setInterval(() => {
@@ -5314,6 +5381,7 @@ function bindAdminStaffAccountProvisioning() {
         const fields = new FormData(form);
         submitButton.disabled = true;
         status.textContent = 'Creating staff account…';
+        const finishActivity = beginAppActivity('Creating the staff account…');
         try {
             const { createStaffAccount } = await import('./modules/customer-auth.js');
             const account = await createStaffAccount({
@@ -5332,6 +5400,7 @@ function bindAdminStaffAccountProvisioning() {
             showToast('Staff account was not created.');
         } finally {
             submitButton.disabled = false;
+            finishActivity();
         }
     });
 }
@@ -5362,6 +5431,7 @@ function bindAdminBusinessCatalogManagement() {
         }
         submitButton.disabled = true;
         status.textContent = 'Saving the pending business and catalogue…';
+        const finishActivity = beginAppActivity('Saving the business and menu…');
         try {
             const { saveMerchantCatalog } = await import('./modules/customer-auth.js');
             const result = await saveMerchantCatalog({
@@ -5384,6 +5454,7 @@ function bindAdminBusinessCatalogManagement() {
             status.textContent = error.message || 'The business catalogue could not be saved.';
         } finally {
             submitButton.disabled = false;
+            finishActivity();
         }
     });
 
@@ -5395,6 +5466,7 @@ function bindAdminBusinessCatalogManagement() {
         const merchantId = document.getElementById('adminActivateMerchantId').value.trim();
         submitButton.disabled = true;
         status.textContent = 'Checking merchant ownership and catalogue…';
+        const finishActivity = beginAppActivity('Activating merchant ordering…');
         try {
             const { activateMerchantOrdering } = await import('./modules/customer-auth.js');
             await activateMerchantOrdering(merchantId);
@@ -5406,6 +5478,7 @@ function bindAdminBusinessCatalogManagement() {
             status.textContent = error.message || 'Ordering could not be activated.';
         } finally {
             submitButton.disabled = false;
+            finishActivity();
         }
     });
 }
@@ -5450,6 +5523,7 @@ function bindMerchantOrderingAvailability() {
         button.addEventListener('click', async () => {
             const isOpen = button.dataset.isOpen === 'true';
             button.disabled = true;
+            const finishActivity = beginAppActivity(isOpen ? 'Pausing new orders…' : 'Opening your store…');
             try {
                 const { setMerchantOrderingAvailability } = await import('./modules/customer-auth.js');
                 await setMerchantOrderingAvailability(!isOpen);
@@ -5461,6 +5535,8 @@ function bindMerchantOrderingAvailability() {
                 document.getElementById('merchantOrderingAvailabilityStatus').textContent =
                     error.message || 'Store availability could not be updated.';
                 button.disabled = false;
+            } finally {
+                finishActivity();
             }
         });
     }
@@ -5509,6 +5585,7 @@ function bindMerchantLiveOrderInbox() {
             if (status === 'cancelled' && !window.confirm(`Cancel order ${orderId}?`)) return;
 
             button.disabled = true;
+            const finishActivity = beginAppActivity('Updating the order…');
             try {
                 const { updateMerchantOrderStatus } = await import('./modules/customer-auth.js');
                 await updateMerchantOrderStatus(orderId, status);
@@ -5518,6 +5595,8 @@ function bindMerchantLiveOrderInbox() {
                 console.error('Unable to update live merchant order.', error);
                 showToast(error.message || 'The order status could not be updated.');
                 button.disabled = false;
+            } finally {
+                finishActivity();
             }
         });
         refreshButton.addEventListener('click', refreshMerchantLiveOrders);
