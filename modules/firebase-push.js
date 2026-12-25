@@ -7,7 +7,7 @@ let foregroundMessagingReady = false;
 function getRole() {
     const pathRole = window.location.pathname.match(/\/apps\/(user|rider|merchant|admin)(?:\/|$)/i)?.[1]?.toLowerCase();
     const hashRole = window.location.hash.slice(1).toLowerCase();
-    const role = pathRole || hashRole;
+    const role = document.body.dataset.appRole || pathRole || hashRole;
     return ['user', 'rider', 'merchant', 'admin'].includes(role) ? role : 'user';
 }
 

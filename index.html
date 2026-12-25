@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta name="application-version" content="1.0.7">
+<meta name="application-version" content="1.0.8">
 <title>INGOFOOD MULEMBE | Fresh Food Delivery</title>
 <meta name="description" content="INGOFOOD MULEMBE brings your favorite local meals to your door, fresh and delivered with care.">
 <meta name="theme-color" content="#168457">
@@ -900,6 +900,10 @@
             <div><span class="menu-icon">💳</span> Payment Methods</div>
             <span>></span>
         </div>
+        <button class="profile-menu-item" type="button" data-auth-sign-out>
+            <span><span class="menu-icon">↪</span> Sign out</span>
+            <span>›</span>
+        </button>
     </div>
 
     <div class="profile-section-title">General</div>
@@ -1078,6 +1082,7 @@
   </section>
   <section id="riderAccountView" class="rider-secondary-view" hidden>
     <header><span>RIDER PROFILE</span><h2>Account &amp; availability</h2></header>
+    <button class="mini-btn" type="button" data-auth-sign-out>Sign out</button>
     <p class="rider-prototype-note">Prototype mode: choose a demo partner. Production rider identity and availability must be verified and saved by the server.</p>
     <label for="riderPartnerSelect">Rider account</label>
     <select id="riderPartnerSelect" class="rider-partner-select"></select>
@@ -1174,6 +1179,7 @@
             <input id="adminSearchInput" type="search" placeholder="Search merchants, riders, orders..." aria-label="Search admin dashboard" />
           </label>
           <div class="admin-status-pill admin-demo-status"><span class="demo-dot"></span> Demo data</div>
+          <button class="mini-btn" type="button" data-auth-sign-out>Sign out</button>
         </div>
       </div>
 
@@ -1338,12 +1344,27 @@
             <div class="section-header">
               <div>
                 <h3>User management</h3>
-                <p class="admin-vendor-description">Register users and manage their contact details, account type, and status.</p>
+                <p class="admin-vendor-description">Create staff sign-in accounts here. Customers create their own accounts from the shared login form.</p>
               </div>
               <span class="tiny-pill" id="adminUserCount">0 users</span>
             </div>
+            <form class="admin-vendor-form" id="adminStaffAccountForm">
+              <h4>Create staff sign-in</h4>
+              <div class="admin-vendor-form-grid">
+                <label>Full name<input id="adminStaffName" name="displayName" type="text" autocomplete="name" maxlength="100" required /></label>
+                <label>Work email<input id="adminStaffEmail" name="email" type="email" autocomplete="email" maxlength="254" required /></label>
+                <label>Phone (optional)<input id="adminStaffPhone" name="phoneNumber" type="tel" autocomplete="tel" maxlength="24" /></label>
+                <label>Staff role<select id="adminStaffRole" name="role" required><option value="rider">Rider</option><option value="merchant">Merchant</option><option value="admin">Admin</option></select></label>
+                <label id="adminStaffMerchantField" hidden>Existing Firestore business ID<input id="adminStaffMerchantId" name="merchantId" type="text" maxlength="120" autocomplete="off" /><small>Required for merchant accounts. The business record must already exist.</small></label>
+              </div>
+              <div class="admin-vendor-form-actions">
+                <button class="mini-btn" id="adminStaffSubmit" type="submit">Create staff account</button>
+              </div>
+              <p id="adminStaffAccountStatus" class="login-status" role="status" aria-live="polite">Staff accounts receive role access from the server. They can set a password using Forgot password on the shared login page.</p>
+            </form>
+            <p class="admin-vendor-description">The directory below is demo-only. Changes there do not create, suspend, or modify Firebase sign-in accounts.</p>
             <form class="admin-vendor-form" id="adminUserForm">
-              <h4 id="adminUserFormTitle">Register a user</h4>
+              <h4 id="adminUserFormTitle">Demo directory entry (not a sign-in account)</h4>
               <div class="admin-vendor-form-grid">
                 <label>Full name<input id="adminUserName" name="name" type="text" autocomplete="name" required /></label>
                 <label>Email<input id="adminUserEmail" name="email" type="email" autocomplete="email" /></label>
@@ -1353,7 +1374,7 @@
                 <label>Account status<select id="adminUserStatus" name="status"><option value="Active">Active</option><option value="Inactive">Inactive</option><option value="Suspended">Suspended</option></select></label>
               </div>
               <div class="admin-vendor-form-actions">
-                <button class="mini-btn" id="adminUserSubmit" type="submit">Register user</button>
+                <button class="mini-btn" id="adminUserSubmit" type="submit">Save demo entry</button>
                 <button class="ghost-btn" id="adminUserCancel" type="button" hidden>Cancel edit</button>
               </div>
             </form>
@@ -1688,11 +1709,20 @@
       <span class="merchant-status-dot" aria-hidden="true"></span>
       <span>Store: <strong id="merchantStoreStatusText">Open</strong></span>
     </div>
+    <button class="mini-btn" type="button" data-auth-sign-out>Sign out</button>
   </div>
   <div class="merchant-layout">
     <main class="merchant-main">
     <div class="generic-content" id="merchantPortalContent">
-    <p class="merchant-demo-note">Sample records are saved in this browser. All customer marketplace restaurants route into this single Al Reef demo queue. Configure the store pickup address for rider offers; connect the merchant API for real store-specific orders.</p>
+    <section class="merchant-record-panel" aria-labelledby="merchantLiveOrdersHeading">
+      <div class="merchant-section-heading">
+        <h2 id="merchantLiveOrdersHeading">Live order inbox</h2>
+        <button class="merchant-button-primary" id="merchantLiveOrderRefresh" type="button">Refresh orders</button>
+      </div>
+      <p>Server-backed orders assigned to this business. Only its linked merchant account can view or update them.</p>
+      <div id="merchantLiveOrderList" class="merchant-active-order-list" aria-live="polite">Loading orders…</div>
+    </section>
+    <p class="merchant-demo-note">The dashboard metrics and records below are local demo previews. The live order inbox above is server-backed and scoped to the signed-in business.</p>
     <section class="merchant-metrics" aria-label="Business overview">
       <article class="merchant-metric-card"><span class="merchant-metric-label">Order value in register</span><strong id="merchantSalesTotal">UGX 0</strong><small>Based on recorded orders</small></article>
       <article class="merchant-metric-card"><span class="merchant-metric-label">Orders in register</span><strong id="merchantOrdersTotal">0</strong><small>Active and past orders</small></article>

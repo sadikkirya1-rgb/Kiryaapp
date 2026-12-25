@@ -8,6 +8,8 @@
       "**/node_modules/**",
       "**/*.md",
       "**/package*.json",
+      "firestore.rules",
+      "firestore.indexes.json",
       "functions/**",
       ".vscode/**",
       "packages/**",

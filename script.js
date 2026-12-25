@@ -533,16 +533,17 @@ function restoreLastScreen(role = getCurrentAppRole()) {
             openProfile();
             return true;
         case 'rider':
-            if (role !== 'rider') openRider();
+            if (role !== 'rider') return false;
             return true;
         case 'admin':
-            if (role !== 'admin') openAdmin();
+            if (role !== 'admin') return false;
             if (detail.section) {
                 Array.from(document.querySelectorAll('.admin-nav-item')).find(item => item.dataset.section === detail.section)?.click();
             }
             return true;
         case 'merchant':
-            if (role !== 'merchant' || detail.view !== 'dashboard') navigateMerchantView(detail.view || 'dashboard');
+            if (role !== 'merchant') return false;
+            if (detail.view !== 'dashboard') navigateMerchantView(detail.view || 'dashboard');
             return true;
         default:
             return false;
@@ -590,8 +591,19 @@ const toggleSignupMode = document.getElementById('toggleSignupMode');
 let isSignupMode = false;
 let checkoutAfterCustomerLogin = false;
 let ordersAfterCustomerLogin = false;
+let requestedAppRole = getRequestedAppRoleFromHash();
+
+function getRequestedAppRoleFromHash() {
+    const role = (window.location.hash || '').replace('#', '').trim().toLowerCase();
+    return ['user', 'merchant', 'rider', 'admin'].includes(role) ? role : null;
+}
+
+function isStaffRole(role) {
+    return ['merchant', 'rider', 'admin'].includes(role);
+}
 
 function setSignupMode(enabled) {
+    if (enabled && isStaffRole(requestedAppRole)) return;
     isSignupMode = enabled;
     signupNameField.hidden = !enabled;
     signupName.required = enabled;
@@ -599,8 +611,8 @@ function setSignupMode(enabled) {
     signupConfirmField.hidden = !enabled;
     signupConfirmPassword.required = enabled;
     loginOptions.hidden = enabled;
-    loginDivider.hidden = false;
-    loginGoogle.hidden = false;
+    loginDivider.hidden = isStaffRole(requestedAppRole);
+    loginGoogle.hidden = isStaffRole(requestedAppRole);
     loginWelcome.textContent = enabled ? 'Create your account' : 'Sign in to your account';
     loginDescription.textContent = enabled
         ? 'Create an account to place and track your orders.'
@@ -627,16 +639,106 @@ function setSignupMode(enabled) {
     (enabled ? signupName : document.getElementById('loginEmail')).focus();
 }
 
-function finishCustomerLogin() {
-    document.body.dataset.appRole = 'user';
+function configureLoginRole(role) {
+    requestedAppRole = role;
+    if (isStaffRole(role) && isSignupMode) setSignupMode(false);
+    const staffLogin = isStaffRole(role);
+    loginDivider.hidden = staffLogin;
+    loginGoogle.hidden = staffLogin;
+    toggleSignupMode.hidden = staffLogin;
+    if (loginSignupPrompt.parentElement) loginSignupPrompt.parentElement.hidden = staffLogin;
+    if (staffLogin) {
+        const roleName = role === 'merchant' ? 'merchant' : role;
+        loginWelcome.textContent = `Sign in to your ${roleName} account`;
+        loginDescription.textContent = 'Staff access is created and managed by an app administrator.';
+        loginModeLabel.textContent = `${role.toUpperCase()} SIGN-IN`;
+        loginSubmitLabel.textContent = 'Sign in';
+    } else {
+        loginWelcome.textContent = isSignupMode ? 'Create your account' : 'Sign in to your account';
+        loginDescription.textContent = isSignupMode
+            ? 'Create an account to place and track your orders.'
+            : 'Enter your details below to continue.';
+        loginModeLabel.textContent = isSignupMode ? 'CREATE ACCOUNT' : 'WELCOME BACK';
+    }
+}
+
+function showLoginForRole(role, message) {
+    configureLoginRole(role);
+    document.getElementById('splash')?.style.setProperty('display', 'none');
+    document.getElementById('loginScreen')?.classList.add('is-visible');
+    loginStatus.textContent = message;
+}
+
+function launchAuthenticatedWorkspace(role) {
+    document.body.dataset.appRole = role;
     document.getElementById('splash')?.style.setProperty('display', 'none');
     document.getElementById('loginScreen')?.classList.remove('is-visible');
+    const home = document.getElementById('home');
+    if (home) home.style.display = role === 'user' ? 'block' : 'none';
+
+    if (role === 'user') {
+        if (!restoreLastScreen('user')) {
+            if (getSavedDeliveryLocation()) {
+                showDeliveryHome();
+                rememberLastScreen('newHome');
+            } else {
+                openDeliveryLocationPicker();
+                rememberLastScreen('addressPicker');
+            }
+        }
+        return;
+    }
+
+    const roleScreens = {
+        rider: openRider,
+        admin: openAdmin,
+        merchant: openShopPortal
+    };
+    roleScreens[role]();
+    if (!restoreLastScreen(role)) rememberLastScreen(role);
+}
+
+async function finishAuthentication(user) {
+    const { getCurrentAppRole } = await import('./modules/customer-auth.js');
+    const role = await getCurrentAppRole(user);
+    if (requestedAppRole && role !== requestedAppRole) {
+        showLoginForRole(
+            requestedAppRole,
+            `This account has ${role} access. Sign in with an account authorized for ${requestedAppRole}.`
+        );
+        return false;
+    }
+
+    configureLoginRole(role);
+    launchAuthenticatedWorkspace(role);
     if (checkoutAfterCustomerLogin) {
         checkoutAfterCustomerLogin = false;
         document.querySelector('.checkout-btn')?.click();
     } else if (ordersAfterCustomerLogin) {
         ordersAfterCustomerLogin = false;
         openCustomerOrders();
+    }
+    return true;
+}
+
+async function requestRoleWorkspace(role) {
+    try {
+        const { getCurrentAppRole, getCurrentCustomer } = await import('./modules/customer-auth.js');
+        const user = await getCurrentCustomer();
+        if (!user) {
+            showLoginForRole(role, `Sign in to continue to the ${role} app.`);
+            return;
+        }
+        const currentRole = await getCurrentAppRole(user);
+        if (currentRole !== role) {
+            showToast(`This account does not have ${role} access.`);
+            return;
+        }
+        configureLoginRole(role);
+        launchAuthenticatedWorkspace(role);
+    } catch (error) {
+        console.error('Unable to verify access to the requested app.', error);
+        showToast(error.message || 'Access could not be verified. Please try again.');
     }
 }
 
@@ -668,10 +770,11 @@ loginForm?.addEventListener('submit', async event => {
             saveCustomerProfile,
             signInCustomerWithEmail
         } = await import('./modules/customer-auth.js');
+        let user;
         if (isSignupMode) {
             const displayName = signupName.value.trim();
             const phoneNumber = signupPhone.value.trim();
-            const user = await createCustomerAccount(
+            user = await createCustomerAccount(
                 loginEmail.value.trim(),
                 loginPassword.value,
                 displayName,
@@ -687,14 +790,14 @@ loginForm?.addEventListener('submit', async event => {
             }
             if (!user) throw new Error('Firebase did not return the new customer account.');
         } else {
-            await signInCustomerWithEmail(
+            user = await signInCustomerWithEmail(
                 loginEmail.value.trim(),
                 loginPassword.value,
                 document.getElementById('loginRemember').checked
             );
         }
         loginStatus.textContent = 'Signed in successfully.';
-        finishCustomerLogin();
+        await finishAuthentication(user);
     } catch (error) {
         console.error('Unable to authenticate the customer.', error);
         loginStatus.textContent = error.message || 'Authentication failed. Please try again.';
@@ -707,10 +810,13 @@ loginGoogle?.addEventListener('click', async () => {
     loginGoogle.disabled = true;
     loginStatus.textContent = 'Connecting to Google…';
     try {
+        if (isStaffRole(requestedAppRole)) {
+            throw new Error('Staff accounts must be created by an app administrator.');
+        }
         const { signInCustomerWithGoogle } = await import('./modules/customer-auth.js');
-        await signInCustomerWithGoogle(document.getElementById('loginRemember').checked);
+        const user = await signInCustomerWithGoogle(document.getElementById('loginRemember').checked);
         loginStatus.textContent = 'Signed in successfully.';
-        finishCustomerLogin();
+        await finishAuthentication(user);
     } catch (error) {
         console.error('Unable to sign in with Google.', error);
         loginStatus.textContent = error.message || 'Google sign-in failed. Please try again.';
@@ -745,69 +851,46 @@ loginPassword?.addEventListener('input', () => signupConfirmPassword.setCustomVa
 toggleSignupMode?.addEventListener('click', () => setSignupMode(!isSignupMode));
 
 function openRoleScreenFromHash() {
-  const hash = (window.location.hash || '').replace('#', '').trim().toLowerCase();
-  const roleScreens = {
-    user: () => {
-      const splash = document.getElementById('splash');
-      const login = document.getElementById('loginScreen');
-      const home = document.getElementById('home');
-      if (splash) splash.style.display = 'none';
-      if (login) login.classList.remove('is-visible');
-      if (home) home.style.display = 'block';
-    },
-    rider: openRider,
-    admin: openAdmin,
-    merchant: openShopPortal
-  };
+    const role = requestedAppRole;
+    if (!role) return false;
+    configureLoginRole(role);
 
-  if (!roleScreens[hash]) return false;
-
-    document.body.dataset.appRole = hash;
-
-  const splash = document.getElementById('splash');
-  const home = document.getElementById('home');
-
-    if (splash) {
-        splash.style.display = 'flex';
-        splash.style.opacity = '1';
-    }
-  if (home) home.style.display = 'none';
-
-    setTimeout(() => {
-      if (splash) splash.style.display = 'none';
-                suppressLastScreenWrites = true;
-                try {
-                    roleScreens[hash]();
-                } finally {
-                    suppressLastScreenWrites = false;
-                }
-        if (hash === 'user' && !getSavedDeliveryLocation()) {
-            openDeliveryLocationPicker();
-            rememberLastScreen('addressPicker');
-        } else if (!restoreLastScreen(hash)) {
-            if (hash === 'user') showDeliveryHome();
-            rememberLastScreen(hash === 'user' ? 'newHome' : hash);
+    setTimeout(async () => {
+        try {
+            const { getCurrentCustomer } = await import('./modules/customer-auth.js');
+            const user = await getCurrentCustomer();
+            if (!user) {
+                if (role === 'user') launchAuthenticatedWorkspace('user');
+                else showLoginForRole(role, `Sign in to continue to the ${role} app.`);
+                return;
+            }
+            await finishAuthentication(user);
+        } catch (error) {
+            console.error('Unable to verify the signed-in app role.', error);
+            showLoginForRole(role, error.message || 'Sign-in could not be verified. Please try again.');
         }
     }, SPLASH_RIDE_DURATION);
-  return true;
+    return true;
 }
 
 /* Splash */
-document.addEventListener('DOMContentLoaded',()=>{
-  if (openRoleScreenFromHash()) return;
+document.addEventListener('DOMContentLoaded', () => {
+    if (openRoleScreenFromHash()) return;
 
-  setTimeout(()=>{
-    document.getElementById('splash').style.display='none';
-    document.getElementById('loginScreen').classList.remove('is-visible');
-    document.body.dataset.appRole = 'user';
-    if (getSavedDeliveryLocation()) {
-        showDeliveryHome();
-        rememberLastScreen('newHome');
-    } else {
-        openDeliveryLocationPicker();
-        rememberLastScreen('addressPicker');
-    }
-  },SPLASH_RIDE_DURATION);
+    setTimeout(async () => {
+        try {
+            const { getCurrentCustomer } = await import('./modules/customer-auth.js');
+            const user = await getCurrentCustomer();
+            if (user) {
+                await finishAuthentication(user);
+                return;
+            }
+            launchAuthenticatedWorkspace('user');
+        } catch (error) {
+            console.error('Unable to restore the signed-in session.', error);
+            showLoginForRole(null, error.message || 'Sign-in is temporarily unavailable.');
+        }
+    }, SPLASH_RIDE_DURATION);
 });
 
 document.getElementById('homeSearchBtn')?.addEventListener('click', openContentSearch);
@@ -3333,6 +3416,7 @@ function openAdmin() {
     renderAdminMarketplaceAudit();
     renderAdminMarketplacePayouts();
     bindAdminPayoutFilters();
+    bindAdminStaffAccountProvisioning();
     bindAdminUserManagement();
     bindAdminRiderManagement();
     bindAdminVendorManagement();
@@ -4739,6 +4823,52 @@ function bindAdminUserManagement() {
     renderAdminUsers();
 }
 
+function bindAdminStaffAccountProvisioning() {
+    const form = document.getElementById('adminStaffAccountForm');
+    if (!form || form.dataset.bound === 'true') return;
+    form.dataset.bound = 'true';
+    const roleField = document.getElementById('adminStaffRole');
+    const merchantField = document.getElementById('adminStaffMerchantField');
+    const merchantIdField = document.getElementById('adminStaffMerchantId');
+    const syncMerchantField = () => {
+        const isMerchant = roleField.value === 'merchant';
+        merchantField.hidden = !isMerchant;
+        merchantIdField.required = isMerchant;
+        if (!isMerchant) merchantIdField.value = '';
+    };
+    roleField.addEventListener('change', syncMerchantField);
+    syncMerchantField();
+    form.addEventListener('submit', async event => {
+        event.preventDefault();
+        if (!form.reportValidity()) return;
+
+        const submitButton = document.getElementById('adminStaffSubmit');
+        const status = document.getElementById('adminStaffAccountStatus');
+        const fields = new FormData(form);
+        submitButton.disabled = true;
+        status.textContent = 'Creating staff account…';
+        try {
+            const { createStaffAccount } = await import('./modules/customer-auth.js');
+            const account = await createStaffAccount({
+                displayName: String(fields.get('displayName') || '').trim(),
+                email: String(fields.get('email') || '').trim(),
+                phoneNumber: String(fields.get('phoneNumber') || '').trim(),
+                role: String(fields.get('role') || ''),
+                merchantId: String(fields.get('merchantId') || '').trim()
+            });
+            status.textContent = `${account.role} account ${account.email} is ready${account.merchantId ? ` for business ${account.merchantId}` : ''}. The staff member can choose Forgot password on the shared login page to set a password.`;
+            form.reset();
+            showToast('Staff sign-in account created.');
+        } catch (error) {
+            console.error('Unable to create the staff account.', error);
+            status.textContent = error.message || 'Staff account creation failed. Please try again.';
+            showToast('Staff account was not created.');
+        } finally {
+            submitButton.disabled = false;
+        }
+    });
+}
+
 function bindAdminDashboard() {
     const adminSearchInput = document.getElementById('adminSearchInput');
     const adminSortSelect = document.getElementById('adminSortSelect');
@@ -4766,7 +4896,81 @@ function bindAdminDashboard() {
 
 function openShopPortal() {
     navigateMerchantView('dashboard');
+    bindMerchantLiveOrderInbox();
     setTimeout(initMerchantCharts, 300); // Delay to ensure canvas is visible
+}
+
+function bindMerchantLiveOrderInbox() {
+    const list = document.getElementById('merchantLiveOrderList');
+    const refreshButton = document.getElementById('merchantLiveOrderRefresh');
+    if (!list || !refreshButton) return;
+
+    if (list.dataset.bound !== 'true') {
+        list.dataset.bound = 'true';
+        list.addEventListener('click', async event => {
+            const button = event.target.closest('[data-live-order-status]');
+            if (!button) return;
+            const { liveOrderId: orderId, liveOrderStatus: status } = button.dataset;
+            if (status === 'cancelled' && !window.confirm(`Cancel order ${orderId}?`)) return;
+
+            button.disabled = true;
+            try {
+                const { updateMerchantOrderStatus } = await import('./modules/customer-auth.js');
+                await updateMerchantOrderStatus(orderId, status);
+                showToast(`Order ${orderId} updated.`);
+                await refreshMerchantLiveOrders();
+            } catch (error) {
+                console.error('Unable to update live merchant order.', error);
+                showToast(error.message || 'The order status could not be updated.');
+                button.disabled = false;
+            }
+        });
+        refreshButton.addEventListener('click', refreshMerchantLiveOrders);
+    }
+
+    refreshMerchantLiveOrders();
+}
+
+async function refreshMerchantLiveOrders() {
+    const list = document.getElementById('merchantLiveOrderList');
+    const refreshButton = document.getElementById('merchantLiveOrderRefresh');
+    if (!list) return;
+    if (refreshButton) refreshButton.disabled = true;
+    list.textContent = 'Loading live orders…';
+    try {
+        const { listMerchantOrders } = await import('./modules/customer-auth.js');
+        const orders = await listMerchantOrders();
+        if (!orders.length) {
+            list.textContent = 'No live orders are assigned to this business.';
+            return;
+        }
+        list.innerHTML = orders.map(order => {
+            const items = order.items.map(item =>
+                `${item.quantity} × ${escapeMerchantText(item.name)}`
+            ).join(', ');
+            const actions = order.status === 'new'
+                ? `<button class="mini-btn" type="button" data-live-order-id="${escapeMerchantText(order.id)}" data-live-order-status="preparing">Accept · preparing</button><button class="mini-btn danger" type="button" data-live-order-id="${escapeMerchantText(order.id)}" data-live-order-status="cancelled">Cancel</button>`
+                : order.status === 'preparing'
+                    ? `<button class="mini-btn" type="button" data-live-order-id="${escapeMerchantText(order.id)}" data-live-order-status="ready">Mark ready</button><button class="mini-btn danger" type="button" data-live-order-id="${escapeMerchantText(order.id)}" data-live-order-status="cancelled">Cancel</button>`
+                    : '';
+            return `<article class="merchant-active-order-card">
+              <div class="merchant-active-order-heading"><strong>${escapeMerchantText(order.id)} · ${escapeMerchantText(order.customerName || 'Customer')}</strong><span>${escapeMerchantText(order.status)}</span></div>
+              <p>${items}</p>
+              <p><strong>Total:</strong> ${formatMerchantCurrency(order.total)} · Cash on delivery</p>
+              <p><strong>Contact:</strong> ${escapeMerchantText(order.contactPhone)}</p>
+              <p><strong>Deliver to:</strong> ${escapeMerchantText(order.deliveryAddress)}</p>
+              ${order.notes ? `<p><strong>Instructions:</strong> ${escapeMerchantText(order.notes)}</p>` : ''}
+              ${order.needsCutlery ? '<p>Cutlery requested</p>' : ''}
+              ${order.createdAt ? `<p>Received ${escapeMerchantText(new Date(order.createdAt).toLocaleString())}</p>` : ''}
+              <div class="merchant-active-order-actions">${actions || 'No further merchant action is available.'}</div>
+            </article>`;
+        }).join('');
+    } catch (error) {
+        console.error('Unable to load live merchant orders.', error);
+        list.innerHTML = `<p class="merchant-marketplace-empty">${escapeMerchantText(error.message || 'Live orders are temporarily unavailable.')}</p>`;
+    } finally {
+        if (refreshButton) refreshButton.disabled = false;
+    }
 }
 
 function renderAdminNav() {
@@ -4886,9 +5090,9 @@ function setupGlobalNavigation() {
             item.addEventListener('click', () => {
                 if (text === 'Cart') openCart();
                 else if (text === 'Orders') openCustomerOrders();
-                else if (text === 'Rider') openRider();
-                else if (text === 'Admin') openAdmin();
-                else if (text === 'Shop') openShopPortal();
+                else if (text === 'Rider') requestRoleWorkspace('rider');
+                else if (text === 'Admin') requestRoleWorkspace('admin');
+                else if (text === 'Shop') requestRoleWorkspace('merchant');
                 else if (text === 'Profile') openProfile();
             });
             if (roleApp === 'orders') item.addEventListener('keydown', event => {
@@ -4910,6 +5114,20 @@ function setupGlobalNavigation() {
 }
 setupAdminMobileSidebar();
 setupGlobalNavigation();
+document.querySelectorAll('[data-auth-sign-out]').forEach(button => {
+    button.addEventListener('click', async () => {
+        button.disabled = true;
+        try {
+            const { signOutCurrentUser } = await import('./modules/customer-auth.js');
+            await signOutCurrentUser();
+            window.location.reload();
+        } catch (error) {
+            console.error('Unable to sign out.', error);
+            showToast(error.message || 'Sign out failed. Please try again.');
+            button.disabled = false;
+        }
+    });
+});
 document.getElementById('adminMarketplaceRequests')?.addEventListener('click', event => {
     const button = event.target.closest('[data-marketplace-review]');
     if (button) reviewMarketplaceRequest(button.dataset.marketplaceId, button.dataset.marketplaceReview);

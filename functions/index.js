@@ -1,5 +1,6 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { getApps, initializeApp } from 'firebase-admin/app';
+import { getAuth } from 'firebase-admin/auth';
 import { getMessaging } from 'firebase-admin/messaging';
 import { getStorage } from 'firebase-admin/storage';
 import { FieldValue, getFirestore } from 'firebase-admin/firestore';
@@ -17,6 +18,11 @@ const marketingTopic = 'ingofood_marketing';
 const roleTopics = roles.map(role => `ingofood_role_${role}`);
 const allTopics = [appUpdateTopic, marketingTopic, ...roleTopics];
 const appUrl = 'https://ingofood.web.app';
+
+function isNonAnonymousUser(request) {
+    return Boolean(request.auth && request.auth.token.firebase?.sign_in_provider !== 'anonymous');
+}
+
 const marketingMessages = [
     { title: 'Mbale beef pilau', body: "Mbale local-kitchen pick: beef pilau. Sample menu price USh 18,000; check today's availability in Ingofood." },
     { title: 'Mbale grilled chicken', body: "Mbale local-kitchen pick: grilled chicken meal. Sample menu price USh 25,000; check today's availability in Ingofood." },
@@ -125,6 +131,9 @@ function validateSubscription(request) {
         throw new HttpsError('invalid-argument', 'A valid push token is required.');
     }
     if (!roles.includes(data.role)) throw new HttpsError('invalid-argument', 'An app role is required.');
+    if (data.role !== (request.auth.token.role || 'user')) {
+        throw new HttpsError('permission-denied', 'Notification role must match the signed-in account.');
+    }
     if (typeof data.appUpdates !== 'boolean' || typeof data.marketing !== 'boolean') {
         throw new HttpsError('invalid-argument', 'Notification preferences are invalid.');
     }
@@ -164,7 +173,10 @@ export const unregisterPushSubscription = onCall({ region, maxInstances: 3 }, as
 });
 
 export const saveCustomerProfile = onCall({ region, maxInstances: 5 }, async request => {
-    if (!request.auth) throw new HttpsError('unauthenticated', 'Sign-in is required to save a customer profile.');
+    if (!isNonAnonymousUser(request)) throw new HttpsError('unauthenticated', 'A customer account is required to save a profile.');
+    if ((request.auth.token.role || 'user') !== 'user') {
+        throw new HttpsError('permission-denied', 'Only customer accounts can save a customer profile.');
+    }
 
     const data = request.data;
     if (!data || typeof data !== 'object' || Array.isArray(data)) {
@@ -201,8 +213,129 @@ export const saveCustomerProfile = onCall({ region, maxInstances: 5 }, async req
     return { saved: true, phoneReviewStatus: phoneChanged ? 'pending' : currentData.phoneReviewStatus || 'not_provided' };
 });
 
+export const createStaffAccount = onCall({ region, maxInstances: 5 }, async request => {
+    if (!isNonAnonymousUser(request) || request.auth.token.role !== 'admin') {
+        throw new HttpsError('permission-denied', 'Only an app administrator can create staff accounts.');
+    }
+
+    const data = request.data;
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+        throw new HttpsError('invalid-argument', 'Staff account details are required.');
+    }
+    const email = typeof data.email === 'string' ? data.email.trim().toLowerCase() : '';
+    const displayName = typeof data.displayName === 'string' ? data.displayName.trim() : '';
+    const phoneNumber = typeof data.phoneNumber === 'string' ? data.phoneNumber.trim() : '';
+    const staffRole = data.role;
+    const merchantId = typeof data.merchantId === 'string' ? data.merchantId.trim() : '';
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) {
+        throw new HttpsError('invalid-argument', 'Enter a valid staff email address.');
+    }
+    if (!displayName || displayName.length > 100) {
+        throw new HttpsError('invalid-argument', 'Staff name is required and must be 100 characters or fewer.');
+    }
+    if (!['merchant', 'rider', 'admin'].includes(staffRole)) {
+        throw new HttpsError('invalid-argument', 'Choose merchant, rider, or admin for the staff role.');
+    }
+    if ((staffRole === 'merchant' && !/^[A-Za-z0-9_-]{1,120}$/.test(merchantId)) ||
+        (staffRole !== 'merchant' && merchantId)) {
+        throw new HttpsError('invalid-argument', 'Merchant accounts must be linked to one existing business record.');
+    }
+    if (phoneNumber && (!/^[+0-9()\s-]{8,24}$/.test(phoneNumber) ||
+        phoneNumber.replace(/\D/g, '').length < 8)) {
+        throw new HttpsError('invalid-argument', 'Enter a valid staff contact number.');
+    }
+
+    const auth = getAuth();
+    let user;
+    let created = false;
+    let claimsUpdated = false;
+    let originalClaims = {};
+    try {
+        try {
+            user = await auth.getUserByEmail(email);
+            originalClaims = user.customClaims || {};
+        } catch (error) {
+            if (error.code !== 'auth/user-not-found') throw error;
+            user = await auth.createUser({
+                email,
+                displayName,
+                password: randomBytes(48).toString('base64url')
+            });
+            created = true;
+        }
+
+        const existingRole = originalClaims.role;
+        if (existingRole && existingRole !== 'user' && existingRole !== staffRole) {
+            throw new HttpsError('already-exists', 'This account already has a different staff role.');
+        }
+        await auth.setCustomUserClaims(user.uid, { ...originalClaims, role: staffRole });
+        claimsUpdated = true;
+        const db = getFirestore();
+        await db.runTransaction(async transaction => {
+            let merchantPrivateRef;
+            if (staffRole === 'merchant') {
+                const merchantRef = db.collection('merchants').doc(merchantId);
+                merchantPrivateRef = db.collection('merchantPrivate').doc(merchantId);
+                const [merchantSnapshot, privateSnapshot] = await Promise.all([
+                    transaction.get(merchantRef),
+                    transaction.get(merchantPrivateRef)
+                ]);
+                const merchant = merchantSnapshot.data();
+                const currentOwnerUid = privateSnapshot.data()?.ownerUid;
+                if (!merchantSnapshot.exists || !['pending', 'active'].includes(merchant.status) ||
+                    merchant.town !== 'Mbale City') {
+                    throw new HttpsError('failed-precondition', 'Create a pending Mbale business record before assigning its merchant account.');
+                }
+                if (currentOwnerUid && currentOwnerUid !== user.uid) {
+                    throw new HttpsError('already-exists', 'That business already has a merchant account owner.');
+                }
+            }
+
+            transaction.set(db.collection('staffDirectory').doc(user.uid), {
+                uid: user.uid,
+                email,
+                displayName,
+                ...(phoneNumber ? { phoneNumber } : {}),
+                ...(merchantId ? { merchantId } : {}),
+                role: staffRole,
+                status: 'active',
+                updatedAt: FieldValue.serverTimestamp(),
+                ...(!originalClaims.role ? { createdAt: FieldValue.serverTimestamp() } : {})
+            }, { merge: true });
+            if (merchantPrivateRef) {
+                transaction.set(merchantPrivateRef, {
+                    ownerUid: user.uid,
+                    updatedAt: FieldValue.serverTimestamp()
+                }, { merge: true });
+            }
+        });
+    } catch (error) {
+        try {
+            if (created && user) await auth.deleteUser(user.uid);
+            else if (claimsUpdated && user) await auth.setCustomUserClaims(user.uid, originalClaims);
+        } catch (cleanupError) {
+            logger.error('Failed to roll back a partial staff account creation.', {
+                uid: user?.uid || '',
+                error: cleanupError
+            });
+        }
+        throw error;
+    }
+
+    logger.info('Created or assigned staff account.', {
+        uid: user.uid,
+        role: staffRole,
+        created,
+        administratorUid: request.auth.uid
+    });
+    return { uid: user.uid, email, role: staffRole, created, ...(merchantId ? { merchantId } : {}) };
+});
+
 export const createCashOnDeliveryOrder = onCall({ region, maxInstances: 10 }, async request => {
-    if (!request.auth) throw new HttpsError('unauthenticated', 'Sign-in is required to place an order.');
+    if (!isNonAnonymousUser(request)) throw new HttpsError('unauthenticated', 'A customer account is required to place an order.');
+    if ((request.auth.token.role || 'user') !== 'user') {
+        throw new HttpsError('permission-denied', 'Only customer accounts can place customer orders.');
+    }
 
     const data = request.data;
     if (!data || typeof data !== 'object' || Array.isArray(data)) {
@@ -387,7 +520,10 @@ export const createCashOnDeliveryOrder = onCall({ region, maxInstances: 10 }, as
 });
 
 export const listCustomerOrders = onCall({ region, maxInstances: 10 }, async request => {
-    if (!request.auth) throw new HttpsError('unauthenticated', 'Sign-in is required to view orders.');
+    if (!isNonAnonymousUser(request)) throw new HttpsError('unauthenticated', 'A customer account is required to view orders.');
+    if ((request.auth.token.role || 'user') !== 'user') {
+        throw new HttpsError('permission-denied', 'Only customer accounts can view customer order history.');
+    }
 
     const snapshot = await getFirestore()
         .collection('orders')
@@ -411,6 +547,96 @@ export const listCustomerOrders = onCall({ region, maxInstances: 10 }, async req
             };
         })
     };
+});
+
+export const listMerchantOrders = onCall({ region, maxInstances: 10 }, async request => {
+    if (!isNonAnonymousUser(request)) throw new HttpsError('unauthenticated', 'A merchant account is required to view orders.');
+    if (request.auth.token.role !== 'merchant') {
+        throw new HttpsError('permission-denied', 'Only merchant accounts can view merchant orders.');
+    }
+
+    const snapshot = await getFirestore()
+        .collection('orders')
+        .where('merchantOwnerUid', '==', request.auth.uid)
+        .orderBy('createdAt', 'desc')
+        .limit(100)
+        .get();
+    return {
+        orders: snapshot.docs.map(document => {
+            const order = document.data();
+            return {
+                id: document.id,
+                merchantId: order.merchantId || '',
+                customerName: order.recipientName || '',
+                contactPhone: order.contactPhone || '',
+                items: Array.isArray(order.items) ? order.items : [],
+                deliveryAddress: order.deliveryAddress || '',
+                notes: order.notes || '',
+                needsCutlery: order.needsCutlery === true,
+                subtotal: order.subtotal,
+                deliveryFee: order.deliveryFee,
+                tipAmount: order.tipAmount,
+                total: order.total,
+                currency: order.currency || 'UGX',
+                status: order.status || 'new',
+                createdAt: order.createdAt?.toDate?.().toISOString() || null
+            };
+        })
+    };
+});
+
+export const updateMerchantOrderStatus = onCall({ region, maxInstances: 10 }, async request => {
+    if (!isNonAnonymousUser(request)) throw new HttpsError('unauthenticated', 'A merchant account is required to update orders.');
+    if (request.auth.token.role !== 'merchant') {
+        throw new HttpsError('permission-denied', 'Only merchant accounts can update merchant orders.');
+    }
+
+    const data = request.data;
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+        throw new HttpsError('invalid-argument', 'Order update details are required.');
+    }
+    const { orderId, status } = data;
+    if (typeof orderId !== 'string' || !/^[A-Za-z0-9_-]{1,120}$/.test(orderId) ||
+        !['preparing', 'ready', 'cancelled'].includes(status)) {
+        throw new HttpsError('invalid-argument', 'Order ID or requested status is invalid.');
+    }
+    const reason = typeof data.cancelReason === 'string' ? data.cancelReason.trim() : '';
+    if (data.cancelReason !== undefined && typeof data.cancelReason !== 'string') {
+        throw new HttpsError('invalid-argument', 'Cancellation reason must be text.');
+    }
+    if (reason.length > 300) throw new HttpsError('invalid-argument', 'Cancellation reason must be 300 characters or fewer.');
+
+    const orderRef = getFirestore().collection('orders').doc(orderId);
+    return getFirestore().runTransaction(async transaction => {
+        const orderSnapshot = await transaction.get(orderRef);
+        if (!orderSnapshot.exists) throw new HttpsError('not-found', 'This order does not exist.');
+        const order = orderSnapshot.data();
+        if (order.merchantOwnerUid !== request.auth.uid) {
+            throw new HttpsError('permission-denied', 'This order belongs to another business.');
+        }
+        if (order.status === status) return { orderId, status, repeated: true };
+
+        const transitions = {
+            new: ['preparing', 'cancelled'],
+            preparing: ['ready', 'cancelled']
+        };
+        if (!transitions[order.status]?.includes(status)) {
+            throw new HttpsError('failed-precondition', `An order cannot move from ${order.status} to ${status}.`);
+        }
+        const updatedAt = new Date().toISOString();
+        const statusHistory = Array.isArray(order.statusHistory) ? order.statusHistory : [];
+        transaction.update(orderRef, {
+            status,
+            ...(status === 'cancelled' ? { cancellationReason: reason || 'Cancelled by merchant.' } : {}),
+            statusHistory: [...statusHistory, {
+                status,
+                at: updatedAt,
+                actor: request.auth.uid
+            }],
+            updatedAt: FieldValue.serverTimestamp()
+        });
+        return { orderId, status, repeated: false };
+    });
 });
 
 export const scheduledPushNotifications = onSchedule({
