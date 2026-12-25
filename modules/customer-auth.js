@@ -1,4 +1,5 @@
 import { firebaseSdkUrl, getFirebaseApp } from './firebase.js';
+import { MAX_IMAGE_UPLOAD_BYTES, prepareImageForUpload } from './image-optimization.js';
 
 let authContextPromise;
 
@@ -97,6 +98,48 @@ export async function saveCustomerProfile(profile) {
     const functions = functionsSdk.getFunctions(app, 'africa-south1');
     const saveProfile = functionsSdk.httpsCallable(functions, 'saveCustomerProfile');
     return saveProfile(profile);
+}
+
+export async function getCustomerProfile() {
+    const profile = await callAppFunction('getCustomerProfile', {});
+    if (!profile.photoPath) return profile;
+
+    const [app, storageSdk] = await Promise.all([
+        getFirebaseApp(),
+        import(`${firebaseSdkUrl}/firebase-storage.js`)
+    ]);
+    const storage = storageSdk.getStorage(app);
+    const photoURL = await storageSdk.getDownloadURL(storageSdk.ref(storage, profile.photoPath));
+    return { ...profile, photoURL };
+}
+
+export async function uploadCustomerProfilePhoto(file) {
+    const user = await getCurrentCustomer();
+    if (!user) throw new Error('Sign in to upload a profile picture.');
+    if (await getCurrentAppRole(user) !== 'user') {
+        throw new Error('Only customer accounts can upload a customer profile picture.');
+    }
+
+    const image = await prepareImageForUpload(file);
+    if (image.size > MAX_IMAGE_UPLOAD_BYTES) {
+        throw new Error('The prepared image exceeds the 1 MB upload limit.');
+    }
+
+    const [app, storageSdk] = await Promise.all([
+        getFirebaseApp(),
+        import(`${firebaseSdkUrl}/firebase-storage.js`)
+    ]);
+    const storage = storageSdk.getStorage(app);
+    const photoPath = `customer-profile-photos/${user.uid}/avatar`;
+    const photoRef = storageSdk.ref(storage, photoPath);
+    const uploaded = await storageSdk.uploadBytes(photoRef, image, { contentType: image.type });
+    if (uploaded.metadata.size > MAX_IMAGE_UPLOAD_BYTES) {
+        throw new Error('The uploaded image exceeded the 1 MB safety limit.');
+    }
+
+    const photoURL = await storageSdk.getDownloadURL(photoRef);
+    await callAppFunction('saveCustomerProfile', { photoPath });
+    return { photoPath, photoURL, size: uploaded.metadata.size };
 }
 
 export async function placeCashOnDeliveryOrder(order) {

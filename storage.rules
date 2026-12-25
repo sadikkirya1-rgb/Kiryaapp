@@ -1,0 +1,23 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isCustomer(uid) {
+      return request.auth != null
+        && request.auth.uid == uid
+        && request.auth.token.firebase.sign_in_provider != 'anonymous'
+        && (!('role' in request.auth.token) || request.auth.token.role == 'user');
+    }
+
+    match /customer-profile-photos/{uid}/avatar {
+      allow read: if isCustomer(uid);
+      allow write: if isCustomer(uid)
+        && request.resource.size <= 1000000
+        && request.resource.contentType.matches('image/(jpeg|png|webp)');
+    }
+
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

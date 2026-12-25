@@ -740,6 +740,7 @@ async function finishAuthentication(user) {
         return false;
     }
 
+    if (role === 'user') await loadAndRenderCustomerProfile(user);
     configureLoginRole(role);
     launchAuthenticatedWorkspace(role);
     if (checkoutAfterCustomerLogin) {
@@ -811,13 +812,11 @@ loginForm?.addEventListener('submit', async event => {
                 displayName,
                 document.getElementById('loginRemember').checked
             );
-            if (phoneNumber) {
-                try {
-                    await saveCustomerProfile({ displayName, phoneNumber });
-                } catch (error) {
-                    console.error('Unable to save the optional customer phone profile.', error);
-                    showToast('Account created, but the optional phone number could not be submitted for admin review.');
-                }
+            try {
+                await saveCustomerProfile({ displayName, phoneNumber });
+            } catch (error) {
+                console.error('Unable to save the customer profile.', error);
+                showToast('Account created, but profile details could not be saved.');
             }
             if (!user) throw new Error('Firebase did not return the new customer account.');
         } else {
@@ -3303,9 +3302,6 @@ function closeProfile() {
 }
 
 async function openProfile() {
-    const nameDisplay = document.getElementById('profileNameDisplay');
-    const phoneDisplay = document.getElementById('profilePhoneDisplay');
-
     let customer;
     try {
         const { getCurrentCustomer } = await import('./modules/customer-auth.js');
@@ -3316,17 +3312,74 @@ async function openProfile() {
         return;
     }
 
+    if (customer) await loadAndRenderCustomerProfile(customer);
+    else renderCustomerProfile(null, {});
+
     document.getElementById('profileSignInBtn').hidden = Boolean(customer);
     document.querySelectorAll('#profileScreen [data-auth-sign-out]').forEach(button => {
         button.hidden = !customer;
     });
-    nameDisplay.textContent = recipientDetails.name || 'Guest User';
-    phoneDisplay.textContent = userPhoneNumber || recipientDetails.phone || 'No phone set';
     
     document.getElementById('sideMenuOverlay').classList.add('active');
     profileScreen.classList.add('active');
     setCustomerBottomNavActive('profile');
     rememberLastScreen('profile');
+}
+
+function renderCustomerProfileAvatar(photoURL) {
+    const profileImage = document.getElementById('profilePicImage');
+    const profilePlaceholder = document.getElementById('profilePicPlaceholder');
+    if (profileImage && profilePlaceholder) {
+        profileImage.hidden = !photoURL;
+        profilePlaceholder.hidden = Boolean(photoURL);
+        if (photoURL) profileImage.src = photoURL;
+        else profileImage.removeAttribute('src');
+    }
+
+    [document.getElementById('catHeaderProfilePhoto'), document.getElementById('resHeaderProfilePhoto')]
+        .filter(Boolean)
+        .forEach(photo => {
+            if (photoURL) {
+                photo.src = photoURL;
+                photo.closest('button')?.classList.add('has-profile-photo');
+            } else {
+                photo.removeAttribute('src');
+                photo.closest('button')?.classList.remove('has-profile-photo');
+            }
+        });
+}
+
+function renderCustomerProfile(user, savedProfile) {
+    const name = user
+        ? savedProfile.displayName || user.displayName || user.email?.split('@')[0] || 'Customer'
+        : 'Guest User';
+    const phone = user
+        ? savedProfile.phoneNumber || ''
+        : userPhoneNumber || recipientDetails.phone || '';
+    document.getElementById('profileNameDisplay').textContent = name;
+    document.getElementById('profilePhoneDisplay').textContent = phone || 'No phone set';
+    document.getElementById('profilePic')?.setAttribute(
+        'aria-label',
+        user ? 'Change profile picture' : 'Sign in to add a profile picture'
+    );
+    if (user) {
+        recipientDetails.name = name;
+        recipientDetails.phone = phone;
+        userPhoneNumber = phone;
+    }
+    renderCustomerProfileAvatar(savedProfile.photoURL || user?.photoURL || '');
+}
+
+async function loadAndRenderCustomerProfile(user) {
+    let savedProfile = {};
+    try {
+        const { getCustomerProfile } = await import('./modules/customer-auth.js');
+        savedProfile = await getCustomerProfile();
+    } catch (error) {
+        console.error('Unable to load the customer profile.', error);
+        showToast('Your profile details could not be refreshed. Please try again.');
+    }
+    renderCustomerProfile(user, savedProfile);
 }
 
 function openRider() {
@@ -10530,35 +10583,44 @@ window.addEventListener('storage', event => {
     renderCustomerOrders();
 });
 
-/* Profile Picture Upload Logic */
 const profilePic = document.getElementById('profilePic');
 const profilePicInput = document.getElementById('profilePicInput');
+const profilePictureStatus = document.getElementById('profilePictureStatus');
 
 if(profilePic && profilePicInput) {
     profilePic.addEventListener('click', () => {
         profilePicInput.click();
     });
 
-    profilePicInput.addEventListener('change', (e) => {
-        const file = e.target.files[0];
-        if(file) {
-            const reader = new FileReader();
-            reader.onload = function(event) {
-                const imageData = typeof event.target.result === 'string' ? event.target.result : '';
-                if (!imageData) {
-                    showToast('The selected profile photo could not be loaded.');
-                    return;
-                }
-                profilePic.style.backgroundImage = `url(${imageData})`;
-                profilePic.textContent = ''; // Remove the default emoji
-                [document.getElementById('catHeaderProfilePhoto'), document.getElementById('resHeaderProfilePhoto')]
-                    .filter(Boolean)
-                    .forEach(photo => {
-                        photo.src = imageData;
-                        photo.closest('button')?.classList.add('has-profile-photo');
-                    });
-            }
-            reader.readAsDataURL(file);
+    profilePic.addEventListener('keydown', event => {
+        if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            profilePicInput.click();
+        }
+    });
+
+    profilePicInput.addEventListener('change', async event => {
+        const file = event.currentTarget.files?.[0];
+        if (!file) return;
+
+        profilePicInput.disabled = true;
+        profilePic.setAttribute('aria-busy', 'true');
+        if (profilePictureStatus) profilePictureStatus.textContent = 'Preparing and uploading your photo…';
+        try {
+            const { uploadCustomerProfilePhoto } = await import('./modules/customer-auth.js');
+            const result = await uploadCustomerProfilePhoto(file);
+            renderCustomerProfileAvatar(result.photoURL);
+            if (profilePictureStatus) profilePictureStatus.textContent = 'Profile picture saved.';
+            showToast('Profile picture saved.');
+        } catch (error) {
+            console.error('Unable to save the customer profile picture.', error);
+            const message = error.message || 'The profile picture could not be uploaded.';
+            if (profilePictureStatus) profilePictureStatus.textContent = message;
+            showToast(message);
+        } finally {
+            profilePicInput.value = '';
+            profilePicInput.disabled = false;
+            profilePic.removeAttribute('aria-busy');
         }
     });
     updateMerchantAnalytics();

@@ -353,8 +353,11 @@ export const saveCustomerProfile = onCall({ region, maxInstances: 5 }, async req
         throw new HttpsError('invalid-argument', 'Customer profile details are required.');
     }
     if ((data.displayName !== undefined && typeof data.displayName !== 'string') ||
-        (data.phoneNumber !== undefined && typeof data.phoneNumber !== 'string')) {
-        throw new HttpsError('invalid-argument', 'Name and phone number must be text.');
+        (data.phoneNumber !== undefined && typeof data.phoneNumber !== 'string') ||
+        (data.photoPath !== undefined &&
+            (typeof data.photoPath !== 'string' ||
+                data.photoPath !== `customer-profile-photos/${request.auth.uid}/avatar`))) {
+        throw new HttpsError('invalid-argument', 'Profile name, phone, or photo path is invalid.');
     }
 
     const displayName = typeof data.displayName === 'string' ? data.displayName.trim() : '';
@@ -373,6 +376,7 @@ export const saveCustomerProfile = onCall({ region, maxInstances: 5 }, async req
         email: request.auth.token.email || '',
         displayName,
         ...(phoneNumber ? { phoneNumber } : {}),
+        ...(data.photoPath ? { photoPath: data.photoPath } : {}),
         phoneReviewStatus: phoneChanged
             ? 'pending'
             : currentData.phoneReviewStatus || 'not_provided',
@@ -381,6 +385,25 @@ export const saveCustomerProfile = onCall({ region, maxInstances: 5 }, async req
     }, { merge: true });
 
     return { saved: true, phoneReviewStatus: phoneChanged ? 'pending' : currentData.phoneReviewStatus || 'not_provided' };
+});
+
+export const getCustomerProfile = onCall({ region, maxInstances: 5 }, async request => {
+    if (!isNonAnonymousUser(request)) {
+        throw new HttpsError('unauthenticated', 'A customer account is required to load a profile.');
+    }
+    if ((request.auth.token.role || 'user') !== 'user') {
+        throw new HttpsError('permission-denied', 'Only customer accounts can load a customer profile.');
+    }
+
+    const snapshot = await getFirestore().collection('customerProfiles').doc(request.auth.uid).get();
+    const profile = snapshot.data() || {};
+    return {
+        displayName: typeof profile.displayName === 'string'
+            ? profile.displayName
+            : String(request.auth.token.name || ''),
+        phoneNumber: typeof profile.phoneNumber === 'string' ? profile.phoneNumber : '',
+        photoPath: typeof profile.photoPath === 'string' ? profile.photoPath : ''
+    };
 });
 
 export const createStaffAccount = onCall({ region, maxInstances: 5 }, async request => {
