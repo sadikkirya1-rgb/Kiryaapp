@@ -90,7 +90,6 @@ installCard.querySelector('.pwa-prompt-install').addEventListener('click', async
 });
 
 window.addEventListener('beforeinstallprompt', event => {
-    event.preventDefault();
     deferredInstallPrompt = event;
     installInstructionsShown = false;
     installCard.querySelector('.pwa-prompt-install').textContent = 'Install app';
@@ -180,21 +179,44 @@ let savedPushPreferences = (() => {
     }
 })();
 
+let pushSyncRunning = false;
+let pushSyncRequested = false;
+
+async function refreshSavedPushSubscription() {
+    if (savedPushPreferences?.appUpdates !== true || savedPushPreferences?.marketing !== true ||
+        typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+    if (pushSyncRunning) {
+        pushSyncRequested = true;
+        return;
+    }
+
+    pushSyncRunning = true;
+    do {
+        pushSyncRequested = false;
+        try {
+            const { enablePushNotifications, showWelcomeNotification } = await import('./firebase-push.js');
+            if (!wasPushWelcomeShown()) {
+                await showWelcomeNotification();
+                savePushWelcomeShown();
+            }
+            await enablePushNotifications(savedPushPreferences);
+            pushCard.hidden = true;
+        } catch (error) {
+            console.error('Unable to refresh the Ingofood push subscription.', error);
+            pushCard.querySelector('.pwa-push-status').textContent =
+                `Push setup failed: ${error.message}`;
+            pushCard.hidden = false;
+        }
+    } while (pushSyncRequested);
+    pushSyncRunning = false;
+}
+
+window.addEventListener('ingofood:auth-state-changed', refreshSavedPushSubscription);
+
 if (savedPushPreferences?.appUpdates === true && savedPushPreferences?.marketing === true &&
     typeof Notification !== 'undefined' && Notification.permission === 'granted') {
-    import('./firebase-push.js').then(async ({ enablePushNotifications, showWelcomeNotification }) => {
-        if (!wasPushWelcomeShown()) {
-            await showWelcomeNotification();
-            savePushWelcomeShown();
-        }
-        await enablePushNotifications(savedPushPreferences);
-    }).catch(error => {
-        console.error('Unable to refresh the Ingofood push subscription.', error);
-        pushCard.querySelector('.pwa-push-status').textContent =
-            `Push setup failed: ${error.message}`;
-        pushCard.hidden = false;
-    });
     pushCard.hidden = true;
+    refreshSavedPushSubscription();
 } else {
     setTimeout(showPushPrompt, 500);
 }

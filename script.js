@@ -604,6 +604,19 @@ function isStaffRole(role) {
     return ['merchant', 'rider', 'admin'].includes(role);
 }
 
+function getAuthenticationErrorMessage(error) {
+    if (['auth/invalid-credential', 'auth/wrong-password', 'auth/user-not-found'].includes(error?.code)) {
+        return 'Email or password is incorrect. If this account uses Google, choose Continue with Google; otherwise use Forgot password.';
+    }
+    if (error?.code === 'auth/too-many-requests') {
+        return 'Too many sign-in attempts. Wait a little and try again, or use Forgot password.';
+    }
+    if (error?.code === 'auth/network-request-failed') {
+        return 'Could not reach the sign-in service. Check your internet connection and try again.';
+    }
+    return error?.message || 'Authentication failed. Please try again.';
+}
+
 function setSignupMode(enabled) {
     if (enabled && isStaffRole(requestedAppRole)) return;
     isSignupMode = enabled;
@@ -675,6 +688,7 @@ function showLoginForRole(role, message) {
 
 function launchAuthenticatedWorkspace(role) {
     document.body.dataset.appRole = role;
+    window.dispatchEvent(new Event('ingofood:auth-state-changed'));
     document.getElementById('splash')?.style.setProperty('display', 'none');
     document.getElementById('loginScreen')?.classList.remove('is-visible');
     const home = document.getElementById('home');
@@ -814,7 +828,7 @@ loginForm?.addEventListener('submit', async event => {
         await finishAuthentication(user);
     } catch (error) {
         console.error('Unable to authenticate the customer.', error);
-        loginStatus.textContent = error.message || 'Authentication failed. Please try again.';
+        loginStatus.textContent = getAuthenticationErrorMessage(error);
     } finally {
         submitButton.disabled = false;
     }
@@ -833,7 +847,7 @@ loginGoogle?.addEventListener('click', async () => {
         await finishAuthentication(user);
     } catch (error) {
         console.error('Unable to sign in with Google.', error);
-        loginStatus.textContent = error.message || 'Google sign-in failed. Please try again.';
+        loginStatus.textContent = getAuthenticationErrorMessage(error);
     } finally {
         loginGoogle.disabled = false;
     }

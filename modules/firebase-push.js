@@ -4,11 +4,14 @@ const webPushVapidKey = 'BDD5keKbnjo3lidVZ8V_8y7mI0FylgJfKmt1Zgif984sIFYBn-oIObl
 const notificationIcon = '/assets/ingofood-pwa-512.png';
 let foregroundMessagingReady = false;
 
-function getRole() {
-    const pathRole = window.location.pathname.match(/\/apps\/(user|rider|merchant|admin)(?:\/|$)/i)?.[1]?.toLowerCase();
-    const hashRole = window.location.hash.slice(1).toLowerCase();
-    const role = document.body.dataset.appRole || pathRole || hashRole;
-    return ['user', 'rider', 'merchant', 'admin'].includes(role) ? role : 'user';
+async function getRole(auth) {
+    const user = auth.currentUser;
+    if (!user || user.isAnonymous) return 'user';
+    const token = await user.getIdTokenResult();
+    const role = token.claims.role;
+    if (role === undefined) return 'user';
+    if (['user', 'rider', 'merchant', 'admin'].includes(role)) return role;
+    throw new Error('This account has an unsupported notification role.');
 }
 
 async function getServiceWorkerRegistration() {
@@ -83,13 +86,14 @@ export async function enablePushNotifications(preferences) {
     showForegroundMessages(messagingSdk, messaging, registration);
 
     const auth = authSdk.getAuth(app);
+    await auth.authStateReady();
     if (!auth.currentUser) await authSdk.signInAnonymously(auth);
 
     const functions = functionsSdk.getFunctions(app, 'africa-south1');
     const registerSubscription = functionsSdk.httpsCallable(functions, 'registerPushSubscription');
     await registerSubscription({
         token,
-        role: getRole(),
+        role: await getRole(auth),
         appUpdates: preferences.appUpdates === true,
         marketing: preferences.marketing === true
     });
@@ -113,6 +117,7 @@ export async function disablePushNotifications() {
         });
         if (token) {
             const auth = authSdk.getAuth(app);
+            await auth.authStateReady();
             if (!auth.currentUser) await authSdk.signInAnonymously(auth);
             const functions = functionsSdk.getFunctions(app, 'africa-south1');
             const unregisterSubscription = functionsSdk.httpsCallable(functions, 'unregisterPushSubscription');

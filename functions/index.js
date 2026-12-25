@@ -203,7 +203,9 @@ export const registerPushSubscription = onCall({ region, maxInstances: 3 }, asyn
     const data = validateSubscription(request);
     const messaging = getMessaging();
     const subscriptions = [
-        messaging.subscribeToTopic(data.token, `ingofood_role_${data.role}`),
+        ...roles.map(role => data.role === role
+            ? messaging.subscribeToTopic(data.token, `ingofood_role_${role}`)
+            : messaging.unsubscribeFromTopic(data.token, `ingofood_role_${role}`)),
         data.appUpdates
             ? messaging.subscribeToTopic(data.token, appUpdateTopic)
             : messaging.unsubscribeFromTopic(data.token, appUpdateTopic),

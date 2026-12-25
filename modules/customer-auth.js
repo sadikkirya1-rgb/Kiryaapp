@@ -65,6 +65,7 @@ export async function signInCustomerWithGoogle(rememberMe) {
 export async function signOutCurrentUser() {
     const { auth, authSdk } = await getAuthContext();
     await authSdk.signOut(auth);
+    window.dispatchEvent(new Event('ingofood:auth-state-changed'));
 }
 
 export async function sendCustomerPasswordReset(email) {
