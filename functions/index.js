@@ -16,10 +16,56 @@ const roleTopics = roles.map(role => `ingofood_role_${role}`);
 const allTopics = [appUpdateTopic, marketingTopic, ...roleTopics];
 const appUrl = 'https://ingofood.web.app';
 const marketingMessages = [
-    { title: 'Fresh picks are waiting', body: 'Explore local meals and discover something delicious on Ingofood.' },
-    { title: 'Find your next favorite', body: 'Browse Ingofood for fresh meals from local restaurants.' },
-    { title: 'Make today more delicious', body: 'Your next meal is just a tap away with Ingofood.' },
-    { title: 'Good food, delivered', body: 'Open Ingofood and find a meal you will love.' }
+    { title: 'Mbale beef pilau', body: "Mbale local-kitchen pick: beef pilau. Sample menu price USh 18,000; check today's availability in Ingofood." },
+    { title: 'Mbale grilled chicken', body: "Mbale local-kitchen pick: grilled chicken meal. Sample menu price USh 25,000; check today's availability in Ingofood." },
+    { title: 'Mbale egg rolex', body: "Mbale local-kitchen pick: egg rolex. Sample menu price USh 5,000; check today's availability in Ingofood." },
+    { title: 'Malewa and matooke', body: "Mbale local-kitchen pick: malewa stew with matooke. Sample menu price USh 15,000; check today's availability in Ingofood." },
+    { title: 'Malewa groundnut sauce', body: "Mbale local-kitchen pick: malewa in groundnut sauce. Sample menu price USh 12,000; check today's availability in Ingofood." },
+    { title: 'Mbale kikomando', body: "Mbale local-kitchen pick: kikomando with beans and chapati. Sample menu price USh 8,000; check today's availability in Ingofood." },
+    { title: 'Beef rolex in Mbale', body: "Mbale local-kitchen pick: beef rolex. Sample menu price USh 10,000; check today's availability in Ingofood." },
+    { title: 'Chicken rolex in Mbale', body: "Mbale local-kitchen pick: chicken rolex. Sample menu price USh 9,000; check today's availability in Ingofood." },
+    { title: 'Chapati and egg', body: "Mbale local-kitchen pick: chapati with egg. Sample menu price USh 6,000; check today's availability in Ingofood." },
+    { title: 'Matooke and beef stew', body: "Mbale local-kitchen pick: matooke with beef stew. Sample menu price USh 18,000; check today's availability in Ingofood." },
+    { title: 'Matooke with groundnuts', body: "Mbale local-kitchen pick: matooke with groundnut sauce. Sample menu price USh 12,000; check today's availability in Ingofood." },
+    { title: 'Posho and beans', body: "Mbale local-kitchen pick: posho with beans. Sample menu price USh 8,000; check today's availability in Ingofood." },
+    { title: 'Posho and beef', body: "Mbale local-kitchen pick: posho with beef stew. Sample menu price USh 15,000; check today's availability in Ingofood." },
+    { title: 'Rice and beans', body: "Mbale local-kitchen pick: rice with beans. Sample menu price USh 9,000; check today's availability in Ingofood." },
+    { title: 'Chicken stew and rice', body: "Mbale local-kitchen pick: chicken stew with rice. Sample menu price USh 20,000; check today's availability in Ingofood." },
+    { title: 'Goat pilau', body: "Mbale local-kitchen pick: spiced goat pilau. Sample menu price USh 22,000; check today's availability in Ingofood." },
+    { title: 'Chicken pilau', body: "Mbale local-kitchen pick: chicken pilau. Sample menu price USh 20,000; check today's availability in Ingofood." },
+    { title: 'Beef katogo', body: "Mbale local-kitchen pick: beef katogo. Sample menu price USh 12,000; check today's availability in Ingofood." },
+    { title: 'Chicken katogo', body: "Mbale local-kitchen pick: chicken katogo. Sample menu price USh 15,000; check today's availability in Ingofood." },
+    { title: 'Matooke and offal', body: "Mbale local-kitchen pick: matooke with offal stew. Sample menu price USh 16,000; check today's availability in Ingofood." },
+    { title: 'Fish stew and matooke', body: "Mbale local-kitchen pick: fish stew with matooke. Sample menu price USh 20,000; check today's availability in Ingofood." },
+    { title: 'Fried tilapia and posho', body: "Mbale local-kitchen pick: fried tilapia with posho. Sample menu price USh 24,000; check today's availability in Ingofood." },
+    { title: 'Tilapia and matooke', body: "Mbale local-kitchen pick: tilapia with matooke. Sample menu price USh 28,000; check today's availability in Ingofood." },
+    { title: 'Goat stew and rice', body: "Mbale local-kitchen pick: goat stew with rice. Sample menu price USh 22,000; check today's availability in Ingofood." },
+    { title: 'Beef stew and rice', body: "Mbale local-kitchen pick: beef stew with rice. Sample menu price USh 18,000; check today's availability in Ingofood." },
+    { title: 'Fried chicken and chips', body: "Mbale local-kitchen pick: fried chicken with chips. Sample menu price USh 22,000; check today's availability in Ingofood." },
+    { title: 'Grilled chicken and posho', body: "Mbale local-kitchen pick: grilled chicken with posho. Sample menu price USh 25,000; check today's availability in Ingofood." },
+    { title: 'Mbale chicken wings', body: "Mbale local-kitchen pick: chicken wings. Sample menu price USh 18,000; check today's availability in Ingofood." },
+    { title: 'Cassava and groundnuts', body: "Mbale local-kitchen pick: cassava with groundnut sauce. Sample menu price USh 10,000; check today's availability in Ingofood." },
+    { title: 'Sweet potatoes and peas', body: "Mbale local-kitchen pick: sweet potatoes with peas. Sample menu price USh 10,000; check today's availability in Ingofood." },
+    { title: 'Pumpkin and beans', body: "Mbale local-kitchen pick: pumpkin with beans. Sample menu price USh 9,000; check today's availability in Ingofood." },
+    { title: 'Millet bread and groundnuts', body: "Mbale local-kitchen pick: millet bread with groundnut sauce. Sample menu price USh 10,000; check today's availability in Ingofood." },
+    { title: 'Matooke and peas', body: "Mbale local-kitchen pick: matooke with peas. Sample menu price USh 12,000; check today's availability in Ingofood." },
+    { title: 'Matooke and greens', body: "Mbale local-kitchen pick: matooke with local greens. Sample menu price USh 10,000; check today's availability in Ingofood." },
+    { title: 'Vegetable pilau', body: "Mbale local-kitchen pick: vegetable pilau. Sample menu price USh 12,000; check today's availability in Ingofood." },
+    { title: 'Beans and chapati', body: "Mbale local-kitchen pick: beans with chapati. Sample menu price USh 9,000; check today's availability in Ingofood." },
+    { title: 'Chapati rolex with tomato', body: "Mbale local-kitchen pick: egg rolex with fresh tomato. Sample menu price USh 7,000; check today's availability in Ingofood." },
+    { title: 'Beef chapati wrap', body: "Mbale local-kitchen pick: beef chapati wrap. Sample menu price USh 12,000; check today's availability in Ingofood." },
+    { title: 'Chicken chapati wrap', body: "Mbale local-kitchen pick: chicken chapati wrap. Sample menu price USh 12,000; check today's availability in Ingofood." },
+    { title: 'Samosa snack', body: "Mbale local-kitchen pick: two samosas. Sample menu price USh 5,000; check today's availability in Ingofood." },
+    { title: 'Fresh mandazi', body: "Mbale local-kitchen pick: three mandazi. Sample menu price USh 3,000; check today's availability in Ingofood." },
+    { title: 'Roasted gonja', body: "Mbale local-kitchen pick: roasted gonja. Sample menu price USh 5,000; check today's availability in Ingofood." },
+    { title: 'Cassava chips', body: "Mbale local-kitchen pick: cassava chips. Sample menu price USh 6,000; check today's availability in Ingofood." },
+    { title: 'Roasted maize', body: "Mbale local-kitchen pick: roasted maize. Sample menu price USh 3,000; check today's availability in Ingofood." },
+    { title: 'Maize and beans', body: "Mbale local-kitchen pick: maize with beans. Sample menu price USh 8,000; check today's availability in Ingofood." },
+    { title: 'Passion fruit juice', body: "Mbale local-kitchen pick: fresh passion fruit juice. Sample menu price USh 4,000; check today's availability in Ingofood." },
+    { title: 'Tea and chapati', body: "Mbale local-kitchen pick: tea with chapati. Sample menu price USh 6,000; check today's availability in Ingofood." },
+    { title: 'Rolex and passion juice', body: "Mbale local-kitchen pick: egg rolex with passion fruit juice. Sample menu price USh 9,000; check today's availability in Ingofood." },
+    { title: 'Millet porridge and mandazi', body: "Mbale local-kitchen pick: millet porridge with mandazi. Sample menu price USh 7,000; check today's availability in Ingofood." },
+    { title: 'A Mbale breakfast plate', body: "Mbale local-kitchen pick: katogo with a cup of tea. Sample menu price USh 14,000; check today's availability in Ingofood." }
 ];
 const appVersionPattern = /<meta\s+name=["']application-version["']\s+content=["']([^"']+)["']/i;
 
@@ -56,7 +102,9 @@ async function sendAppUpdateIfVersionChanged(messaging) {
         webpush: {
             notification: {
                 icon: `${appUrl}/assets/ingofood-pwa-192.png`,
-                badge: `${appUrl}/assets/ingofood-pwa-192.png`
+                badge: `${appUrl}/assets/food-delivery-rider-badge-96.png`,
+                requireInteraction: true,
+                vibrate: [200, 100, 200]
             },
             fcmOptions: { link: `${appUrl}/` }
         }
@@ -115,14 +163,14 @@ export const unregisterPushSubscription = onCall({ region, maxInstances: 3 }, as
 
 export const scheduledPushNotifications = onSchedule({
     region: schedulerRegion,
-    schedule: '0,30 * * * *',
+    schedule: '0 * * * *',
     timeZone: 'Africa/Kampala',
     retryCount: 0,
     maxInstances: 1
 }, async event => {
     const messaging = getMessaging();
     const scheduleTime = Date.parse(event.scheduleTime) || Date.now();
-    const messageIndex = Math.floor(scheduleTime / (30 * 60 * 1000)) % marketingMessages.length;
+    const messageIndex = Math.floor(scheduleTime / (60 * 60 * 1000)) % marketingMessages.length;
     const message = marketingMessages[messageIndex];
 
     const messageId = await messaging.send({
@@ -132,7 +180,9 @@ export const scheduledPushNotifications = onSchedule({
         webpush: {
             notification: {
                 icon: `${appUrl}/assets/ingofood-pwa-192.png`,
-                badge: `${appUrl}/assets/ingofood-pwa-192.png`
+                badge: `${appUrl}/assets/food-delivery-rider-badge-96.png`,
+                requireInteraction: true,
+                vibrate: [200, 100, 200]
             },
             fcmOptions: { link: `${appUrl}/` }
         }

@@ -1,11 +1,12 @@
 const CACHE_PREFIX = 'ingofood-pwa-';
-const CACHE_NAME = `${CACHE_PREFIX}v1.0.5`;
+const CACHE_NAME = `${CACHE_PREFIX}v1.0.6`;
 const APP_SHELL = [
     '/',
     '/index.html',
     '/style.css',
     '/script.js',
     '/manifest.webmanifest',
+    '/assets/food-delivery-rider-badge-96.png',
     '/assets/ingofood-pwa-192.png',
     '/assets/ingofood-pwa-512.png'
 ];
@@ -84,13 +85,19 @@ self.addEventListener('push', event => {
         return;
     }
 
-    const notification = payload.notification || payload.data || {};
-    event.waitUntil(self.registration.showNotification(notification.title || 'Ingofood', {
-        body: notification.body || '',
-        icon: '/assets/ingofood-pwa-192.png',
-        badge: '/assets/ingofood-pwa-192.png',
-        data: { url: getSafeNotificationPath(notification.url) }
-    }));
+    const notification = payload.notification || {};
+    const data = payload.data || {};
+    event.waitUntil(self.registration.showNotification(
+        notification.title || data.title || 'Ingofood',
+        {
+            body: notification.body || data.body || '',
+            icon: '/assets/ingofood-pwa-192.png',
+            badge: '/assets/food-delivery-rider-badge-96.png',
+            requireInteraction: true,
+            vibrate: [200, 100, 200],
+            data: { url: getSafeNotificationPath(data.url || notification.url) }
+        }
+    ));
 });
 
 self.addEventListener('notificationclick', event => {

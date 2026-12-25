@@ -27,7 +27,9 @@ function showForegroundMessages(messagingSdk, messaging, registration) {
         const options = {
             body: payload.notification?.body || payload.data?.body || '',
             icon: notificationIcon,
-            badge: notificationIcon,
+            badge: '/assets/food-delivery-rider-badge-96.png',
+            requireInteraction: true,
+            vibrate: [200, 100, 200],
             data: { url: payload.data?.url || '/' }
         };
         registration.showNotification(title, options)
@@ -45,7 +47,9 @@ export async function showWelcomeNotification() {
     await registration.showNotification('Welcome to Ingofood', {
         body: "Notifications are enabled. You'll receive app updates and offers here.",
         icon: notificationIcon,
-        badge: notificationIcon,
+        badge: '/assets/food-delivery-rider-badge-96.png',
+        requireInteraction: true,
+        vibrate: [200, 100, 200],
         data: { url: '/' }
     });
 }
@@ -76,6 +80,7 @@ export async function enablePushNotifications(preferences) {
         serviceWorkerRegistration: registration
     });
     if (!token) throw new Error('Firebase did not return a push token.');
+    showForegroundMessages(messagingSdk, messaging, registration);
 
     const auth = authSdk.getAuth(app);
     if (!auth.currentUser) await authSdk.signInAnonymously(auth);
@@ -89,7 +94,6 @@ export async function enablePushNotifications(preferences) {
         marketing: preferences.marketing === true
     });
 
-    showForegroundMessages(messagingSdk, messaging, registration);
 }
 
 export async function disablePushNotifications() {
