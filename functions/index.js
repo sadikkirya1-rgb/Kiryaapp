@@ -1,6 +1,8 @@
+import { createHash } from 'node:crypto';
 import { getApps, initializeApp } from 'firebase-admin/app';
 import { getMessaging } from 'firebase-admin/messaging';
 import { getStorage } from 'firebase-admin/storage';
+import { FieldValue, getFirestore } from 'firebase-admin/firestore';
 import { HttpsError, onCall } from 'firebase-functions/v2/https';
 import { logger } from 'firebase-functions/logger';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
@@ -161,6 +163,256 @@ export const unregisterPushSubscription = onCall({ region, maxInstances: 3 }, as
     return { unregistered: true };
 });
 
+export const saveCustomerProfile = onCall({ region, maxInstances: 5 }, async request => {
+    if (!request.auth) throw new HttpsError('unauthenticated', 'Sign-in is required to save a customer profile.');
+
+    const data = request.data;
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+        throw new HttpsError('invalid-argument', 'Customer profile details are required.');
+    }
+    if ((data.displayName !== undefined && typeof data.displayName !== 'string') ||
+        (data.phoneNumber !== undefined && typeof data.phoneNumber !== 'string')) {
+        throw new HttpsError('invalid-argument', 'Name and phone number must be text.');
+    }
+
+    const displayName = typeof data.displayName === 'string' ? data.displayName.trim() : '';
+    const phoneNumber = typeof data.phoneNumber === 'string' ? data.phoneNumber.trim() : '';
+    if (displayName.length > 100) throw new HttpsError('invalid-argument', 'Name must be 100 characters or fewer.');
+    if (phoneNumber && (!/^[+0-9()\s-]{8,24}$/.test(phoneNumber) || phoneNumber.replace(/\D/g, '').length < 8)) {
+        throw new HttpsError('invalid-argument', 'Enter a valid contact phone number.');
+    }
+
+    const profileRef = getFirestore().collection('customerProfiles').doc(request.auth.uid);
+    const currentProfile = await profileRef.get();
+    const currentData = currentProfile.data() || {};
+    const phoneChanged = phoneNumber && phoneNumber !== currentData.phoneNumber;
+    await profileRef.set({
+        uid: request.auth.uid,
+        email: request.auth.token.email || '',
+        displayName,
+        ...(phoneNumber ? { phoneNumber } : {}),
+        phoneReviewStatus: phoneChanged
+            ? 'pending'
+            : currentData.phoneReviewStatus || 'not_provided',
+        ...(currentProfile.exists ? {} : { createdAt: FieldValue.serverTimestamp() }),
+        updatedAt: FieldValue.serverTimestamp()
+    }, { merge: true });
+
+    return { saved: true, phoneReviewStatus: phoneChanged ? 'pending' : currentData.phoneReviewStatus || 'not_provided' };
+});
+
+export const createCashOnDeliveryOrder = onCall({ region, maxInstances: 10 }, async request => {
+    if (!request.auth) throw new HttpsError('unauthenticated', 'Sign-in is required to place an order.');
+
+    const data = request.data;
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+        throw new HttpsError('invalid-argument', 'Order details are required.');
+    }
+
+    const { merchantId, requestId, items, deliveryAddress } = data;
+    if (typeof merchantId !== 'string' || !/^[A-Za-z0-9_-]{1,120}$/.test(merchantId)) {
+        throw new HttpsError('invalid-argument', 'Select a valid restaurant.');
+    }
+    if (typeof requestId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId)) {
+        throw new HttpsError('invalid-argument', 'A valid order request ID is required.');
+    }
+    if (!Array.isArray(items) || items.length < 1 || items.length > 30) {
+        throw new HttpsError('invalid-argument', 'An order must contain between 1 and 30 menu items.');
+    }
+    if (!deliveryAddress || typeof deliveryAddress !== 'object' ||
+        typeof deliveryAddress.fullAddress !== 'string' ||
+        deliveryAddress.fullAddress.trim().length < 8 ||
+        deliveryAddress.fullAddress.trim().length > 500) {
+        throw new HttpsError('invalid-argument', 'Enter a complete delivery address.');
+    }
+
+    const contactPhone = typeof data.contactPhone === 'string' ? data.contactPhone.trim() : '';
+    if (!/^[+0-9()\s-]{8,24}$/.test(contactPhone) || contactPhone.replace(/\D/g, '').length < 8) {
+        throw new HttpsError('invalid-argument', 'Enter a valid delivery contact number.');
+    }
+    if ((data.recipientName !== undefined && typeof data.recipientName !== 'string') ||
+        (data.notes !== undefined && typeof data.notes !== 'string')) {
+        throw new HttpsError('invalid-argument', 'Recipient name and order notes must be text.');
+    }
+    const recipientName = typeof data.recipientName === 'string' ? data.recipientName.trim() : '';
+    const notes = typeof data.notes === 'string' ? data.notes.trim() : '';
+    const tipAmount = data.tipAmount === undefined ? 0 : data.tipAmount;
+    if (data.needsCutlery !== undefined && typeof data.needsCutlery !== 'boolean') {
+        throw new HttpsError('invalid-argument', 'Cutlery preference must be true or false.');
+    }
+    if (recipientName.length > 100 || notes.length > 500 ||
+        !Number.isSafeInteger(tipAmount) || tipAmount < 0 || tipAmount > 100000) {
+        throw new HttpsError('invalid-argument', 'Recipient details, notes, or tip amount are invalid.');
+    }
+
+    const normalizedItems = items.map(item => {
+        if (!item || typeof item !== 'object' ||
+            typeof item.productId !== 'string' || !/^[A-Za-z0-9_-]{1,120}$/.test(item.productId) ||
+            !Number.isSafeInteger(item.quantity) || item.quantity < 1 || item.quantity > 30) {
+            throw new HttpsError('invalid-argument', 'A menu item or quantity is invalid.');
+        }
+        return { productId: item.productId, quantity: item.quantity };
+    });
+    if (new Set(normalizedItems.map(item => item.productId)).size !== normalizedItems.length) {
+        throw new HttpsError('invalid-argument', 'Combine duplicate menu items before ordering.');
+    }
+
+    const orderInput = {
+        merchantId,
+        items: normalizedItems,
+        deliveryAddress: deliveryAddress.fullAddress.trim(),
+        contactPhone,
+        recipientName,
+        notes,
+        tipAmount,
+        needsCutlery: data.needsCutlery === true
+    };
+    const payloadHash = createHash('sha256').update(JSON.stringify(orderInput)).digest('hex');
+    const db = getFirestore();
+    const merchantRef = db.collection('merchants').doc(merchantId);
+    const merchantPrivateRef = db.collection('merchantPrivate').doc(merchantId);
+    const idempotencyRef = db.collection('orderRequests').doc(`${request.auth.uid}_${requestId}`);
+    const orderRef = db.collection('orders').doc();
+
+    const order = await db.runTransaction(async transaction => {
+        const previousRequest = await transaction.get(idempotencyRef);
+        if (previousRequest.exists) {
+            const previousData = previousRequest.data();
+            if (previousData.payloadHash !== payloadHash) {
+                throw new HttpsError('already-exists', 'This order request ID was already used for different order details.');
+            }
+            return {
+                id: previousData.orderId,
+                repeated: true,
+                subtotal: previousData.subtotal,
+                deliveryFee: previousData.deliveryFee,
+                total: previousData.total
+            };
+        }
+
+        const [merchantSnapshot, merchantPrivateSnapshot] = await Promise.all([
+            transaction.get(merchantRef),
+            transaction.get(merchantPrivateRef)
+        ]);
+        if (!merchantSnapshot.exists || !merchantPrivateSnapshot.exists) {
+            throw new HttpsError('not-found', 'This restaurant is not available.');
+        }
+        const merchant = merchantSnapshot.data();
+        const merchantPrivate = merchantPrivateSnapshot.data();
+        if (merchant.status !== 'active' || merchant.orderingEnabled !== true ||
+            merchant.town !== 'Mbale City' ||
+            typeof merchantPrivate.ownerUid !== 'string' || !merchantPrivate.ownerUid) {
+            throw new HttpsError('failed-precondition', 'This restaurant is not accepting Mbale orders.');
+        }
+        if (!Number.isSafeInteger(merchant.deliveryFee) || merchant.deliveryFee < 0) {
+            throw new HttpsError('failed-precondition', 'This restaurant has not configured a delivery fee.');
+        }
+        if (!Number.isSafeInteger(merchant.minimumOrder) || merchant.minimumOrder < 0) {
+            throw new HttpsError('failed-precondition', 'This restaurant has not configured a minimum order.');
+        }
+
+        const lines = [];
+        for (const item of normalizedItems) {
+            const productRef = merchantRef.collection('menuItems').doc(item.productId);
+            const productSnapshot = await transaction.get(productRef);
+            if (!productSnapshot.exists) throw new HttpsError('not-found', 'A menu item is no longer available.');
+            const product = productSnapshot.data();
+            if (product.active !== true || !Number.isSafeInteger(product.price) || product.price < 1 ||
+                typeof product.name !== 'string' || !product.name.trim() || product.name.length > 160) {
+                throw new HttpsError('failed-precondition', 'A menu item is unavailable or has an invalid price.');
+            }
+            lines.push({
+                productId: item.productId,
+                name: String(product.name || ''),
+                unitPrice: product.price,
+                quantity: item.quantity,
+                lineTotal: product.price * item.quantity
+            });
+        }
+
+        const subtotal = lines.reduce((sum, item) => sum + item.lineTotal, 0);
+        if (!Number.isSafeInteger(subtotal) || tipAmount > subtotal) {
+            throw new HttpsError('invalid-argument', 'The order total is invalid.');
+        }
+        if (subtotal < merchant.minimumOrder) {
+            throw new HttpsError('failed-precondition', 'The restaurant minimum order has not been met.');
+        }
+
+        const total = subtotal + merchant.deliveryFee + tipAmount;
+        if (!Number.isSafeInteger(total)) {
+            throw new HttpsError('failed-precondition', 'The order total is too large to process.');
+        }
+        const orderRecord = {
+            customerUid: request.auth.uid,
+            customerEmail: request.auth.token.email || '',
+            merchantId,
+            merchantOwnerUid: merchantPrivate.ownerUid,
+            merchantName: String(merchant.name || ''),
+            items: lines,
+            deliveryAddress: deliveryAddress.fullAddress.trim(),
+            contactPhone,
+            recipientName,
+            notes,
+            needsCutlery: data.needsCutlery === true,
+            subtotal,
+            deliveryFee: merchant.deliveryFee,
+            tipAmount,
+            total,
+            currency: 'UGX',
+            paymentMethod: 'cash_on_delivery',
+            status: 'new',
+            riderUid: null,
+            createdAt: FieldValue.serverTimestamp(),
+            updatedAt: FieldValue.serverTimestamp()
+        };
+        transaction.create(orderRef, orderRecord);
+        transaction.create(idempotencyRef, {
+            orderId: orderRef.id,
+            payloadHash,
+            subtotal,
+            deliveryFee: merchant.deliveryFee,
+            total,
+            createdAt: FieldValue.serverTimestamp()
+        });
+        return { id: orderRef.id, repeated: false, subtotal, deliveryFee: merchant.deliveryFee, total };
+    });
+
+    logger.info('Created cash-on-delivery order.', {
+        orderId: order.id,
+        customerUid: request.auth.uid,
+        merchantId,
+        repeated: order.repeated
+    });
+    return order;
+});
+
+export const listCustomerOrders = onCall({ region, maxInstances: 10 }, async request => {
+    if (!request.auth) throw new HttpsError('unauthenticated', 'Sign-in is required to view orders.');
+
+    const snapshot = await getFirestore()
+        .collection('orders')
+        .where('customerUid', '==', request.auth.uid)
+        .orderBy('createdAt', 'desc')
+        .limit(50)
+        .get();
+    return {
+        orders: snapshot.docs.map(document => {
+            const order = document.data();
+            return {
+                id: document.id,
+                merchantName: order.merchantName || '',
+                items: Array.isArray(order.items) ? order.items : [],
+                deliveryAddress: order.deliveryAddress || '',
+                total: order.total,
+                currency: order.currency || 'UGX',
+                status: order.status || 'new',
+                createdAt: order.createdAt?.toDate?.().toISOString() || null,
+                updatedAt: order.updatedAt?.toDate?.().toISOString() || null
+            };
+        })
+    };
+});
+
 export const scheduledPushNotifications = onSchedule({
     region: schedulerRegion,
     schedule: '0 * * * *',
@@ -170,27 +422,36 @@ export const scheduledPushNotifications = onSchedule({
 }, async event => {
     const messaging = getMessaging();
     const scheduleTime = Date.parse(event.scheduleTime) || Date.now();
-    const messageIndex = Math.floor(scheduleTime / (60 * 60 * 1000)) % marketingMessages.length;
-    const message = marketingMessages[messageIndex];
-
-    const messageId = await messaging.send({
-        topic: marketingTopic,
-        notification: message,
-        data: { url: '/' },
-        webpush: {
-            notification: {
-                icon: `${appUrl}/assets/ingofood-pwa-512.png`,
-                badge: `${appUrl}/assets/food-delivery-rider-badge-96.png`,
-                requireInteraction: true,
-                vibrate: [200, 100, 200]
-            },
-            fcmOptions: { link: `${appUrl}/` }
-        }
-    });
-    logger.info('Sent scheduled marketing push notification.', {
-        messageId,
-        scheduleTime: event.scheduleTime,
-        topic: marketingTopic
-    });
+    const marketingSettings = await getFirestore()
+        .collection('notificationSettings')
+        .doc('marketing')
+        .get();
+    if (marketingSettings.data()?.enabled === true) {
+        const messageIndex = Math.floor(scheduleTime / (60 * 60 * 1000)) % marketingMessages.length;
+        const message = marketingMessages[messageIndex];
+        const messageId = await messaging.send({
+            topic: marketingTopic,
+            notification: message,
+            data: { url: '/' },
+            webpush: {
+                notification: {
+                    icon: `${appUrl}/assets/ingofood-pwa-512.png`,
+                    badge: `${appUrl}/assets/food-delivery-rider-badge-96.png`,
+                    requireInteraction: true,
+                    vibrate: [200, 100, 200]
+                },
+                fcmOptions: { link: `${appUrl}/` }
+            }
+        });
+        logger.info('Sent scheduled marketing push notification.', {
+            messageId,
+            scheduleTime: event.scheduleTime,
+            topic: marketingTopic
+        });
+    } else {
+        logger.info('Skipped scheduled marketing push; campaigns are not approved.', {
+            scheduleTime: event.scheduleTime
+        });
+    }
     await sendAppUpdateIfVersionChanged(messaging);
 });

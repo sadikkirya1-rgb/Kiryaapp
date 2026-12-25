@@ -576,35 +576,34 @@ const loginPassword = document.getElementById('loginPassword');
 const toggleLoginPassword = document.getElementById('toggleLoginPassword');
 const signupNameField = document.getElementById('signupNameField');
 const signupName = document.getElementById('loginSignupName');
+const signupPhoneField = document.getElementById('signupPhoneField');
+const signupPhone = document.getElementById('loginSignupPhone');
 const signupConfirmField = document.getElementById('signupConfirmField');
 const signupConfirmPassword = document.getElementById('loginConfirmPassword');
 const loginOptions = document.getElementById('loginOptions');
 const loginDivider = document.getElementById('loginDivider');
 const loginGoogle = document.getElementById('loginGoogle');
+const forgotPasswordBtn = document.getElementById('forgotPasswordBtn');
 const loginSubmitLabel = document.getElementById('loginSubmitLabel');
 const loginSignupPrompt = document.getElementById('loginSignupPrompt');
 const toggleSignupMode = document.getElementById('toggleSignupMode');
-const LOCAL_DEMO_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
 let isSignupMode = false;
-
-function isLocalDemoHost(hostname) {
-    return LOCAL_DEMO_HOSTS.has(hostname)
-        || hostname.endsWith('.github.dev')
-        || hostname.endsWith('.githubpreview.dev');
-}
+let checkoutAfterCustomerLogin = false;
+let ordersAfterCustomerLogin = false;
 
 function setSignupMode(enabled) {
     isSignupMode = enabled;
     signupNameField.hidden = !enabled;
     signupName.required = enabled;
+    signupPhoneField.hidden = !enabled;
     signupConfirmField.hidden = !enabled;
     signupConfirmPassword.required = enabled;
     loginOptions.hidden = enabled;
-    loginDivider.hidden = enabled;
-    loginGoogle.hidden = enabled;
+    loginDivider.hidden = false;
+    loginGoogle.hidden = false;
     loginWelcome.textContent = enabled ? 'Create your account' : 'Sign in to your account';
     loginDescription.textContent = enabled
-        ? 'Enter your details to preview the sign-up form.'
+        ? 'Create an account to place and track your orders.'
         : 'Enter your details below to continue.';
     loginModeLabel.textContent = enabled ? 'CREATE ACCOUNT' : 'WELCOME BACK';
     loginSubmitLabel.textContent = enabled ? 'Create account' : 'Sign in';
@@ -617,6 +616,7 @@ function setSignupMode(enabled) {
         loginPassword.removeAttribute('minlength');
     }
     loginPassword.value = '';
+    signupPhone.value = '';
     signupConfirmPassword.value = '';
     signupConfirmPassword.setCustomValidity('');
     loginStatus.textContent = '';
@@ -627,6 +627,19 @@ function setSignupMode(enabled) {
     (enabled ? signupName : document.getElementById('loginEmail')).focus();
 }
 
+function finishCustomerLogin() {
+    document.body.dataset.appRole = 'user';
+    document.getElementById('splash')?.style.setProperty('display', 'none');
+    document.getElementById('loginScreen')?.classList.remove('is-visible');
+    if (checkoutAfterCustomerLogin) {
+        checkoutAfterCustomerLogin = false;
+        document.querySelector('.checkout-btn')?.click();
+    } else if (ordersAfterCustomerLogin) {
+        ordersAfterCustomerLogin = false;
+        openCustomerOrders();
+    }
+}
+
 toggleLoginPassword?.addEventListener('click', () => {
     const showPassword = loginPassword.type === 'password';
     loginPassword.type = showPassword ? 'text' : 'password';
@@ -634,7 +647,7 @@ toggleLoginPassword?.addEventListener('click', () => {
     toggleLoginPassword.setAttribute('aria-pressed', String(showPassword));
 });
 
-loginForm?.addEventListener('submit', event => {
+loginForm?.addEventListener('submit', async event => {
     event.preventDefault();
     if (isSignupMode) {
         if (loginPassword.value !== signupConfirmPassword.value) {
@@ -644,39 +657,92 @@ loginForm?.addEventListener('submit', event => {
             loginStatus.textContent = message;
             return;
         }
-        loginStatus.textContent = 'Sign-up form preview only. Account creation is not connected, and no information was saved or submitted.';
-        return;
     }
 
-    if (!isLocalDemoHost(window.location.hostname)) {
-        if (loginStatus) {
-            loginStatus.textContent = "Sign-in isn't connected yet. Your details have not been submitted.";
-        }
-        return;
-    }
-
-    document.body.dataset.appRole = 'user';
-    document.getElementById('splash')?.style.setProperty('display', 'none');
-    document.getElementById('loginScreen')?.classList.remove('is-visible');
-    if (!restoreLastScreen('user')) {
-        if (getSavedDeliveryLocation()) {
-            showDeliveryHome();
-            rememberLastScreen('newHome');
+    const submitButton = loginForm.querySelector('.login-submit');
+    submitButton.disabled = true;
+    loginStatus.textContent = isSignupMode ? 'Creating your account…' : 'Signing in…';
+    try {
+        const {
+            createCustomerAccount,
+            saveCustomerProfile,
+            signInCustomerWithEmail
+        } = await import('./modules/customer-auth.js');
+        if (isSignupMode) {
+            const displayName = signupName.value.trim();
+            const phoneNumber = signupPhone.value.trim();
+            const user = await createCustomerAccount(
+                loginEmail.value.trim(),
+                loginPassword.value,
+                displayName,
+                document.getElementById('loginRemember').checked
+            );
+            if (phoneNumber) {
+                try {
+                    await saveCustomerProfile({ displayName, phoneNumber });
+                } catch (error) {
+                    console.error('Unable to save the optional customer phone profile.', error);
+                    showToast('Account created, but the optional phone number could not be submitted for admin review.');
+                }
+            }
+            if (!user) throw new Error('Firebase did not return the new customer account.');
         } else {
-            openDeliveryLocationPicker();
+            await signInCustomerWithEmail(
+                loginEmail.value.trim(),
+                loginPassword.value,
+                document.getElementById('loginRemember').checked
+            );
         }
+        loginStatus.textContent = 'Signed in successfully.';
+        finishCustomerLogin();
+    } catch (error) {
+        console.error('Unable to authenticate the customer.', error);
+        loginStatus.textContent = error.message || 'Authentication failed. Please try again.';
+    } finally {
+        submitButton.disabled = false;
+    }
+});
+
+loginGoogle?.addEventListener('click', async () => {
+    loginGoogle.disabled = true;
+    loginStatus.textContent = 'Connecting to Google…';
+    try {
+        const { signInCustomerWithGoogle } = await import('./modules/customer-auth.js');
+        await signInCustomerWithGoogle(document.getElementById('loginRemember').checked);
+        loginStatus.textContent = 'Signed in successfully.';
+        finishCustomerLogin();
+    } catch (error) {
+        console.error('Unable to sign in with Google.', error);
+        loginStatus.textContent = error.message || 'Google sign-in failed. Please try again.';
+    } finally {
+        loginGoogle.disabled = false;
+    }
+});
+
+forgotPasswordBtn?.addEventListener('click', async () => {
+    const email = loginEmail.value.trim();
+    if (!email) {
+        loginStatus.textContent = 'Enter your email address first, then choose Forgot password.';
+        loginEmail.focus();
+        return;
+    }
+    forgotPasswordBtn.disabled = true;
+    loginStatus.textContent = 'Sending password reset email…';
+    try {
+        const { sendCustomerPasswordReset } = await import('./modules/customer-auth.js');
+        await sendCustomerPasswordReset(email);
+        loginStatus.textContent = 'If an account exists for that email, a password reset link has been sent.';
+    } catch (error) {
+        console.error('Unable to send a password reset email.', error);
+        loginStatus.textContent = error.message || 'Password reset could not be sent. Please try again.';
+    } finally {
+        forgotPasswordBtn.disabled = false;
     }
 });
 
 signupConfirmPassword?.addEventListener('input', () => signupConfirmPassword.setCustomValidity(''));
 loginPassword?.addEventListener('input', () => signupConfirmPassword.setCustomValidity(''));
 toggleSignupMode?.addEventListener('click', () => setSignupMode(!isSignupMode));
-
-document.querySelectorAll('[data-login-notice]').forEach(button => {
-    button.addEventListener('click', () => {
-        if (loginStatus) loginStatus.textContent = button.dataset.loginNotice || '';
-    });
-});
 
 function openRoleScreenFromHash() {
   const hash = (window.location.hash || '').replace('#', '').trim().toLowerCase();
@@ -2489,8 +2555,24 @@ document.getElementById('cartContent').addEventListener('click', (e) => {
 });
 
 /* Checkout Action */
-document.querySelector('.checkout-btn').addEventListener('click', () => {
+document.querySelector('.checkout-btn').addEventListener('click', async () => {
     if (cart.length > 0) {
+        try {
+            const { getCurrentCustomer } = await import('./modules/customer-auth.js');
+            if (!await getCurrentCustomer()) {
+                checkoutAfterCustomerLogin = true;
+                ordersAfterCustomerLogin = false;
+                setSignupMode(false);
+                loginStatus.textContent = 'Sign in or create an account to continue checkout.';
+                document.getElementById('loginScreen').classList.add('is-visible');
+                return;
+            }
+        } catch (error) {
+            console.error('Unable to verify the customer session.', error);
+            showToast('Sign-in is temporarily unavailable. Please try again.');
+            return;
+        }
+
         const checkoutScreen = document.getElementById('checkoutActionScreen');
         const checkoutContent = checkoutScreen.querySelector('.checkout-content');
         const cartSummary = computeCartSummary(cart);
@@ -2683,7 +2765,7 @@ document.querySelector('.checkout-btn').addEventListener('click', () => {
                 <h4>Delivery timing</h4>
                 <span class="checkout-edit-hint">Standard</span>
             </div>
-            <p class="checkout-section-caption">Delivery timing is not available in this demo. A live checkout should confirm it with the merchant.</p>
+            <p class="checkout-section-caption">Delivery timing must be confirmed by the restaurant before fulfillment.</p>
         `;
         checkoutContent.appendChild(deliveryOptSection);
 
@@ -2699,7 +2781,7 @@ document.querySelector('.checkout-btn').addEventListener('click', () => {
                 <span class="address-icon">${selectedPaymentMethod.icon}</span>
                 <span>${selectedPaymentMethod.text}</span>
             </div>
-            <p class="checkout-section-caption">This is a demo selection only. No payment method is currently live.</p>
+            <p class="checkout-section-caption">Cash on delivery is the only supported payment method. Pay the confirmed amount on delivery.</p>
         `;
         paymentSection.querySelector('.change-btn').addEventListener('click', () => {
             const currentPayment = selectedPaymentMethod.value;
@@ -2722,17 +2804,17 @@ document.querySelector('.checkout-btn').addEventListener('click', () => {
         const updateSummary = () => {
             const productTotal = grandTotal;
             const subTotal = productTotal;
-            const tipAmount = subTotal * (tipPercentage / 100);
-            const demoTotal = subTotal + tipAmount;
+            const tipAmount = Math.round(subTotal * (tipPercentage / 100));
+            const estimatedTotal = subTotal + tipAmount;
             summarySection.innerHTML = `
                 <div class="checkout-section-header"><h4>Price breakdown</h4></div>
-                <div class="checkout-price-row"><span>Items subtotal</span><span>${formatCurrency(subTotal)}</span></div>
-                <div class="checkout-price-row"><span>Delivery fee</span><span class="checkout-unavailable-price">Not calculated in demo</span></div>
+                <div class="checkout-price-row"><span>Estimated items subtotal</span><span>${formatCurrency(subTotal)}</span></div>
+                <div class="checkout-price-row"><span>Delivery fee</span><span class="checkout-unavailable-price">Confirmed by restaurant</span></div>
                 <div class="checkout-price-row"><span>Courier tip (${tipPercentage}%)</span><span>${formatCurrency(tipAmount)}</span></div>
-                <div class="checkout-price-row checkout-price-total"><span>Items + tip <small>(demo total)</small></span><strong>${formatCurrency(demoTotal)}</strong></div>
-                <p class="checkout-section-caption">Delivery fee is not included. The final amount must be confirmed before a real order is placed.</p>
+                <div class="checkout-price-row checkout-price-total"><span>Estimated total <small>(delivery fee not included)</small></span><strong>${formatCurrency(estimatedTotal)}</strong></div>
+                <p class="checkout-section-caption">The server verifies the active menu prices and delivery fee before accepting an order. Sample menu items cannot be ordered.</p>
             `;
-            document.getElementById('placeOrderBtn').textContent = `Place demo order · ${formatCurrency(demoTotal)}`;
+            document.getElementById('placeOrderBtn').textContent = 'Place order';
         };
         
         const tipHeader = document.createElement('div');
@@ -2796,7 +2878,9 @@ if (cartBackBtn) {
 
 const placeOrderBtn = document.getElementById('placeOrderBtn');
 if (placeOrderBtn) {
-    placeOrderBtn.addEventListener('click', () => {
+    let orderRequestId = null;
+    let orderRequestFingerprint = '';
+    placeOrderBtn.addEventListener('click', async () => {
         if (cart.length > 0) {
             if (!userPhoneNumber && !recipientDetails.phone) {
                 showToast('Add a phone number so the restaurant can contact you.');
@@ -2805,51 +2889,69 @@ if (placeOrderBtn) {
                 return;
             }
 
-            const resName = document.getElementById('resScreenName').textContent || 'Restaurant';
-            const subTotal = computeCartSummary(cart).subtotal;
-            if (subTotal < Number(adminSettings.minimumOrder || 0)) {
-                showToast(`Orders must be at least ${formatMerchantCurrency(adminSettings.minimumOrder)}.`);
+            if (cart.some(item => !item.productId || !item.merchantId || item.addons?.length)) {
+                showToast('Sample menu items and unverified add-ons cannot be ordered. Choose an item from a verified live menu.');
                 return;
             }
-            const deliveryFee = Number(adminSettings.deliveryFee || 0);
-            const tipAmount = subTotal * (tipPercentage / 100);
-            const demoTotal = subTotal + deliveryFee + tipAmount;
-            const deliveryAddress = document.getElementById('selectedAddressText').textContent || 'Not set';
-            const customerName = recipientDetails.name || 'Customer';
-            const customerPhone = userPhoneNumber || recipientDetails.phone;
-            const needsCutlery = Boolean(document.getElementById('cutlerySwitch')?.checked);
-            const deliveryNavigationLink = getSavedDeliveryLocation()?.googleMapsLink || '';
-
-            const order = createCustomerMarketplaceOrder({
-                restaurant: resName,
-                items: cart.map(item => {
-                    const addons = item.addons?.length ? ` (${item.addons.map(addon => addon.name).join(', ')})` : '';
-                    return `${item.quantity}x ${item.title}${addons}`;
-                }),
-                subtotal: subTotal,
-                deliveryFee,
+            const merchantIds = new Set(cart.map(item => item.merchantId));
+            if (merchantIds.size !== 1) {
+                showToast('Place separate orders for each restaurant.');
+                return;
+            }
+            const location = getSavedDeliveryLocation();
+            const fullAddress = location?.fullAddress || '';
+            if (fullAddress.trim().length < 8) {
+                showToast('Set a complete delivery address before placing your order.');
+                return;
+            }
+            const contactPhone = userPhoneNumber || recipientDetails.phone;
+            const tipAmount = Math.round(computeCartSummary(cart).subtotal * (tipPercentage / 100));
+            const orderInput = {
+                merchantId: cart[0].merchantId,
+                items: cart.map(item => ({ productId: item.productId, quantity: item.quantity })),
+                deliveryAddress: {
+                    fullAddress,
+                    region: location.region || '',
+                    district: location.district || '',
+                    town: location.town || '',
+                    landmark: location.landmark || ''
+                },
+                contactPhone,
+                recipientName: recipientDetails.name || '',
+                notes: allergyNotes || '',
                 tipAmount,
-                total: demoTotal,
-                customerName,
-                customerPhone,
-                recipientName: recipientDetails.name,
-                recipientPhone: recipientDetails.phone,
-                deliveryAddress,
-                deliveryNavigationLink,
-                paymentMethod: selectedPaymentMethod.text,
-                notes: allergyNotes,
-                needsCutlery
-            });
-            if (!order) return;
+                needsCutlery: Boolean(document.getElementById('cutlerySwitch')?.checked)
+            };
+            const fingerprint = JSON.stringify(orderInput);
+            if (!orderRequestId || orderRequestFingerprint !== fingerprint) {
+                if (!window.crypto?.randomUUID) {
+                    showToast('Secure order submission is not supported by this browser.');
+                    return;
+                }
+                orderRequestId = window.crypto.randomUUID();
+                orderRequestFingerprint = fingerprint;
+            }
 
-            showToast(`Demo order ${order.id} saved on this device. It has not been sent to the restaurant.`);
-            cart = [];
-            updateCartView();
-            document.getElementById('checkoutActionScreen').classList.remove('active');
-            rememberLastScreen('home');
-            setTimeout(() => {
-                cartScreen.classList.remove('active');
-            }, 300);
+            placeOrderBtn.disabled = true;
+            placeOrderBtn.textContent = 'Submitting order…';
+            try {
+                const { placeCashOnDeliveryOrder } = await import('./modules/customer-auth.js');
+                const order = await placeCashOnDeliveryOrder({ ...orderInput, requestId: orderRequestId });
+                showToast(`Order ${order.id} saved. Confirmed total: ${formatMerchantCurrency(order.total)}; payment is due on delivery.`);
+                orderRequestId = null;
+                orderRequestFingerprint = '';
+                cart = [];
+                updateCartView();
+                document.getElementById('checkoutActionScreen').classList.remove('active');
+                rememberLastScreen('home');
+                setTimeout(() => cartScreen.classList.remove('active'), 300);
+            } catch (error) {
+                console.error('Unable to place the cash-on-delivery order.', error);
+                showToast(error.message || 'The order could not be submitted. Please try again.');
+            } finally {
+                placeOrderBtn.disabled = false;
+                placeOrderBtn.textContent = 'Place order';
+            }
         }
     });
 }
@@ -3134,80 +3236,31 @@ function openRider() {
     rememberLastScreen('rider');
 }
 
-function readCustomerWorkflowCollections() {
-    try {
-        const parseCollection = key => {
-            const raw = localStorage.getItem(key);
-            if (raw === null) return [];
-            const records = JSON.parse(raw);
-            if (!Array.isArray(records)) throw new Error(`Saved ${key} data is not a list.`);
-            return records;
-        };
-        const active = parseCollection('kiryaMerchantActiveOrders');
-        const past = parseCollection('kiryaMerchantPastOrders');
-        const knownPastIds = new Set(past.map(order => String(order.id)));
-        const regionalDemoHistory = [...ugandaRegionalOffers, ...ugandaCategoryOffers].map(offer => {
-            const customer = ugandaRegionalCustomers.find(record => record.id === offer.customerId);
-            return {
-                id: `${offer.orderNumber}-HIST`,
-                customer: offer.customerName,
-                customerId: offer.customerId,
-                phone: customer?.phone || '',
-                merchant: offer.vendorName,
-                items: offer.title,
-                total: offer.sampleOrderTotal || 'Sample order total',
-                date: 'Sample delivery history',
-                status: 'Delivered',
-                fulfillment: 'delivery',
-                deliveryAddress: offer.dropoffAddress,
-                demoSample: true,
-                createdAt: customer?.lastOrderAt || new Date().toISOString()
-            };
-        }).filter(order => !knownPastIds.has(String(order.id)));
-        return {
-            active,
-            past: [...past, ...regionalDemoHistory],
-            deliveries: parseCollection('kiryaMerchantDeliveries')
-        };
-    } catch (error) {
-        console.error('Unable to load customer order tracking.', error);
-        showToast('Order tracking could not be loaded. Please refresh and try again.');
-        return null;
-    }
-}
-
-function renderCustomerOrders() {
+async function renderCustomerOrders() {
     const list = document.getElementById('customerOrdersList');
-    if (!list) return;
-    const collections = readCustomerWorkflowCollections();
-    if (!collections) return;
-
-    let phone = userPhoneNumber || recipientDetails.phone || '';
-    if (!phone) {
-        try {
-            phone = localStorage.getItem('kiryaCustomerPhone') || '';
-        } catch (error) {
-            console.error('Unable to read the saved customer contact.', error);
-            showToast('Saved customer details could not be loaded.');
-            return;
-        }
+    if (!list || !document.getElementById('customerOrdersScreen')?.classList.contains('active')) return;
+    list.innerHTML = '<div class="rider-empty-state">Loading your orders…</div>';
+    let orders;
+    try {
+        const { listCustomerOrders } = await import('./modules/customer-auth.js');
+        orders = await listCustomerOrders();
+    } catch (error) {
+        console.error('Unable to load customer orders.', error);
+        list.innerHTML = '<div class="rider-empty-state">Your orders could not be loaded. Please try again.</div>';
+        showToast(error.message || 'Order history is temporarily unavailable.');
+        return;
     }
-    const phoneKey = merchantPhoneKey(phone);
-    const orders = [...collections.active, ...collections.past]
-        .filter(order => phoneKey && merchantPhoneKey(order.phone || '') === phoneKey)
-        .map(order => {
-            const delivery = collections.deliveries.find(item => item.order === order.id);
-            return {
-                ...order,
-                deliveryId: delivery?.id || null,
-                deliveryStatus: delivery?.status || '',
-                rider: delivery?.driver || '',
-                partnerId: delivery?.partnerId || null
-            };
-        })
-        .sort((first, second) => Date.parse(second.createdAt || '') - Date.parse(first.createdAt || ''));
+
+    orders = orders.map(order => ({
+        ...order,
+        merchant: order.merchantName || 'Restaurant',
+        items: order.items.map(item => `${item.quantity} × ${item.name}`).join(', '),
+        total: formatMerchantCurrency(order.total),
+        deliveryStatus: '',
+        createdAt: order.createdAt || ''
+    }));
     customerTrackingOrders = orders;
-    const activeCount = orders.filter(order => !['Delivered', 'Cancelled'].includes(order.status)).length;
+    const activeCount = orders.filter(order => !['delivered', 'cancelled'].includes(order.status)).length;
     const orderBadge = document.getElementById('customerActiveOrderCount');
     if (orderBadge) {
         orderBadge.textContent = String(activeCount);
@@ -3216,78 +3269,55 @@ function renderCustomerOrders() {
 
     if (!orders.length) {
         clearCustomerTrackingMaps();
-        list.innerHTML = `<div class="rider-empty-state">${phoneKey
-            ? 'No orders for this phone number yet. Orders placed in this browser will appear here.'
-            : 'Add your phone number during checkout to see order updates here.'}</div>`;
+        list.innerHTML = '<div class="rider-empty-state">You have not placed any orders yet.</div>';
         return;
     }
     const orderSteps = ['new', 'preparing', 'ready', 'delivered'];
     clearCustomerTrackingMaps();
     list.innerHTML = orders.map(order => {
-        const completedThrough = order.deliveryStatus === 'delivered' || order.status === 'Delivered'
+        const completedThrough = order.status === 'delivered'
             ? 3
             : order.status === 'ready' ? 2
                 : order.status === 'preparing' ? 1 : 0;
-        const deliveryLabel = {
-            offered: 'Rider offered',
-            accepted: 'Rider accepted',
-            assigned: 'Rider accepted',
-            'picked-up': 'Picked up',
-            'in-transit': 'On the way',
-            delivered: 'Delivered',
-            declined: 'Rider declined; merchant can reassign',
-            failed: 'Delivery issue; merchant will follow up',
-            cancelled: 'Delivery cancelled'
-        }[order.deliveryStatus] || '';
         const progress = orderSteps.map((step, index) =>
             `<span class="${index <= completedThrough ? 'complete' : ''}">${step === 'new' ? 'Received' : step[0].toUpperCase() + step.slice(1)}</span>`
         ).join('');
-        const status = deliveryLabel || ({
+        const status = ({
             new: 'Order received',
             preparing: 'Being prepared',
             ready: 'Ready for rider',
-            Delivered: 'Delivered',
-            Cancelled: 'Cancelled'
+            delivered: 'Delivered',
+            cancelled: 'Cancelled'
         }[order.status] || order.status);
-        const showLiveMap = order.deliveryId && ['accepted', 'assigned', 'picked-up', 'in-transit'].includes(order.deliveryStatus);
-        const pickupAddress = order.pickupAddress || merchantPickupAddress;
         return `<article class="customer-order-card">
-          <div class="customer-order-heading"><span>${escapeMerchantText(order.id)} · ${escapeMerchantText(order.merchant || 'Kirya merchant')}${order.demoSample ? ' · SAMPLE' : ''}</span><span class="customer-order-status">${escapeMerchantText(status)}</span></div>
+          <div class="customer-order-heading"><span>${escapeMerchantText(order.id)} · ${escapeMerchantText(order.merchant || 'Restaurant')}</span><span class="customer-order-status">${escapeMerchantText(status)}</span></div>
           <p>${escapeMerchantText(order.items || '')}<br>${escapeMerchantText(order.total || '')}</p>
-          ${pickupAddress ? `<p><strong>Pickup:</strong> ${escapeMerchantText(pickupAddress)}</p>` : ''}
           ${order.deliveryAddress ? `<p>Delivering to ${escapeMerchantText(order.deliveryAddress)}</p>` : ''}
-          ${deliveryLabel ? `<p>${escapeMerchantText(deliveryLabel)}${order.rider ? ` · ${escapeMerchantText(order.rider)}` : ''}</p>` : ''}
-          ${showLiveMap ? `<div class="customer-order-map" data-customer-order-map="${escapeMerchantText(order.id)}" role="region" aria-label="Live map for order ${escapeMerchantText(order.id)}"></div><p class="customer-order-map-status" data-customer-order-map-status="${escapeMerchantText(order.id)}">Waiting for the assigned rider's GPS location.</p>` : ''}
-          ${order.cancellationReason ? `<p>Reason: ${escapeMerchantText(order.cancellationReason)}</p>` : ''}
+          ${order.createdAt ? `<p>Placed ${escapeMerchantText(new Date(order.createdAt).toLocaleString())}</p>` : ''}
           <div class="customer-order-progress">${progress}</div>
         </article>`;
     }).join('');
-    initializeCustomerTrackingMaps();
-    refreshLiveRiderMaps();
 }
 
-function openCustomerOrders() {
-    const select = document.getElementById('customerDemoProfileSelect');
-    if (select && !select.dataset.bound) {
-        const sampleCustomers = merchantCustomers.filter(customer => customer.demoSample);
-        select.innerHTML = `<option value="">Choose a sample profile to view demo orders</option>${sampleCustomers.map(customer => `<option value="${escapeMerchantText(customer.id)}">${escapeMerchantText(customer.name)} · ${escapeMerchantText(customer.address)}</option>`).join('')}`;
-        select.addEventListener('change', () => {
-            const customer = sampleCustomers.find(record => String(record.id) === select.value);
-            if (!customer) return;
-            userPhoneNumber = customer.phone;
-            recipientDetails.phone = customer.phone;
-            try {
-                localStorage.setItem('kiryaCustomerPhone', customer.phone);
-            } catch (error) {
-                console.error('Unable to save selected demo customer.', error);
-            }
-            renderCustomerOrders();
-        });
-        select.dataset.bound = 'true';
+async function openCustomerOrders() {
+    try {
+        const { getCurrentCustomer } = await import('./modules/customer-auth.js');
+        if (!await getCurrentCustomer()) {
+            checkoutAfterCustomerLogin = false;
+            ordersAfterCustomerLogin = true;
+            setSignupMode(false);
+            loginStatus.textContent = 'Sign in or create an account to see your orders.';
+            document.getElementById('loginScreen').classList.add('is-visible');
+            return;
+        }
+    } catch (error) {
+        console.error('Unable to verify the customer session.', error);
+        showToast('Sign-in is temporarily unavailable. Please try again.');
+        return;
     }
-    renderCustomerOrders();
     document.getElementById('customerOrdersScreen').classList.add('active');
     rememberLastScreen('orders');
+    await renderCustomerOrders();
 }
 
 document.getElementById('customerOrdersBack')?.addEventListener('click', () => {
@@ -7355,94 +7385,6 @@ function exportMerchantRecords(filename, records, columns) {
 
 function merchantPhoneKey(phone) {
     return String(phone || '').replace(/\D/g, '');
-}
-
-function createCustomerMarketplaceOrder({ restaurant, items, subtotal, deliveryFee, tipAmount, total, customerName, customerPhone, recipientName, recipientPhone, deliveryAddress, deliveryNavigationLink, paymentMethod, notes, needsCutlery }) {
-    const normalizedAddress = String(deliveryAddress || '').trim();
-    if (!normalizedAddress || /^(not set|set delivery address|selected address not set)$/i.test(normalizedAddress)) {
-        showToast('Set a delivery address before placing your order.');
-        return false;
-    }
-    const normalizedNavigationLink = normalizeGoogleMapsLink(deliveryNavigationLink);
-    if (String(deliveryNavigationLink || '').trim() && !normalizedNavigationLink) {
-        showToast('The saved Google Maps link is invalid. Update your delivery address and try again.');
-        return false;
-    }
-    const name = String(customerName || '').trim();
-    const phone = String(customerPhone || '').trim();
-    if (merchantPhoneKey(phone).length < 8) {
-        showToast('Enter a valid customer phone number before placing the order.');
-        return false;
-    }
-    const createdAt = new Date().toISOString();
-    const customer = merchantCustomers.find(record => merchantPhoneKey(record.phone) === merchantPhoneKey(phone));
-    const customerId = customer?.id || Math.max(0, ...merchantCustomers.map(record => record.id)) + 1;
-    const order = {
-        id: `#C${Date.now().toString(36).toUpperCase()}`,
-        customer: name || 'Customer',
-        phone,
-        recipientName: String(recipientName || '').trim(),
-        recipientPhone: String(recipientPhone || '').trim(),
-        customerId,
-        merchant: String(restaurant || 'Kirya merchant').trim(),
-        createdAt,
-        received: new Date().toLocaleTimeString('en-UG', { hour: 'numeric', minute: '2-digit' }),
-        fulfillment: 'delivery',
-        deliveryAddress: normalizedAddress,
-        deliveryNavigationLink: normalizedNavigationLink,
-        pickupAddress: merchantPickupAddress,
-        items: items.join(', '),
-        subtotal: formatMerchantCurrency(subtotal),
-        deliveryFee: formatMerchantCurrency(deliveryFee),
-        tip: formatMerchantCurrency(tipAmount),
-        total: formatMerchantCurrency(total),
-        paymentMethod,
-        customerNotes: notes || '',
-        needsCutlery: Boolean(needsCutlery),
-        status: 'new',
-        statusHistory: [{ status: 'new', at: createdAt, actor: 'Customer (prototype)' }]
-    };
-    const nextCustomers = customer
-        ? merchantCustomers.map(record => record.id === customer.id
-            ? {
-                ...record,
-                name: name || record.name,
-                address: normalizedAddress,
-                orders: record.orders + 1,
-                lastOrderAt: createdAt,
-                updatedAt: createdAt
-            }
-            : record)
-        : [{
-            id: customerId,
-            name: name || 'Customer',
-            phone,
-            email: '',
-            address: normalizedAddress,
-            orders: 1,
-            lastOrderAt: createdAt,
-            createdAt,
-            updatedAt: createdAt
-        }, ...merchantCustomers];
-    const nextActiveOrders = [order, ...demoActiveOrders];
-    if (!saveMerchantCollections({
-        kiryaMerchantActiveOrders: nextActiveOrders,
-        kiryaMerchantCustomers: nextCustomers
-    })) return false;
-    demoActiveOrders = nextActiveOrders;
-    merchantCustomers = nextCustomers;
-    try {
-        localStorage.setItem('kiryaCustomerPhone', phone);
-    } catch (error) {
-        console.error('Unable to save the customer order lookup contact.', error);
-        showToast('Order was recorded, but the customer contact could not be saved on this device.');
-    }
-    renderCustomerOrders();
-    renderMerchantActiveOrders();
-    renderMerchantCustomers();
-    renderMerchantAssignmentOptions();
-    updateMerchantOrderMetrics();
-    return order;
 }
 
 function updateMerchantMenuCount() {

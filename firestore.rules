@@ -1,0 +1,48 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      return signedIn() && request.auth.token.role == 'admin';
+    }
+
+    match /customerProfiles/{uid} {
+      allow read: if isOwner(uid) || isAdmin();
+      allow write: if false;
+    }
+
+    match /merchants/{merchantId} {
+      allow read: if false;
+      allow write: if false;
+
+      match /menuItems/{itemId} {
+        allow read: if false;
+        allow write: if false;
+      }
+    }
+
+    match /merchantPrivate/{merchantId} {
+      allow read, write: if false;
+    }
+
+    match /orders/{orderId} {
+      allow read: if signedIn()
+        && (isAdmin()
+          || (request.auth.token.role == 'merchant' && resource.data.merchantOwnerUid == request.auth.uid)
+          || (request.auth.token.role == 'rider' && resource.data.riderUid == request.auth.uid));
+      allow write: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -36,5 +36,9 @@
       "firebase-debug.log",
       "firebase-debug.*"
     ]
+  },
+  "firestore": {
+    "rules": "firestore.rules",
+    "indexes": "firestore.indexes.json"
   }
 }
