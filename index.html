@@ -1607,25 +1607,44 @@
               </div>
               <span class="tiny-pill" id="adminProductCount">0 products</span>
             </div>
-            <form class="admin-vendor-form" id="adminProductForm">
-              <h4 id="adminProductFormTitle">Add a product</h4>
-              <div class="admin-vendor-form-grid">
-                <label>Vendor<select id="adminProductVendor" name="vendorName" required></select></label>
-                <label>Product name<input id="adminProductName" name="name" type="text" required /></label>
-                <label>Category<input id="adminProductCategory" name="category" type="text" required /></label>
-                <label>Price (UGX)<input id="adminProductPrice" name="price" type="number" min="1" step="1" required /></label>
-                <label>Image / emoji<input id="adminProductImage" name="image" type="text" /></label>
-                <label class="admin-vendor-checkbox"><input id="adminProductActive" name="active" type="checkbox" checked /> Available to customers</label>
-                <label class="admin-vendor-full-row">Description<textarea id="adminProductDescription" name="description" rows="2"></textarea></label>
+            <form class="admin-vendor-form admin-product-form" id="adminProductForm" aria-labelledby="adminProductFormTitle" hidden>
+              <div class="admin-product-form-heading">
+                <div>
+                  <span class="admin-product-form-kicker">PRODUCT CATALOG</span>
+                  <h4 id="adminProductFormTitle">Add a product</h4>
+                  <p>Add the details customers will see when browsing your catalog.</p>
+                </div>
+                <span class="admin-product-required-note">* Required</span>
               </div>
-              <div class="admin-vendor-form-actions">
-                <button class="mini-btn" id="adminProductSubmit" type="submit">Add product</button>
-                <button class="ghost-btn" id="adminProductCancel" type="button" hidden>Cancel edit</button>
+              <div class="admin-vendor-form-grid admin-product-form-grid">
+                <label>Vendor *<select id="adminProductVendor" name="vendorName" required></select></label>
+                <label>Product name *<input id="adminProductName" name="name" type="text" placeholder="e.g. Chicken biryani" required /></label>
+                <label>Category *<input id="adminProductCategory" name="category" type="text" placeholder="e.g. Main course" required /></label>
+                <label>Price (UGX) *<input id="adminProductPrice" name="price" type="number" min="1" step="1" placeholder="e.g. 15,000" required /></label>
+                <section class="admin-product-photo-section">
+                  <div class="admin-product-photo-heading">
+                    <div><strong>Product photo</strong><p>Upload a clear image or use a photo URL. This field is optional.</p></div>
+                    <span>OPTIONAL</span>
+                  </div>
+                  <div class="admin-product-photo-inputs">
+                    <label>Photo URL or emoji<input id="adminProductImage" name="image" type="text" placeholder="Paste a photo URL or enter an emoji" /></label>
+                    <label>Upload photo<input id="adminProductImageFile" type="file" accept="image/jpeg,image/png,image/webp" aria-describedby="adminProductPhotoUploadStatus" /><small>JPEG, PNG, or WebP. Files over 1 MB are compressed automatically.</small></label>
+                  </div>
+                  <div class="merchant-image-preview" id="adminProductImagePreview" aria-live="polite"><span id="adminProductImagePreviewStatus">Your photo preview will appear here</span></div>
+                  <small class="admin-product-photo-status" id="adminProductPhotoUploadStatus" aria-live="polite"></small>
+                </section>
+                <label class="admin-product-full-row">Description<textarea id="adminProductDescription" name="description" rows="3" placeholder="Add key details to help customers choose this product"></textarea><small>Keep it clear and concise.</small></label>
+                <label class="admin-product-active"><input id="adminProductActive" name="active" type="checkbox" checked /> Publish and make available to customers</label>
+              </div>
+              <div class="admin-vendor-form-actions admin-product-form-actions">
+                <button class="ghost-btn admin-product-cancel" id="adminProductCancel" type="button" hidden>Cancel</button>
+                <button class="mini-btn admin-product-submit" id="adminProductSubmit" type="submit">Add product</button>
               </div>
             </form>
             <div class="section-header admin-vendor-table-heading">
               <h3>Product records</h3>
               <div class="admin-vendor-controls">
+                <button class="mini-btn admin-product-form-toggle" id="toggleAdminProductForm" type="button" aria-expanded="false" aria-controls="adminProductForm">Add product</button>
                 <label class="merchant-visually-hidden" for="adminProductSearch">Search products</label>
                 <input id="adminProductSearch" type="search" placeholder="Search products or vendors" />
                 <label class="merchant-visually-hidden" for="adminProductFilter">Filter products by vendor</label>
@@ -1634,7 +1653,7 @@
             </div>
             <div class="table-wrap admin-vendor-table-wrap">
               <table class="admin-table admin-vendor-table">
-                <thead><tr><th>Product</th><th>Vendor</th><th>Category</th><th>Price</th><th>Availability</th><th>Actions</th></tr></thead>
+                <thead><tr><th>Photo</th><th>Product ID</th><th>Product</th><th>Vendor</th><th>Category</th><th>Price</th><th>Availability</th><th>Actions</th></tr></thead>
                 <tbody id="adminProductTableBody" aria-live="polite"></tbody>
               </table>
             </div>
@@ -2046,6 +2065,9 @@
         <textarea id="editItemIngredients" rows="2" placeholder="e.g., chicken, herbs, spices"></textarea>
         <label for="editItemImage">Product photo URL</label>
         <input type="text" id="editItemImage" inputmode="url" placeholder="https://example.com/product-photo.jpg" aria-describedby="merchantImagePreviewStatus">
+        <label for="editItemImageFile">Upload product photo</label>
+        <input type="file" id="editItemImageFile" accept="image/jpeg,image/png,image/webp" aria-describedby="merchantProductPhotoUploadStatus">
+        <small id="merchantProductPhotoUploadStatus" aria-live="polite">JPEG, PNG, or WebP. Photos larger than 1 MB are compressed automatically.</small>
         <div class="merchant-image-preview" id="merchantImagePreview" aria-live="polite"><span id="merchantImagePreviewStatus">Image preview appears here</span></div>
         <label for="editItemImg">Emoji fallback</label>
         <input type="text" id="editItemImg" placeholder="e.g., 🍔">

@@ -3,6 +3,7 @@ import { appState, ui } from './modules/state.js';
 import { updateAddressSummary } from './modules/mapHelpers.js';
 import { computeCartSummary, formatCurrency } from './modules/cartHelpers.js';
 import { initializeFirebase } from './modules/firebase.js';
+import { MAX_IMAGE_UPLOAD_BYTES, prepareImageForUpload } from './modules/image-optimization.js';
 import { ugandaDeliveryLocationOptions, ugandaRegionalOffers, ugandaRegionalCustomers, ugandaRegionalRiders, ugandaRegionalMerchants, ugandaMbaleDemoVendors, ugandaRegionalTransactions, ugandaCategoryOffers, ugandaCategoryMerchants, ugandaCategoryTransactions } from './modules/ugandaDemoData.js';
 
 const appVersion = document.querySelector('meta[name="application-version"]')?.content;
@@ -171,13 +172,97 @@ function hideDeliveryLocationPicker(focusTarget) {
 }
 
 function getDemoPhotoForImage(image) {
-    const value = String(image || '').toLocaleLowerCase();
+    const rawImage = String(image || '').trim();
+    if (/^data:image\/(?:jpeg|png|webp);base64,/i.test(rawImage) || /^https?:\/\//i.test(rawImage) ||
+        /^(?:\/|\.{1,2}\/|assets\/)/i.test(rawImage) ||
+        /^[\w.-]+(?:\/[\w.-]+)*\.(?:avif|gif|jpe?g|png|webp)(?:[?#].*)?$/i.test(rawImage)) {
+        return rawImage;
+    }
+    const value = rawImage.toLocaleLowerCase();
     if (value.includes('chicken-biryani.png') || value.includes('biryani') || value.includes('🍱')) return 'assets/chicken-biryani.png';
     if (value.includes('🍕') || value.includes('pizza')) return 'assets/merchant-pizza.jpg';
     if (value.includes('🍗') || value.includes('🍖') || value.includes('chicken') || value.includes('wing') || value.includes('kfc')) return 'assets/merchant-wings.jpg';
     if (value.includes('🍟') || value.includes('fries') || value.includes('potato')) return 'assets/merchant-fries.jpg';
     if (value.includes('🥤') || value.includes('🍊') || value.includes('drink') || value.includes('juice') || value.includes('starbucks')) return 'assets/merchant-drink.jpg';
     return 'assets/merchant-burger.jpg';
+}
+
+function getProductPhotoSource(image) {
+    const rawImage = String(image || '').trim();
+    if (!rawImage) return '';
+    if (/^data:image\/(?:jpeg|png|webp);base64,/i.test(rawImage)) return rawImage;
+    if (/^https?:\/\//i.test(rawImage)) {
+        try {
+            return ['http:', 'https:'].includes(new URL(rawImage).protocol) ? rawImage : '';
+        } catch {
+            return '';
+        }
+    }
+    if (/^(?:\/|\.{1,2}\/|assets\/)/i.test(rawImage) ||
+        /^[\w.-]+(?:\/[\w.-]+)*\.(?:avif|gif|jpe?g|png|webp)(?:[?#].*)?$/i.test(rawImage)) {
+        try {
+            return ['http:', 'https:'].includes(new URL(rawImage, window.location.href).protocol) ? rawImage : '';
+        } catch {
+            return '';
+        }
+    }
+    return getDemoPhotoForImage(rawImage);
+}
+
+function isValidProductPhotoUrl(value) {
+    const image = String(value || '').trim();
+    if (!image || /^data:image\/(?:jpeg|png|webp);base64,/i.test(image)) return true;
+    try {
+        return ['http:', 'https:'].includes(new URL(image, window.location.href).protocol);
+    } catch {
+        return false;
+    }
+}
+
+function readImageAsDataUrl(file) {
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.addEventListener('load', () => {
+            if (typeof reader.result === 'string') resolve(reader.result);
+            else reject(new Error('The selected photo could not be read.'));
+        }, { once: true });
+        reader.addEventListener('error', () => reject(reader.error || new Error('The selected photo could not be read.')), { once: true });
+        reader.readAsDataURL(file);
+    });
+}
+
+function bindProductPhotoUpload({ inputId, imageInputId, statusId, saveButtonId, updatePreview }) {
+    const fileInput = document.getElementById(inputId);
+    const imageInput = document.getElementById(imageInputId);
+    const status = document.getElementById(statusId);
+    const saveButton = document.getElementById(saveButtonId);
+    if (!fileInput || !imageInput || !status || !saveButton) return;
+
+    fileInput.addEventListener('change', async event => {
+        const file = event.currentTarget.files?.[0];
+        if (!file) return;
+        fileInput.disabled = true;
+        saveButton.disabled = true;
+        status.textContent = `Preparing ${file.name}…`;
+        try {
+            const optimizedImage = await prepareImageForUpload(file);
+            if (optimizedImage.size > MAX_IMAGE_UPLOAD_BYTES) {
+                throw new Error('The photo must be 1 MB or smaller after compression.');
+            }
+            imageInput.value = await readImageAsDataUrl(optimizedImage);
+            updatePreview(imageInput.value);
+            status.textContent = `Photo ready (${Math.ceil(optimizedImage.size / 1024)} KB, maximum 1 MB).`;
+        } catch (error) {
+            console.error('Unable to prepare the product photo.', error);
+            const message = error.message || 'The product photo could not be prepared.';
+            status.textContent = message;
+            showToast(message);
+        } finally {
+            fileInput.value = '';
+            fileInput.disabled = false;
+            saveButton.disabled = false;
+        }
+    });
 }
 
 function getVendorCardPhoto(vendor) {
@@ -4322,7 +4407,7 @@ function saveAdminVendorProducts(products) {
         category: product.category,
         description: product.description,
         price: Number(product.price),
-        img: product.image,
+        img: merchantMenuItems.find(item => item.id === product.sourceId)?.img || '🍽',
         image: product.image,
         active: product.active
     }));
@@ -4856,6 +4941,15 @@ function bindAdminVendorManagement() {
     renderAdminVendors();
 }
 
+function setAdminProductFormVisible(visible) {
+    const form = document.getElementById('adminProductForm');
+    const toggle = document.getElementById('toggleAdminProductForm');
+    if (!form || !toggle) return;
+    form.hidden = !visible;
+    toggle.setAttribute('aria-expanded', String(visible));
+    toggle.textContent = visible ? 'Close form' : 'Add product';
+}
+
 function resetAdminProductForm() {
     const form = document.getElementById('adminProductForm');
     if (!form) return;
@@ -4865,9 +4959,41 @@ function resetAdminProductForm() {
     document.getElementById('adminProductFormTitle').textContent = 'Add a product';
     document.getElementById('adminProductSubmit').textContent = 'Add product';
     document.getElementById('adminProductCancel').hidden = true;
+    document.getElementById('adminProductPhotoUploadStatus').textContent = '';
+    updateAdminProductImagePreview('');
+    setAdminProductFormVisible(false);
 }
 
 let editingAdminProductId = null;
+
+function updateAdminProductImagePreview(imageValue) {
+    const preview = document.getElementById('adminProductImagePreview');
+    const status = document.getElementById('adminProductImagePreviewStatus');
+    if (!preview || !status) return;
+    preview.querySelector('img')?.remove();
+    const source = getProductPhotoSource(imageValue);
+    preview.classList.remove('image-error');
+    if (!source) {
+        status.textContent = 'Product photo preview appears here';
+        preview.classList.remove('has-image');
+        return;
+    }
+    const image = document.createElement('img');
+    image.alt = 'Product photo preview';
+    image.onload = () => {
+        status.textContent = '';
+        preview.classList.add('has-image');
+        preview.classList.remove('image-error');
+    };
+    image.onerror = () => {
+        image.remove();
+        status.textContent = 'Photo could not be displayed. Check the image URL.';
+        preview.classList.remove('has-image');
+        preview.classList.add('image-error');
+    };
+    image.src = source;
+    preview.appendChild(image);
+}
 
 function renderAdminProducts() {
     const products = getAdminVendorProducts();
@@ -4889,14 +5015,18 @@ function renderAdminProducts() {
     const search = (document.getElementById('adminProductSearch')?.value || '').trim().toLocaleLowerCase();
     const shown = products.filter(product =>
         (vendorFilter.value === 'all' || product.vendorName === vendorFilter.value) &&
-        `${product.name} ${product.vendorName} ${product.category} ${product.description}`.toLocaleLowerCase().includes(search)
+        `${product.id} ${product.name} ${product.vendorName} ${product.category} ${product.description}`.toLocaleLowerCase().includes(search)
     );
     count.textContent = `${shown.length} ${shown.length === 1 ? 'product' : 'products'}`;
     const navCount = document.querySelector('.admin-nav-item[data-section="products"] .admin-nav-badge');
     if (navCount) navCount.textContent = String(products.length);
     tableBody.innerHTML = shown.length ? shown.map(product => `
         <tr>
-            <td><strong>${escapeHtml(product.image ? `${product.image} ${product.name}` : product.name)}</strong>${product.sample ? '<small class="admin-table-area">Sample product</small>' : ''}</td>
+            <td class="admin-product-photo-cell">${getProductPhotoSource(product.image)
+                ? `<img src="${escapeHtml(getProductPhotoSource(product.image))}" alt="${escapeHtml(product.name)}" loading="lazy">`
+                : '<span class="admin-product-photo-placeholder">No photo</span>'}</td>
+            <td><code class="admin-product-id">${escapeHtml(product.id)}</code></td>
+            <td><strong>${escapeHtml(product.name)}</strong>${product.sample ? '<small class="admin-table-area">Sample product</small>' : ''}</td>
             <td>${escapeHtml(product.vendorName)}</td>
             <td>${escapeHtml(product.category)}</td>
             <td>${formatMerchantCurrency(product.price)}</td>
@@ -4907,7 +5037,7 @@ function renderAdminProducts() {
                 <button class="mini-btn danger" type="button" data-product-delete="${escapeHtml(product.id)}">Delete</button>
             </td>
         </tr>
-    `).join('') : '<tr><td colspan="6" class="empty-state">No products match this search. Add a product using the form above.</td></tr>';
+    `).join('') : '<tr><td colspan="8" class="empty-state">No products match this search. Add a product using the form above.</td></tr>';
 }
 
 function bindAdminProductManagement() {
@@ -4960,6 +5090,23 @@ function bindAdminProductManagement() {
         showToast(existing ? 'Product updated.' : 'Product added to the catalog.');
     });
 
+    document.getElementById('toggleAdminProductForm').addEventListener('click', () => {
+        if (form.hidden) {
+            resetAdminProductForm();
+            setAdminProductFormVisible(true);
+            document.getElementById('adminProductName').focus();
+            return;
+        }
+        resetAdminProductForm();
+    });
+    document.getElementById('adminProductImage').addEventListener('input', event => updateAdminProductImagePreview(event.target.value));
+    bindProductPhotoUpload({
+        inputId: 'adminProductImageFile',
+        imageInputId: 'adminProductImage',
+        statusId: 'adminProductPhotoUploadStatus',
+        saveButtonId: 'adminProductSubmit',
+        updatePreview: updateAdminProductImagePreview
+    });
     document.getElementById('adminProductCancel').addEventListener('click', resetAdminProductForm);
     document.getElementById('adminProductSearch').addEventListener('input', renderAdminProducts);
     document.getElementById('adminProductFilter').addEventListener('change', renderAdminProducts);
@@ -4977,11 +5124,15 @@ function bindAdminProductManagement() {
             document.getElementById('adminProductCategory').value = product.category;
             document.getElementById('adminProductPrice').value = product.price;
             document.getElementById('adminProductImage').value = product.image;
+            document.getElementById('adminProductImageFile').value = '';
+            document.getElementById('adminProductPhotoUploadStatus').textContent = '';
+            updateAdminProductImagePreview(product.image);
             document.getElementById('adminProductDescription').value = product.description;
             document.getElementById('adminProductActive').checked = product.active;
             document.getElementById('adminProductFormTitle').textContent = `Edit ${product.name}`;
             document.getElementById('adminProductSubmit').textContent = 'Save changes';
             document.getElementById('adminProductCancel').hidden = false;
+            setAdminProductFormVisible(true);
             document.getElementById('adminProductName').focus();
             return;
         }
@@ -8314,8 +8465,9 @@ function renderMerchantMenuItems() {
     filteredItems.forEach(item => {
         const div = document.createElement('div');
         div.className = 'menu-mgmt-item';
-        const productImage = item.image
-            ? `<img src="${escapeMerchantText(item.image)}" alt="" loading="lazy">`
+        const photoSource = getProductPhotoSource(item.image);
+        const productImage = photoSource
+            ? `<img src="${escapeMerchantText(photoSource)}" alt="" loading="lazy">`
             : escapeMerchantText(item.img || '');
         div.innerHTML = `
             <button class="menu-mgmt-edit" type="button" aria-label="Edit ${escapeMerchantText(item.name)}">
@@ -8366,7 +8518,9 @@ function renderMerchantDemoVendors() {
             <div class="merchant-demo-products">
                 ${getAdminVendorProducts().filter(product => product.vendorName === vendor.name && product.active).map(product => `
                     <div class="merchant-demo-product">
-                        <span class="merchant-demo-product-icon" aria-hidden="true">${escapeMerchantText(product.image)}</span>
+                        ${getProductPhotoSource(product.image)
+                            ? `<img class="merchant-demo-product-icon" src="${escapeMerchantText(getProductPhotoSource(product.image))}" alt="" loading="lazy">`
+                            : `<span class="merchant-demo-product-icon" aria-hidden="true">${escapeMerchantText(product.image || '🍽')}</span>`}
                         <div><strong>${escapeMerchantText(product.name)}</strong><small>${escapeMerchantText(product.category)} · ${escapeMerchantText(product.description)}</small></div>
                         <b>${formatMerchantCurrency(product.price)}</b>
                     </div>
@@ -8382,6 +8536,8 @@ function openEditItemScreen(itemId) {
     const priceInput = document.getElementById('editItemPrice');
     const imgInput = document.getElementById('editItemImg');
     const imageInput = document.getElementById('editItemImage');
+    const imageFileInput = document.getElementById('editItemImageFile');
+    const photoUploadStatus = document.getElementById('merchantProductPhotoUploadStatus');
     const descriptionInput = document.getElementById('editItemDescription');
     const ingredientsInput = document.getElementById('editItemIngredients');
     const categoryInput = document.getElementById('editItemCategory');
@@ -8394,6 +8550,8 @@ function openEditItemScreen(itemId) {
         priceInput.value = '';
         imgInput.value = '';
         imageInput.value = '';
+        imageFileInput.value = '';
+        photoUploadStatus.textContent = 'JPEG, PNG, or WebP. Photos larger than 1 MB are compressed automatically.';
         descriptionInput.value = '';
         ingredientsInput.value = '';
         categoryInput.value = 'Other';
@@ -8407,6 +8565,8 @@ function openEditItemScreen(itemId) {
         priceInput.value = item.price;
         imgInput.value = item.img;
         imageInput.value = item.image || '';
+        imageFileInput.value = '';
+        photoUploadStatus.textContent = 'JPEG, PNG, or WebP. Photos larger than 1 MB are compressed automatically.';
         descriptionInput.value = item.description || '';
         ingredientsInput.value = item.ingredients || '';
         categoryInput.value = item.category || 'Other';
@@ -8429,15 +8589,8 @@ function updateMerchantImagePreview(imageUrl) {
         preview.classList.remove('has-image', 'image-error');
         return;
     }
-    try {
-        if (!['http:', 'https:'].includes(new URL(trimmedUrl, window.location.href).protocol)) {
-            status.textContent = 'Use an HTTP(S) image URL or relative path.';
-            preview.classList.remove('has-image');
-            preview.classList.add('image-error');
-            return;
-        }
-    } catch {
-        status.textContent = 'Enter a valid image URL or relative path.';
+    if (!isValidProductPhotoUrl(trimmedUrl)) {
+        status.textContent = 'Use an HTTP(S) image URL, a relative path, or upload a photo.';
         preview.classList.remove('has-image');
         preview.classList.add('image-error');
         return;
@@ -8478,6 +8631,13 @@ function openMerchantNewItem() {
 if(merchantAddMenuBtn) merchantAddMenuBtn.addEventListener('click', openMerchantNewItem);
 document.getElementById('merchantMenuSearch').addEventListener('input', renderMerchantMenuItems);
 document.getElementById('editItemImage').addEventListener('input', event => updateMerchantImagePreview(event.target.value));
+bindProductPhotoUpload({
+    inputId: 'editItemImageFile',
+    imageInputId: 'editItemImage',
+    statusId: 'merchantProductPhotoUploadStatus',
+    saveButtonId: 'saveItemBtn',
+    updatePreview: updateMerchantImagePreview
+});
 
 document.getElementById('saveItemBtn').addEventListener('click', () => {
     const id = document.getElementById('editItemId').value;
@@ -8491,17 +8651,9 @@ document.getElementById('saveItemBtn').addEventListener('click', () => {
     const imageInput = document.getElementById('editItemImage');
 
     if (!name.trim() || !Number.isFinite(price) || price <= 0 || price % 500 !== 0) { showToast('Enter an item name and a price in 500 UGX increments.'); return; }
-    let isValidImageUrl = true;
-    if (imageInput.value.trim()) {
-        try {
-            isValidImageUrl = ['http:', 'https:'].includes(new URL(imageInput.value.trim(), window.location.href).protocol);
-        } catch {
-            isValidImageUrl = false;
-        }
-    }
-    if (!isValidImageUrl) {
+    if (!isValidProductPhotoUrl(imageInput.value)) {
         imageInput.focus();
-        showToast('Enter an HTTP(S) image URL or a valid relative path.');
+        showToast('Enter an HTTP(S) image URL, a valid relative path, or upload a photo.');
         return;
     }
 
@@ -8516,6 +8668,7 @@ document.getElementById('saveItemBtn').addEventListener('click', () => {
     renderMerchantMenuItems();
     updateMerchantAnalytics();
     updateMerchantImagePreview('');
+    document.getElementById('merchantProductPhotoUploadStatus').textContent = 'JPEG, PNG, or WebP. Photos larger than 1 MB are compressed automatically.';
     merchantEditItemScreen.classList.remove('active');
     showToast('Menu updated successfully!');
 });
@@ -10065,8 +10218,9 @@ function renderMerchantKioskProducts() {
 
     products.innerHTML = shownItems.map(item => {
         const cartEntry = merchantKioskCart.get(item.id);
-        const photo = item.image
-            ? `<img src="${escapeMerchantText(item.image)}" alt="${escapeMerchantText(item.name)}" loading="lazy">`
+        const photoSource = getProductPhotoSource(item.image);
+        const photo = photoSource
+            ? `<img src="${escapeMerchantText(photoSource)}" alt="${escapeMerchantText(item.name)}" loading="lazy">`
             : `<div class="merchant-kiosk-product-placeholder" aria-hidden="true">${escapeMerchantText(item.img || '🍽')}</div>`;
         return `
             <article class="merchant-kiosk-product-card">
