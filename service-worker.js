@@ -1,10 +1,11 @@
 const CACHE_PREFIX = 'ingofood-pwa-';
-const CACHE_NAME = `${CACHE_PREFIX}v1.0.6`;
+const CACHE_NAME = `${CACHE_PREFIX}v1.0.7`;
 const APP_SHELL = [
     '/',
     '/index.html',
     '/style.css',
     '/script.js',
+    '/modules/install-prompt-bootstrap.js',
     '/manifest.webmanifest',
     '/assets/food-delivery-rider-badge-96.png',
     '/assets/ingofood-pwa-192.png',
@@ -91,7 +92,7 @@ self.addEventListener('push', event => {
         notification.title || data.title || 'Ingofood',
         {
             body: notification.body || data.body || '',
-            icon: '/assets/ingofood-pwa-192.png',
+            icon: '/assets/ingofood-pwa-512.png',
             badge: '/assets/food-delivery-rider-badge-96.png',
             requireInteraction: true,
             vibrate: [200, 100, 200],

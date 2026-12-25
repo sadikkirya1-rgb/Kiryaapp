@@ -101,7 +101,7 @@ async function sendAppUpdateIfVersionChanged(messaging) {
         data: { url: '/' },
         webpush: {
             notification: {
-                icon: `${appUrl}/assets/ingofood-pwa-192.png`,
+                icon: `${appUrl}/assets/ingofood-pwa-512.png`,
                 badge: `${appUrl}/assets/food-delivery-rider-badge-96.png`,
                 requireInteraction: true,
                 vibrate: [200, 100, 200]
@@ -179,7 +179,7 @@ export const scheduledPushNotifications = onSchedule({
         data: { url: '/' },
         webpush: {
             notification: {
-                icon: `${appUrl}/assets/ingofood-pwa-192.png`,
+                icon: `${appUrl}/assets/ingofood-pwa-512.png`,
                 badge: `${appUrl}/assets/food-delivery-rider-badge-96.png`,
                 requireInteraction: true,
                 vibrate: [200, 100, 200]

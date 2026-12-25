@@ -4,7 +4,7 @@ const PUSH_DISMISS_KEY = 'ingofoodPushDismissedUntil';
 const PUSH_DISABLED_KEY = 'ingofoodPushDisabled';
 const PUSH_PREFERENCES_KEY = 'ingofoodPushPreferences';
 const PUSH_WELCOME_SHOWN_KEY = 'ingofoodPushWelcomeShown';
-let deferredInstallPrompt = null;
+let deferredInstallPrompt = window.ingofoodInstallPromptEvent || null;
 let installInstructionsShown = false;
 
 function isAppInstalled() {
@@ -74,6 +74,7 @@ installCard.querySelector('.pwa-prompt-install').addEventListener('click', async
 
     const prompt = deferredInstallPrompt;
     deferredInstallPrompt = null;
+    window.ingofoodInstallPromptEvent = null;
     try {
         await prompt.prompt();
         const choice = await prompt.userChoice;
