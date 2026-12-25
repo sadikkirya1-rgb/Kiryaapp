@@ -40,6 +40,8 @@ let dailySalesChartInstance = appState.dailySalesChartInstance;
 let topItemsChartInstance = appState.topItemsChartInstance;
 let orderStatusChartInstance;
 let menuAvailabilityChartInstance;
+let customerCatalogVendors = [];
+let customerCatalogError = false;
 
 const lastScreenStoragePrefix = 'kiryaLastScreen:';
 const deliveryLocationStorageKey = 'kiryaDeliveryLocation';
@@ -611,8 +613,9 @@ function setSignupMode(enabled) {
     signupConfirmField.hidden = !enabled;
     signupConfirmPassword.required = enabled;
     loginOptions.hidden = enabled;
-    loginDivider.hidden = isStaffRole(requestedAppRole);
-    loginGoogle.hidden = isStaffRole(requestedAppRole);
+    const canUseGoogleSignIn = !isStaffRole(requestedAppRole) || requestedAppRole === 'admin';
+    loginDivider.hidden = !canUseGoogleSignIn;
+    loginGoogle.hidden = !canUseGoogleSignIn;
     loginWelcome.textContent = enabled ? 'Create your account' : 'Sign in to your account';
     loginDescription.textContent = enabled
         ? 'Create an account to place and track your orders.'
@@ -643,8 +646,9 @@ function configureLoginRole(role) {
     requestedAppRole = role;
     if (isStaffRole(role) && isSignupMode) setSignupMode(false);
     const staffLogin = isStaffRole(role);
-    loginDivider.hidden = staffLogin;
-    loginGoogle.hidden = staffLogin;
+    const canUseGoogleSignIn = !staffLogin || role === 'admin';
+    loginDivider.hidden = !canUseGoogleSignIn;
+    loginGoogle.hidden = !canUseGoogleSignIn;
     toggleSignupMode.hidden = staffLogin;
     if (loginSignupPrompt.parentElement) loginSignupPrompt.parentElement.hidden = staffLogin;
     if (staffLogin) {
@@ -699,7 +703,17 @@ function launchAuthenticatedWorkspace(role) {
 }
 
 async function finishAuthentication(user) {
-    const { getCurrentAppRole } = await import('./modules/customer-auth.js');
+    const { bootstrapFirstAdmin, getCurrentAppRole, sendCurrentUserEmailVerification } = await import('./modules/customer-auth.js');
+    if (requestedAppRole === 'admin' && user.email?.toLocaleLowerCase() === 'sadikkirya@gmail.com') {
+        if (!user.emailVerified) {
+            loginStatus.textContent = 'Sending administrator email verification…';
+            await sendCurrentUserEmailVerification(user);
+            showLoginForRole('admin', 'Verification email sent. Verify the address, then sign in again to claim first-admin access.');
+            return false;
+        }
+        loginStatus.textContent = 'Verifying first administrator access…';
+        await bootstrapFirstAdmin();
+    }
     const role = await getCurrentAppRole(user);
     if (requestedAppRole && role !== requestedAppRole) {
         showLoginForRole(
@@ -810,8 +824,8 @@ loginGoogle?.addEventListener('click', async () => {
     loginGoogle.disabled = true;
     loginStatus.textContent = 'Connecting to Google…';
     try {
-        if (isStaffRole(requestedAppRole)) {
-            throw new Error('Staff accounts must be created by an app administrator.');
+        if (['merchant', 'rider'].includes(requestedAppRole)) {
+            throw new Error('Merchant and rider access is granted only to accounts created by an app administrator.');
         }
         const { signInCustomerWithGoogle } = await import('./modules/customer-auth.js');
         const user = await signInCustomerWithGoogle(document.getElementById('loginRemember').checked);
@@ -1289,22 +1303,16 @@ function openContentSearch() {
 
 function populateSearchPopularShops() {
     const container = document.getElementById('searchShopsScroll');
-    if (!container || container.childElementCount) return;
+    if (!container) return;
+    container.replaceChildren();
 
     const vendors = getCustomerVendorListings('Food');
-    const shops = vendors.length
-        ? vendors.slice(0, 6).map(vendor => ({
-            name: vendor.name,
-            subtitle: `Popular near ${vendor.deliveryAreaLabel}`,
-            image: getVendorCardPhoto(vendor),
-            open: () => openRestaurant(vendor.name, vendor.demoSample ? getDemoVendorMenu(vendor) : getRegisteredVendorMenu())
-        }))
-        : categoryConfig.Food.items.slice(0, 4).map(shop => ({
-            name: shop.name,
-            subtitle: 'Popular food spot',
-            image: getDemoPhotoForImage(shop.image),
-            open: () => openRestaurant(shop.name, categoryConfig.Food.menu)
-        }));
+    const shops = vendors.slice(0, 6).map(vendor => ({
+        name: vendor.name,
+        subtitle: vendor.orderingEnabled ? `Serving ${vendor.deliveryAreaLabel}` : 'Launch listing · not taking orders',
+        image: getVendorCardPhoto(vendor),
+        open: () => openRestaurant(vendor.name, getCustomerVendorMenu(vendor), vendor)
+    }));
 
     shops.forEach(shop => {
         const card = document.createElement('button');
@@ -1339,101 +1347,71 @@ function populateSearchPopularShops() {
 
 function populateSearchAllItems() {
     const container = document.getElementById('searchAllItemsContainer');
-    if(!container || container.innerHTML.trim() !== '') return;
+    if (!container) return;
+    container.replaceChildren();
+    const location = getSavedDeliveryLocation();
+    const vendors = Object.keys(categoryConfig).flatMap(category => getCustomerVendorListings(category));
+    const products = vendors.flatMap(vendor => vendor.products.map(product => ({ vendor, product })));
+    if (!products.length) {
+        const emptyState = document.createElement('p');
+        emptyState.className = 'vendor-location-empty';
+        emptyState.textContent = location
+            ? 'No catalog items are currently listed for this delivery area.'
+            : 'Choose a delivery address to browse the live catalog.';
+        container.appendChild(emptyState);
+        return;
+    }
 
-    const categories = [
-        {
-            title: "Trending Dishes 🔥",
-            items: [
-                { name: "Double Cheese Burger", price: 25.00, emoji: "🍔", image: "assets/merchant-burger.jpg", res: "Burger King" },
-                { name: "Pepperoni Pizza", price: 45.00, emoji: "🍕", image: "assets/merchant-pizza.jpg", res: "Pizza Hut" },
-                { name: "Spicy Chicken Wings", price: 30.00, emoji: "🍗", image: "assets/merchant-wings.jpg", res: "KFC" },
-                { name: "Chicken Biryani", price: 32.00, emoji: "🍛", image: "assets/trending-chicken-biryani.jpg", res: "Biryani House" }
-            ]
-        },
-        {
-            title: "Healthy Options 🥗",
-            items: [
-                { name: "Caesar Salad", price: 22.00, emoji: "🥗", image: "assets/healthy-caesar-salad.jpg", res: "Healthy Bites" },
-                { name: "Grilled Chicken", price: 35.00, emoji: "🍖", image: "assets/healthy-grilled-chicken.jpg", res: "Grill House" },
-                { name: "Fresh Fruit Bowl", price: 15.00, emoji: "🍇", image: "assets/healthy-fruit-bowl.jpg", res: "Fresh & Co" },
-                { name: "Garden Veggie Salad", price: 18.00, emoji: "🥬", image: "assets/healthy-garden-salad.jpg", res: "Healthy Bites" }
-            ]
-        },
-        {
-            title: "Sweet Cravings 🍩",
-            items: [
-                { name: "Choco Glazed Donut", price: 8.00, emoji: "🍩", image: "assets/sweet-choco-donut.jpg", res: "Dunkin" },
-                { name: "Strawberry Cheesecake", price: 18.00, emoji: "🍰", image: "assets/sweet-strawberry-cheesecake.jpg", res: "Bakery One" },
-                { name: "Vanilla Ice Cream", price: 10.00, emoji: "🍦", image: "assets/sweet-vanilla-ice-cream.jpg", res: "Cold Stone" },
-                { name: "Vanilla Cupcakes", price: 12.00, emoji: "🧁", image: "assets/sweet-vanilla-cupcakes.jpg", res: "Bakery One" }
-            ]
-        }
-    ];
-
-    categories.forEach(cat => {
+    products.forEach(({ vendor, product }, index) => {
         const section = document.createElement('div');
-        const isTrending = cat.title.startsWith('Trending');
-        const usesCardGrid = isTrending || cat.title.startsWith('Healthy') || cat.title.startsWith('Sweet');
-        section.className = `search-category-section${isTrending ? ' search-trending-section' : ''}${usesCardGrid ? ' search-card-grid-section' : ''}`;
-        const heading = document.createElement('div');
-        heading.className = 'search-cat-title';
-        heading.textContent = cat.title;
-        section.appendChild(heading);
+        section.className = 'search-category-section search-card-grid-section';
         const scroll = document.createElement('div');
         scroll.className = 'search-item-scroll';
-        cat.items.forEach((item, index) => {
-            const card = document.createElement('article');
-            card.className = 'search-item-card';
-            card.style.setProperty('--search-card-index', index);
-
-            const imageWrap = document.createElement('div');
-            imageWrap.className = 'search-item-img';
-            if (item.image) {
-                const image = document.createElement('img');
-                image.src = item.image;
-                image.alt = item.name;
-                image.loading = 'lazy';
-                imageWrap.appendChild(image);
-            } else {
-                imageWrap.textContent = item.emoji;
-            }
-            if (index === 0 && cat.title.startsWith('Trending')) {
-                const badge = document.createElement('span');
-                badge.className = 'search-item-badge';
-                badge.textContent = 'TRENDING';
-                imageWrap.appendChild(badge);
-            }
-
-            const details = document.createElement('div');
-            details.className = 'search-item-details';
-            const name = document.createElement('div');
-            name.className = 'search-item-name';
-            name.textContent = item.name;
-            const restaurant = document.createElement('div');
-            restaurant.className = 'search-item-res';
-            restaurant.textContent = item.res;
-            const row = document.createElement('div');
-            row.className = 'search-item-row';
-            const price = document.createElement('div');
-            price.className = 'search-item-price';
-            price.textContent = item.price.toFixed(2);
-            const addButton = document.createElement('button');
-            addButton.className = 'search-add-btn';
-            addButton.type = 'button';
-            addButton.setAttribute('aria-label', `Add ${item.name} to cart`);
-            addButton.textContent = '+';
-            addButton.addEventListener('click', event => {
-                event.stopPropagation();
-                cart.push({ title: item.name, basePrice: item.price, quantity: 1, addons: [], image: item.image || item.emoji });
-                showToast(`${item.name} added!`);
-                updateCartView();
+        const card = document.createElement('article');
+        card.className = 'search-item-card';
+        card.style.setProperty('--search-card-index', index % 8);
+        const imageWrap = document.createElement('div');
+        imageWrap.className = 'search-item-img';
+        imageWrap.textContent = product.image || '🍽️';
+        const details = document.createElement('div');
+        details.className = 'search-item-details';
+        const name = document.createElement('div');
+        name.className = 'search-item-name';
+        name.textContent = product.name;
+        const restaurant = document.createElement('div');
+        restaurant.className = 'search-item-res';
+        restaurant.textContent = vendor.name;
+        const row = document.createElement('div');
+        row.className = 'search-item-row';
+        const price = document.createElement('div');
+        price.className = 'search-item-price';
+        price.textContent = `USh ${Number(product.price).toLocaleString('en-UG')}`;
+        const addButton = document.createElement('button');
+        addButton.className = 'search-add-btn';
+        addButton.type = 'button';
+        addButton.disabled = !vendor.orderingEnabled || vendor.sampleData;
+        addButton.setAttribute('aria-label', addButton.disabled ? `${product.name} is not available to order yet` : `Add ${product.name} to cart`);
+        addButton.textContent = addButton.disabled ? 'Soon' : '+';
+        addButton.addEventListener('click', event => {
+            event.stopPropagation();
+            if (addButton.disabled) return;
+            cart.push({
+                title: product.name,
+                basePrice: product.price,
+                quantity: 1,
+                addons: [],
+                image: product.image || '🍽️',
+                productId: product.id,
+                merchantId: vendor.id
             });
-            row.append(price, addButton);
-            details.append(name, restaurant, row);
-            card.append(imageWrap, details);
-            scroll.appendChild(card);
+            showToast(`${product.name} added!`);
+            updateCartView();
         });
+        row.append(price, addButton);
+        details.append(name, restaurant, row);
+        card.append(imageWrap, details);
+        card.addEventListener('click', () => openRestaurant(vendor.name, getCustomerVendorMenu(vendor), vendor));
+        scroll.appendChild(card);
         section.appendChild(scroll);
         container.appendChild(section);
     });
@@ -1682,59 +1660,54 @@ function getCustomerVendorListings(category) {
     Drinks: ['Bar']
   };
   const deliveryAreaId = getVendorLocationId(location.region, location.district, location.town);
-  const vendors = ugandaMbaleDemoVendors
-    .filter(vendor =>
-      eligibleCategories[category]?.includes(vendor.category) &&
-      getVendorLocationId(vendor.location.region, vendor.location.district, vendor.location.town) === deliveryAreaId
-    )
-    .map(vendor => ({
-      ...vendor,
-      products: getAdminVendorProducts().filter(product => product.vendorName === vendor.name && product.active)
-        .map(product => ({
-          name: product.name,
-          category: product.category,
-          description: product.description,
+  return customerCatalogVendors
+      .filter(vendor =>
+          eligibleCategories[category]?.includes(vendor.category) &&
+          getVendorLocationId(vendor.region, vendor.district, vendor.town) === deliveryAreaId
+      )
+      .map(vendor => ({
+          ...vendor,
+          deliveryAreaLabel: vendor.town,
+          products: vendor.products.map(product => ({
+              ...product,
+              image: product.image || '🍽️'
+          }))
+      }));
+}
+
+function getCustomerVendorMenu(vendor) {
+  const groups = new Map();
+  vendor.products.forEach(product => {
+      if (!groups.has(product.category)) groups.set(product.category, []);
+      groups.get(product.category).push({
+          title: product.name,
+          desc: product.description,
           price: product.price,
-          image: product.image || '🛍️'
-        })),
-      deliveryAreaLabel: vendor.location.town,
-      demoSample: true
-    }))
-    .filter(vendor => {
-      const record = adminVendors.find(item => item.name === vendor.name);
-      return record?.status === 'Active' && vendor.products.length > 0;
-    });
-  const extraVendors = adminVendors.filter(record =>
-    eligibleCategories[category]?.includes(record.category) &&
-    record.status === 'Active' &&
-    record.area.toLocaleLowerCase().includes(location.town.toLocaleLowerCase()) &&
-    !vendors.some(vendor => vendor.name.toLocaleLowerCase() === record.name.toLocaleLowerCase())
-  ).map(record => ({
-    id: record.id,
-    name: record.name,
-    category: record.category,
-    address: record.address,
-    products: getAdminVendorProducts().filter(product => product.vendorName === record.name && product.active)
-        .map(product => ({
-          name: product.name,
-          category: product.category,
-          description: product.description,
-          price: product.price,
-          image: product.image || '🛍️'
-        })),
-    deliveryAreaLabel: record.area,
-    demoSample: true
-  })).filter(vendor => vendor.products.length > 0);
-  const liveVendor = merchantProfile?.location && merchantPickupAddress && merchantPickupCoordinates &&
-    Array.isArray(merchantProfile.serviceAreas) &&
-    eligibleCategories[category]?.includes(merchantProfile.category) &&
-    merchantProfile.serviceAreas.includes(deliveryAreaId) &&
-    [merchantProfile.location.region, merchantProfile.location.district, merchantProfile.location.town, merchantProfile.location.landmark]
-      .every(value => typeof value === 'string' && value.trim())
-      ? [{ ...merchantProfile, deliveryAreaLabel: merchantProfile.location.town }]
-      : [];
-  const names = new Set(liveVendor.map(vendor => vendor.name.toLocaleLowerCase()));
-  return [...liveVendor, ...vendors.filter(vendor => !names.has(vendor.name.toLocaleLowerCase())), ...extraVendors];
+          image: product.image,
+          productId: product.id
+      });
+  });
+  return [...groups].map(([name, items]) => ({ name, items }));
+}
+
+async function loadCustomerCatalog() {
+  try {
+      const { listCustomerCatalog } = await import('./modules/customer-auth.js');
+      customerCatalogVendors = await listCustomerCatalog();
+      customerCatalogError = false;
+  } catch (error) {
+      customerCatalogError = true;
+      console.error('Unable to load the live customer catalog.', error);
+  }
+
+  renderHomeRestaurants();
+  if (categoryScreen?.classList.contains('active')) {
+      renderCategoryContent(window.currentBrowseCategory || 'Food');
+  }
+  if (document.getElementById('contentSearchScreen')?.classList.contains('active')) {
+      populateSearchPopularShops();
+      populateSearchAllItems();
+  }
 }
 
 function createCustomerVendorCard(vendor, index) {
@@ -1743,8 +1716,8 @@ function createCustomerVendorCard(vendor, index) {
         image: getMerchantCategoryIcon(vendor.category),
         photo: getVendorCardPhoto(vendor),
         rating: 'New',
-        delivery: 'Local delivery',
-        time: `Serves ${vendor.deliveryAreaLabel}`
+        delivery: vendor.orderingEnabled ? 'Cash on delivery' : 'Orders opening soon',
+        time: vendor.sampleData ? 'Launch sample listing' : `Serves ${vendor.deliveryAreaLabel}`
     };
     const card = document.createElement('div');
     card.className = 'res-card animate-entry';
@@ -1762,13 +1735,15 @@ function createCustomerVendorCard(vendor, index) {
           <span class="pref-stat"><span aria-hidden="true">🚴‍♂️</span>${item.delivery}</span>
           <span class="pref-stat">${escapeHtml(item.time)}</span>
         </div>
+        ${vendor.sampleData ? '<small class="catalog-listing-note">Illustrative listing · merchant availability not confirmed</small>' : ''}
     `;
     card.querySelector('.heart-btn').addEventListener('click', event => {
         event.stopPropagation();
         toggleFavorite(vendor.name, event.currentTarget);
     });
-    card.addEventListener('click', () => {
-        openRestaurant(vendor.name, vendor.demoSample ? getDemoVendorMenu(vendor) : getRegisteredVendorMenu());
+    card.addEventListener('click', event => {
+        event.stopPropagation();
+        openRestaurant(vendor.name, getCustomerVendorMenu(vendor), vendor);
     });
     return card;
 }
@@ -1794,10 +1769,14 @@ function renderHomeRestaurants() {
         document.getElementById('homeRestaurantList'),
         getCustomerVendorListings('Food'),
         location
-            ? 'No restaurants available yet.'
+            ? customerCatalogError
+                ? 'The live catalog could not be loaded. Check your connection and try again.'
+                : 'No restaurants available yet.'
             : 'Choose a delivery address to see restaurants serving your area.'
     );
 }
+
+loadCustomerCatalog();
 
 function getRegisteredVendorMenu() {
   const activeItems = merchantMenuItems.filter(item => item.active);
@@ -1882,7 +1861,9 @@ function renderCategoryContent(category) {
         restaurantList,
         vendors,
         customerLocation
-            ? `No registered vendors currently deliver to ${customerLocation.town}. Try another category or update your delivery address.`
+            ? customerCatalogError
+                ? 'The live catalog could not be loaded. Check your connection and try again.'
+                : `No registered vendors currently deliver to ${customerLocation.town}. Try another category or update your delivery address.`
             : 'Choose a delivery address to see vendors serving your area.'
     );
   }
@@ -2022,7 +2003,7 @@ const showCustomerNotificationsUnavailable = () => showToast('Customer notificat
 if (resNotificationsBtn) resNotificationsBtn.addEventListener('click', showCustomerNotificationsUnavailable);
 if (catNotificationsBtn) catNotificationsBtn.addEventListener('click', showCustomerNotificationsUnavailable);
 
-function openRestaurant(name, menuData) {
+function openRestaurant(name, menuData, vendor = null) {
   document.getElementById('resScreenName').textContent = name;
     rememberLastScreen('restaurant', { name });
   
@@ -2046,6 +2027,15 @@ function openRestaurant(name, menuData) {
   
   navContainer.innerHTML = '';
   contentContainer.innerHTML = '';
+  const canOrderFromVendor = vendor?.orderingEnabled === true && vendor.sampleData !== true;
+  const orderingNotice = document.createElement('p');
+  orderingNotice.className = 'catalog-ordering-notice';
+  orderingNotice.textContent = canOrderFromVendor
+      ? 'Cash on delivery is available for this verified merchant.'
+      : vendor?.sampleData
+          ? 'Illustrative launch listing. This merchant has not confirmed availability; orders are disabled.'
+          : 'This menu is for browsing only. Choose a verified live merchant to place an order.';
+  contentContainer.appendChild(orderingNotice);
 
   const allNavItem = document.createElement('div');
   allNavItem.className = 'res-menu-item active';
@@ -2069,20 +2059,28 @@ function openRestaurant(name, menuData) {
       
       // Content Items
       category.items.forEach(item => {
+          const numericPrice = Number(item.price);
+          const priceText = Number.isSafeInteger(numericPrice)
+              ? `USh ${numericPrice.toLocaleString('en-UG')}`
+              : String(item.price);
           const itemCard = document.createElement('div');
           itemCard.className = 'res-item-card';
+          itemCard.dataset.orderable = String(canOrderFromVendor && typeof item.productId === 'string');
+          itemCard.dataset.productId = item.productId || '';
+          itemCard.dataset.merchantId = vendor?.id || '';
+          itemCard.dataset.price = Number.isFinite(numericPrice) ? String(numericPrice) : '';
           itemCard.innerHTML = `
             <div class="res-item-info">
-                <div class="res-item-title">${item.title}</div>
-                <div class="res-item-desc">${item.desc}</div>
+                <div class="res-item-title">${escapeHtml(item.title)}</div>
+                <div class="res-item-desc">${escapeHtml(item.desc)}</div>
                 <div class="res-item-price-row">
-                    ${item.oldPrice ? `<span class="res-item-old-price">${item.oldPrice}</span>` : ''}
-                    <span class="res-item-current-price">${item.price}</span>
+                    ${item.oldPrice ? `<span class="res-item-old-price">${escapeHtml(item.oldPrice)}</span>` : ''}
+                    <span class="res-item-current-price">${escapeHtml(priceText)}</span>
                 </div>
             </div>
             <div class="res-item-img-box">
                 <img class="demo-menu-photo" src="${getDemoPhotoForImage(item.image)}" alt="${escapeHtml(item.title)}" loading="lazy">
-                <div class="res-item-add-btn"><span class="initial-plus">+</span><div class="quantity-selector"><span class="quantity-btn minus">-</span><span class="quantity-value">1</span><span class="quantity-btn plus">+</span></div></div>
+                <div class="res-item-add-btn${canOrderFromVendor ? '' : ' is-disabled'}" aria-hidden="true"><span class="initial-plus">${canOrderFromVendor ? '+' : '—'}</span><div class="quantity-selector"><span class="quantity-btn minus">-</span><span class="quantity-value">1</span><span class="quantity-btn plus">+</span></div></div>
             </div>
           `;
           contentContainer.appendChild(itemCard);
@@ -2360,19 +2358,13 @@ function updateDishDetailTotal() {
     const quantityEl = dishDetailScreen.querySelector('.quantity-value-large');
     const addToCartBtn = dishDetailScreen.querySelector('.add-to-cart-large-btn');
 
-    const basePrice = parseFloat(priceEl.textContent);
+    const basePrice = Number(priceEl.dataset.price || priceEl.textContent);
     const quantity = parseInt(quantityEl.textContent, 10);
 
-    let addonsPrice = 0;
-    const selectedAddons = dishDetailScreen.querySelectorAll('.addon-checkbox:checked');
-    selectedAddons.forEach(checkbox => {
-        const priceText = checkbox.closest('.addon-item').querySelector('.addon-price').dataset.price;
-        addonsPrice += parseFloat(priceText);
-    });
-
     if (!isNaN(basePrice) && !isNaN(quantity)) {
-        const total = (basePrice + addonsPrice) * quantity;
-        addToCartBtn.textContent = `Add to cart`;
+        if (dishDetailScreen.dataset.orderable === 'true') {
+            addToCartBtn.textContent = `Add to cart`;
+        }
     }
 }
 
@@ -2391,7 +2383,18 @@ function openDishDetail(itemCard) {
     // Populate the detail screen
     document.getElementById('dishDetailTitle').textContent = title;
     document.getElementById('dishDetailDesc').textContent = desc;
-    document.getElementById('dishDetailPrice').textContent = price;
+    const detailPrice = document.getElementById('dishDetailPrice');
+    detailPrice.textContent = price;
+    detailPrice.dataset.price = itemCard.dataset.price || price;
+    dishDetailScreen.dataset.orderable = itemCard.dataset.orderable;
+    dishDetailScreen.dataset.productId = itemCard.dataset.productId;
+    dishDetailScreen.dataset.merchantId = itemCard.dataset.merchantId;
+    const addToCartButton = dishDetailScreen.querySelector('.add-to-cart-large-btn');
+    const canOrder = itemCard.dataset.orderable === 'true';
+    addToCartButton.disabled = !canOrder;
+    addToCartButton.textContent = canOrder ? 'Add to cart' : 'Orders not available';
+    const addonSection = document.getElementById('dishDetailAddons');
+    if (addonSection) addonSection.hidden = canOrder;
     document.getElementById('dishDetailImage').innerHTML = image;
 
     // Reset quantity
@@ -2462,8 +2465,9 @@ if (dishFooter) {
                 updateDishDetailTotal();
             }
         } else if (e.target.classList.contains('add-to-cart-large-btn')) {
+            if (e.target.disabled || dishDetailScreen.dataset.orderable !== 'true') return;
             const title = document.getElementById('dishDetailTitle').textContent;
-            const basePrice = parseFloat(document.getElementById('dishDetailPrice').textContent);
+            const basePrice = Number(document.getElementById('dishDetailPrice').dataset.price);
             const currentQuantity = parseInt(quantityEl.textContent, 10);
             const image = document.getElementById('dishDetailImage').innerHTML;
             
@@ -2481,7 +2485,9 @@ if (dishFooter) {
                 basePrice,
                 quantity: currentQuantity,
                 addons: selectedAddons,
-                image
+                image,
+                productId: dishDetailScreen.dataset.productId,
+                merchantId: dishDetailScreen.dataset.merchantId
             });
             updateCartView();
             closeDishDetail();
@@ -3416,6 +3422,7 @@ function openAdmin() {
     renderAdminMarketplaceAudit();
     renderAdminMarketplacePayouts();
     bindAdminPayoutFilters();
+    bindAdminBusinessCatalogManagement();
     bindAdminStaffAccountProvisioning();
     bindAdminUserManagement();
     bindAdminRiderManagement();
@@ -4863,6 +4870,80 @@ function bindAdminStaffAccountProvisioning() {
             console.error('Unable to create the staff account.', error);
             status.textContent = error.message || 'Staff account creation failed. Please try again.';
             showToast('Staff account was not created.');
+        } finally {
+            submitButton.disabled = false;
+        }
+    });
+}
+
+function bindAdminBusinessCatalogManagement() {
+    const catalogForm = document.getElementById('adminBusinessCatalogForm');
+    const activateForm = document.getElementById('adminActivateMerchantForm');
+    if (!catalogForm || !activateForm || catalogForm.dataset.bound === 'true') return;
+    catalogForm.dataset.bound = 'true';
+    activateForm.dataset.bound = 'true';
+
+    catalogForm.addEventListener('submit', async event => {
+        event.preventDefault();
+        if (!catalogForm.reportValidity()) return;
+        const status = document.getElementById('adminBusinessCatalogStatus');
+        const submitButton = document.getElementById('adminBusinessCatalogSubmit');
+        const fields = new FormData(catalogForm);
+        const lines = String(fields.get('products') || '').split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+        const products = [];
+        for (const [index, line] of lines.entries()) {
+            const [name, category, rawPrice, ...descriptionParts] = line.split('|').map(part => part.trim());
+            const price = Number(rawPrice);
+            if (!name || !category || !Number.isSafeInteger(price) || price < 1 || !descriptionParts.length) {
+                status.textContent = `Catalogue line ${index + 1} must be: name | category | whole UGX price | description.`;
+                return;
+            }
+            products.push({ name, category, price, description: descriptionParts.join(' | ') });
+        }
+        submitButton.disabled = true;
+        status.textContent = 'Saving the pending business and catalogue…';
+        try {
+            const { saveMerchantCatalog } = await import('./modules/customer-auth.js');
+            const result = await saveMerchantCatalog({
+                name: String(fields.get('name') || '').trim(),
+                category: String(fields.get('category') || ''),
+                address: String(fields.get('address') || '').trim(),
+                landmark: String(fields.get('landmark') || '').trim(),
+                deliveryFee: Number(fields.get('deliveryFee')),
+                minimumOrder: Number(fields.get('minimumOrder')),
+                products
+            });
+            status.textContent = `Pending business saved. Business ID: ${result.merchantId}. Create its merchant sign-in, then activate ordering only after verifying the merchant and fees.`;
+            document.getElementById('adminStaffRole').value = 'merchant';
+            document.getElementById('adminStaffRole').dispatchEvent(new Event('change'));
+            document.getElementById('adminStaffMerchantId').value = result.merchantId;
+            document.getElementById('adminActivateMerchantId').value = result.merchantId;
+            catalogForm.reset();
+        } catch (error) {
+            console.error('Unable to save the business catalogue.', error);
+            status.textContent = error.message || 'The business catalogue could not be saved.';
+        } finally {
+            submitButton.disabled = false;
+        }
+    });
+
+    activateForm.addEventListener('submit', async event => {
+        event.preventDefault();
+        if (!activateForm.reportValidity()) return;
+        const status = document.getElementById('adminActivateMerchantStatus');
+        const submitButton = document.getElementById('adminActivateMerchantSubmit');
+        const merchantId = document.getElementById('adminActivateMerchantId').value.trim();
+        submitButton.disabled = true;
+        status.textContent = 'Checking merchant ownership and catalogue…';
+        try {
+            const { activateMerchantOrdering } = await import('./modules/customer-auth.js');
+            await activateMerchantOrdering(merchantId);
+            status.textContent = `Ordering is active for business ${merchantId}.`;
+            customerCatalogVendors = [];
+            await loadCustomerCatalog();
+        } catch (error) {
+            console.error('Unable to activate merchant ordering.', error);
+            status.textContent = error.message || 'Ordering could not be activated.';
         } finally {
             submitButton.disabled = false;
         }

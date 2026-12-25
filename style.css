@@ -1941,6 +1941,9 @@ body.merchant-nav-open .merchant-nav-backdrop { opacity: 1; pointer-events: auto
 .admin-vendor-form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
 .admin-vendor-form-grid label { display: grid; gap: 5px; color: #475569; font-size: 0.75rem; font-weight: 700; }
 .admin-vendor-form-grid input, .admin-vendor-form-grid select, .admin-vendor-controls input, .admin-vendor-controls select { width: 100%; min-width: 0; min-height: 38px; padding: 8px 10px; border: 1px solid #d7e1dc; border-radius: 7px; background: #fff; color: #203b33; font: inherit; font-size: 0.78rem; }
+.admin-vendor-form-grid textarea { width: 100%; min-width: 0; padding: 10px; border: 1px solid #d7e1dc; border-radius: 7px; background: #fff; color: #203b33; font: inherit; font-size: 0.78rem; line-height: 1.5; resize: vertical; }
+.admin-catalog-menu-field { grid-column: 1 / -1; }
+.admin-vendor-form-grid small { color: #64748b; font-size: 0.68rem; font-weight: 500; line-height: 1.45; }
 .admin-vendor-form-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
 .admin-vendor-form-actions [hidden] { display: none; }
 .admin-vendor-form-actions .mini-btn { min-height: 38px; padding: 8px 12px; cursor: pointer; }
@@ -2388,6 +2391,11 @@ body.merchant-nav-open .merchant-nav-backdrop { opacity: 1; pointer-events: auto
   color: #1d714a;
 }
 #restaurantScreen .res-item-add-btn .initial-plus { color: #1d714a; }
+#restaurantScreen .res-item-add-btn.is-disabled { color: #8b9690; background: #f0f2ef; box-shadow: none; cursor: not-allowed; }
+#restaurantScreen .res-item-add-btn.is-disabled .initial-plus { color: #8b9690; font-size: 13px; }
+#restaurantScreen .catalog-ordering-notice { margin: 0 0 16px; padding: 12px 14px; border: 1px solid #dce8df; border-radius: 12px; background: #f2f8f3; color: #365a43; font-size: .82rem; line-height: 1.45; }
+#restaurantScreen .res-item-card { cursor: pointer; }
+.catalog-listing-note { display: block; margin: 4px 12px 12px; color: #8a5a17; font-size: .68rem; line-height: 1.35; }
 #restaurantScreen .res-item-add-btn.active {
   width: 80px;
   border-color: #dce8df;
@@ -2532,6 +2540,8 @@ body.merchant-nav-open .merchant-nav-backdrop { opacity: 1; pointer-events: auto
   font-size: .96rem;
   font-weight: 800;
 }
+#dishDetailScreen .add-to-cart-large-btn:disabled { background: #8c9890; cursor: not-allowed; }
+.search-add-btn:disabled { opacity: .58; cursor: not-allowed; }
 
 #cartScreen {
   background: #f7f8f4;

@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta name="application-version" content="1.0.8">
+<meta name="application-version" content="1.1.1">
 <title>INGOFOOD MULEMBE | Fresh Food Delivery</title>
 <meta name="description" content="INGOFOOD MULEMBE brings your favorite local meals to your door, fresh and delivered with care.">
 <meta name="theme-color" content="#168457">
@@ -1348,6 +1348,23 @@
               </div>
               <span class="tiny-pill" id="adminUserCount">0 users</span>
             </div>
+            <form class="admin-vendor-form" id="adminBusinessCatalogForm">
+              <h4>Onboard a real Mbale business</h4>
+              <p class="admin-vendor-description">New catalog records stay pending and cannot accept orders until a merchant account is linked and an administrator activates ordering. Do not enter sample or unconfirmed business details.</p>
+              <div class="admin-vendor-form-grid">
+                <label>Business name<input name="name" type="text" maxlength="120" required /></label>
+                <label>Business category<select name="category" required><option value="Restaurant">Restaurant</option><option value="Grocery">Grocery</option><option value="Retail">Retail</option><option value="Pharmacy">Pharmacy</option></select></label>
+                <label>Mbale street / area address<input name="address" type="text" minlength="8" maxlength="300" required /></label>
+                <label>Nearby landmark<input name="landmark" type="text" maxlength="120" required /></label>
+                <label>Delivery fee (UGX)<input name="deliveryFee" type="number" min="0" max="1000000" step="1" required /></label>
+                <label>Minimum order (UGX)<input name="minimumOrder" type="number" min="0" max="10000000" step="1" required /></label>
+                <label class="admin-catalog-menu-field">Menu / catalogue items<textarea name="products" rows="7" required placeholder="Beef pilau | Local meals | 18000 | Spiced rice with beef&#10;Egg rolex | Quick bites | 5000 | Chapati rolled with egg"></textarea><small>One item per line: name | category | price in whole UGX | description. Prices are confirmed by the merchant.</small></label>
+              </div>
+              <div class="admin-vendor-form-actions">
+                <button class="mini-btn" id="adminBusinessCatalogSubmit" type="submit">Save pending business</button>
+              </div>
+              <p id="adminBusinessCatalogStatus" class="login-status" role="status" aria-live="polite"></p>
+            </form>
             <form class="admin-vendor-form" id="adminStaffAccountForm">
               <h4>Create staff sign-in</h4>
               <div class="admin-vendor-form-grid">
@@ -1361,6 +1378,16 @@
                 <button class="mini-btn" id="adminStaffSubmit" type="submit">Create staff account</button>
               </div>
               <p id="adminStaffAccountStatus" class="login-status" role="status" aria-live="polite">Staff accounts receive role access from the server. They can set a password using Forgot password on the shared login page.</p>
+            </form>
+            <form class="admin-vendor-form" id="adminActivateMerchantForm">
+              <h4>Activate verified ordering</h4>
+              <div class="admin-vendor-form-grid">
+                <label>Business ID<input name="merchantId" id="adminActivateMerchantId" type="text" maxlength="120" required /></label>
+              </div>
+              <div class="admin-vendor-form-actions">
+                <button class="mini-btn" id="adminActivateMerchantSubmit" type="submit">Activate ordering</button>
+              </div>
+              <p id="adminActivateMerchantStatus" class="login-status" role="status" aria-live="polite">Activation requires a real business, assigned merchant account, active menu, and confirmed UGX fees.</p>
             </form>
             <p class="admin-vendor-description">The directory below is demo-only. Changes there do not create, suspend, or modify Firebase sign-in accounts.</p>
             <form class="admin-vendor-form" id="adminUserForm">

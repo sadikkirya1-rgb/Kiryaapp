@@ -72,6 +72,11 @@ export async function sendCustomerPasswordReset(email) {
     await authSdk.sendPasswordResetEmail(auth, email);
 }
 
+export async function sendCurrentUserEmailVerification(user) {
+    const { authSdk } = await getAuthContext();
+    await authSdk.sendEmailVerification(user);
+}
+
 export async function saveCustomerProfile(profile) {
     const [app, functionsSdk] = await Promise.all([
         getFirebaseApp(),
@@ -112,6 +117,51 @@ export async function createStaffAccount(account) {
     const functions = functionsSdk.getFunctions(app, 'africa-south1');
     const createAccount = functionsSdk.httpsCallable(functions, 'createStaffAccount');
     const result = await createAccount(account);
+    return result.data;
+}
+
+export async function bootstrapFirstAdmin() {
+    const [app, functionsSdk] = await Promise.all([
+        getFirebaseApp(),
+        import(`${firebaseSdkUrl}/firebase-functions.js`)
+    ]);
+    const functions = functionsSdk.getFunctions(app, 'africa-south1');
+    const bootstrap = functionsSdk.httpsCallable(functions, 'bootstrapFirstAdmin');
+    const result = await bootstrap();
+    return result.data;
+}
+
+export async function listCustomerCatalog() {
+    const [app, functionsSdk] = await Promise.all([
+        getFirebaseApp(),
+        import(`${firebaseSdkUrl}/firebase-functions.js`)
+    ]);
+    const functions = functionsSdk.getFunctions(app, 'africa-south1');
+    const listCatalog = functionsSdk.httpsCallable(functions, 'listCustomerCatalog');
+    const result = await listCatalog();
+    if (!Array.isArray(result.data?.vendors)) throw new Error('The live catalog response is invalid.');
+    return result.data.vendors;
+}
+
+export async function saveMerchantCatalog(catalog) {
+    const [app, functionsSdk] = await Promise.all([
+        getFirebaseApp(),
+        import(`${firebaseSdkUrl}/firebase-functions.js`)
+    ]);
+    const functions = functionsSdk.getFunctions(app, 'africa-south1');
+    const saveCatalog = functionsSdk.httpsCallable(functions, 'saveMerchantCatalog');
+    const result = await saveCatalog(catalog);
+    return result.data;
+}
+
+export async function activateMerchantOrdering(merchantId) {
+    const [app, functionsSdk] = await Promise.all([
+        getFirebaseApp(),
+        import(`${firebaseSdkUrl}/firebase-functions.js`)
+    ]);
+    const functions = functionsSdk.getFunctions(app, 'africa-south1');
+    const activate = functionsSdk.httpsCallable(functions, 'activateMerchantOrdering');
+    const result = await activate({ merchantId });
     return result.data;
 }
 
