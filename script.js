@@ -633,7 +633,7 @@ function setSignupMode(enabled) {
     loginWelcome.textContent = enabled ? 'Create your account' : 'Sign in to your account';
     loginDescription.textContent = enabled
         ? 'Create an account to place and track your orders.'
-        : 'Enter your details below to continue.';
+        : 'Sign in with your account. Staff accounts open their assigned workspace automatically.';
     loginModeLabel.textContent = enabled ? 'CREATE ACCOUNT' : 'WELCOME BACK';
     loginSubmitLabel.textContent = enabled ? 'Create account' : 'Sign in';
     loginSignupPrompt.textContent = enabled ? 'Already have an account?' : "Don't have an account?";
@@ -675,7 +675,9 @@ function configureLoginRole(role) {
         loginWelcome.textContent = isSignupMode ? 'Create your account' : 'Sign in to your account';
         loginDescription.textContent = isSignupMode
             ? 'Create an account to place and track your orders.'
-            : 'Enter your details below to continue.';
+            : role === null
+                ? 'Sign in with your account. Staff accounts open their assigned workspace automatically.'
+                : 'Enter your details below to continue.';
         loginModeLabel.textContent = isSignupMode ? 'CREATE ACCOUNT' : 'WELCOME BACK';
     }
 }
@@ -719,11 +721,11 @@ function launchAuthenticatedWorkspace(role) {
 
 async function finishAuthentication(user) {
     const { bootstrapFirstAdmin, getCurrentAppRole, sendCurrentUserEmailVerification } = await import('./modules/customer-auth.js');
-    if (requestedAppRole === 'admin' && user.email?.toLocaleLowerCase() === 'sadikkirya@gmail.com') {
+    if (user.email?.toLocaleLowerCase() === 'sadikkirya@gmail.com') {
         if (!user.emailVerified) {
             loginStatus.textContent = 'Sending administrator email verification…';
             await sendCurrentUserEmailVerification(user);
-            showLoginForRole('admin', 'Verification email sent. Verify the address, then sign in again to claim first-admin access.');
+            showLoginForRole(null, 'Verification email sent. Verify the owner email, then sign in again to open the administrator workspace.');
             return false;
         }
         loginStatus.textContent = 'Verifying first administrator access…';
@@ -5654,43 +5656,7 @@ function setCustomerBottomNavActive(roleApp) {
 document.getElementById('profileSignInBtn')?.addEventListener('click', () => {
     closeProfile();
     setSignupMode(false);
-    showLoginForRole('user', 'Sign in or create a customer account to manage your profile.');
-});
-
-document.getElementById('profileStaffAccessBtn')?.addEventListener('click', event => {
-    const button = event.currentTarget;
-    const choices = document.getElementById('profileStaffRoleChoices');
-    const expanded = button.getAttribute('aria-expanded') === 'true';
-    button.setAttribute('aria-expanded', String(!expanded));
-    choices.hidden = expanded;
-});
-
-document.querySelectorAll('[data-staff-login-role]').forEach(button => {
-    button.addEventListener('click', async () => {
-        const role = button.dataset.staffLoginRole;
-        if (!['admin', 'merchant', 'rider'].includes(role)) return;
-        button.disabled = true;
-        try {
-            const { getCurrentCustomer, getCurrentAppRole, signOutCurrentUser } =
-                await import('./modules/customer-auth.js');
-            const customer = await getCurrentCustomer();
-            if (customer) {
-                const currentRole = await getCurrentAppRole(customer);
-                if (currentRole !== role && !window.confirm('Sign out of your current account before opening the staff sign-in?')) {
-                    return;
-                }
-                if (currentRole !== role) await signOutCurrentUser();
-            }
-            closeProfile();
-            window.location.hash = role;
-            window.location.reload();
-        } catch (error) {
-            console.error('Unable to open the staff sign-in.', error);
-            showToast(error.message || 'Staff sign-in is temporarily unavailable.');
-        } finally {
-            button.disabled = false;
-        }
-    });
+    showLoginForRole(null, 'Sign in or create a customer account. Staff accounts open their assigned workspace automatically.');
 });
 setupAdminMobileSidebar();
 setupGlobalNavigation();

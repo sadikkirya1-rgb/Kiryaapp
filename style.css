@@ -528,16 +528,6 @@ body[data-app-role="user"] #customerBottomNav {
   text-align:left;
 }
 #profileScreen [hidden] { display:none !important; }
-#profileScreen .profile-staff-access {
-  overflow:hidden;
-  border-radius:12px;
-  background:#fff;
-  box-shadow:0 2px 5px rgba(0,0,0,.05);
-}
-#profileScreen [data-staff-login-role] {
-  padding-left:56px;
-}
-
 /* Content Search Screen */
 #contentSearchScreen {
   position: fixed; top: 0; left: 0; width: 100%; height: 100%;
