@@ -224,8 +224,12 @@
 
 <div id="newHomeScreen">
   <button class="selected-address-card" id="selectedAddressCard" type="button" aria-label="Change delivery address">
-    <img src="assets/Delivery%20Address.svg" alt="Delivery address" class="home-icon">
-    <span id="selectedAddressText">Selected address not set</span>
+    <img src="assets/Delivery%20Address.svg" alt="" aria-hidden="true" class="home-icon">
+    <span class="selected-address-copy">
+      <span class="selected-address-label">DELIVER TO</span>
+      <span id="selectedAddressText">Selected address not set</span>
+    </span>
+    <span class="selected-address-chevron" aria-hidden="true">⌄</span>
   </button>
   <div class="header">
     <div id="newHomeBackBtn" title="Go back">⬅️</div>
@@ -235,31 +239,17 @@
         <span aria-hidden="true">⌕</span> Search restaurants and more
       </button>
     </div>
-    <div class="top-grid">
-      <div class="grid-item"><div class="circle"><img src="assets/chicken-biryani.png" alt="Food" class="grid-category-icon"></div><div class="grid-label">Food</div></div>
-      <div class="grid-item"><div class="circle"><img src="assets/grocery-basket.png" alt="Groceries" class="grid-category-icon"></div><div class="grid-label">Groceries</div></div>
-      <div class="grid-item"><div class="circle"><img src="assets/shops.png" alt="Shops" class="grid-category-icon"></div><div class="grid-label">Shops</div></div>
-      <div class="grid-item"><div class="circle"><img src="assets/green-pharmacy.png" alt="Pharmacies" class="grid-category-icon"></div><div class="grid-label">Pharmacies</div></div>
-      <div class="grid-item"><div class="circle"><img src="assets/logistics-delivery.png" alt="Packages" class="grid-category-icon"></div><div class="grid-label">Packages</div></div>
-      <div class="grid-item"><div class="circle"><img src="assets/cosmopolitan-cocktail.png" alt="Drinks" class="grid-category-icon"></div><div class="grid-label">Drinks</div></div>
+    <h2 class="home-category-heading">Browse categories</h2>
+    <div class="top-grid" role="group" aria-label="Browse categories">
+      <button class="grid-item" type="button"><span class="circle"><img src="assets/chicken-biryani.png" alt="" aria-hidden="true" class="grid-category-icon"></span><span class="grid-label">Food</span></button>
+      <button class="grid-item" type="button"><span class="circle"><img src="assets/grocery-basket.png" alt="" aria-hidden="true" class="grid-category-icon"></span><span class="grid-label">Groceries</span></button>
+      <button class="grid-item" type="button"><span class="circle"><img src="assets/shops.png" alt="" aria-hidden="true" class="grid-category-icon"></span><span class="grid-label">Shops</span></button>
+      <button class="grid-item" type="button"><span class="circle"><img src="assets/green-pharmacy.png" alt="" aria-hidden="true" class="grid-category-icon"></span><span class="grid-label">Pharmacies</span></button>
+      <button class="grid-item" type="button"><span class="circle"><img src="assets/logistics-delivery.png" alt="" aria-hidden="true" class="grid-category-icon"></span><span class="grid-label">Packages</span></button>
+      <button class="grid-item" type="button"><span class="circle"><img src="assets/cosmopolitan-cocktail.png" alt="" aria-hidden="true" class="grid-category-icon"></span><span class="grid-label">Drinks</span></button>
     </div>
   </div>
   <div class="content">
-    <section class="home-restaurant-section" aria-labelledby="homeRestaurantHeading">
-      <h2 id="homeRestaurantHeading">Restaurants near you</h2>
-      <div id="homeRestaurantList" class="home-restaurant-list" aria-live="polite"></div>
-    </section>
-    <div class="for-you-text">These Are For You</div>
-    <div class="shop-scroll" id="shopScroll">
-      <div class="shop-item">🛍️</div>
-      <div class="shop-item">🛒</div>
-      <div class="shop-item">🏬</div>
-      <div class="shop-item">🏤</div>
-      <div class="shop-item">📦</div>
-      <div class="shop-item">🍽️</div>
-      <div class="shop-item">🥤</div>
-      <div class="shop-item">🍰</div>
-    </div>
     <div id="ad-container">
         <div class="shop-info ad-banner active">
           <div class="shop-info-row">
@@ -292,6 +282,10 @@
           </div>
         </div>
     </div>
+    <section class="home-restaurant-section" aria-labelledby="homeRestaurantHeading">
+      <h2 id="homeRestaurantHeading">Restaurants near you</h2>
+      <div id="homeRestaurantList" class="home-restaurant-list" aria-live="polite"></div>
+    </section>
   </div>
 </div>
 

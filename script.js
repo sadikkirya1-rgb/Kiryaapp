@@ -2026,13 +2026,6 @@ document.querySelectorAll('.grid-item').forEach(item => {
   });
 });
 
-document.querySelectorAll('.shop-item').forEach(item => {
-  item.addEventListener('click', (e) => {
-    const emoji = item.textContent;
-    showDetailScreen(`Shop: ${emoji}`);
-  });
-});
-
 // Category Filter Bubbles
 document.querySelectorAll('.filter-item').forEach(item => {
   item.addEventListener('click', () => {
@@ -2055,54 +2048,6 @@ document.querySelectorAll('.brand-container').forEach(container => {
     openRestaurant(name);
   });
 });
-
-/* Visual feedback for centered shop item */
-const shopScrollContainer = document.getElementById('shopScroll');
-if (shopScrollContainer) {
-    const shopItems = shopScrollContainer.querySelectorAll('.shop-item');
-    let scrollTimeout;
-
-    const findCenteredItem = () => {
-        const containerRect = shopScrollContainer.getBoundingClientRect();
-        if (containerRect.width === 0) return; // Do nothing if not visible
-
-        const containerCenter = containerRect.left + containerRect.width / 2;
-
-        let closestItem = null;
-        let minDistance = Infinity;
-
-        shopItems.forEach(item => {
-            const itemRect = item.getBoundingClientRect();
-            const itemCenter = itemRect.left + itemRect.width / 2;
-            const distance = Math.abs(containerCenter - itemCenter);
-
-            if (distance < minDistance) {
-                minDistance = distance;
-                closestItem = item;
-            }
-        });
-
-        if (closestItem) {
-            shopItems.forEach(item => item.classList.remove('is-active'));
-            closestItem.classList.add('is-active');
-        }
-    };
-
-    shopScrollContainer.addEventListener('scroll', () => {
-        clearTimeout(scrollTimeout);
-        scrollTimeout = setTimeout(findCenteredItem, 100);
-    });
-
-    // Use MutationObserver to detect when the screen becomes visible and set initial active item
-    const observer = new MutationObserver((mutations) => {
-        mutations.forEach((mutation) => {
-            if (mutation.attributeName === 'class' && mutation.target.classList.contains('active')) {
-                setTimeout(findCenteredItem, 50); // Delay to ensure layout is ready
-            }
-        });
-    });
-    observer.observe(document.getElementById('newHomeScreen'), { attributes: true });
-}
 
 catBackBtn.addEventListener('click', navigateBack);
 
