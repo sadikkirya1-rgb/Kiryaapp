@@ -15,7 +15,6 @@ import {
     priceOrderLines
 } from './order-pricing.js';
 import { canTransitionOrderStatus } from './order-workflow.js';
-import { isMarketingCampaignEnabled } from './marketing-campaign.js';
 
 if (getApps().length === 0) initializeApp();
 
@@ -28,61 +27,6 @@ const roleTopics = roles.map(role => `ingofood_role_${role}`);
 const allTopics = [appUpdateTopic, marketingTopic, ...roleTopics];
 const appUrl = 'https://ingofood.web.app';
 const initialAdminEmail = 'sadikkirya@gmail.com';
-
-const launchCatalog = [
-    {
-        id: 'UG-MBL-V008',
-        name: 'Elgon Home Supplies',
-        category: 'Retail',
-        address: 'Mbale Central Market, Mbale City',
-        landmark: 'Mbale Central Market',
-        coordinates: { latitude: 1.0784, longitude: 34.1810 },
-        products: [
-            { name: 'Rechargeable LED Lamp', category: 'Home essentials', description: 'Rechargeable lamp for home and study use.', price: 45000 },
-            { name: 'USB-C Charging Cable', category: 'Electronics', description: 'Durable 1 metre USB-C charging cable.', price: 15000 },
-            { name: 'Cooking Oil (5L)', category: 'Groceries', description: 'Five-litre bottle of cooking oil.', price: 28000 }
-        ]
-    },
-    {
-        id: 'UG-MBL-V012',
-        name: 'Mbale Fresh Basket',
-        category: 'Grocery',
-        address: 'Mbale Central Market, Mbale City',
-        landmark: 'Mbale Central Market',
-        coordinates: { latitude: 1.0788, longitude: 34.1804 },
-        products: [
-            { name: 'Matooke Bunch', category: 'Fresh produce', description: 'Fresh local matooke, market selected.', price: 10000 },
-            { name: 'Farm Eggs (Tray)', category: 'Dairy & eggs', description: 'Tray of fresh farm eggs.', price: 18000 },
-            { name: 'Fresh Tomatoes (1kg)', category: 'Fresh produce', description: 'Ripe tomatoes for everyday cooking.', price: 6000 }
-        ]
-    },
-    {
-        id: 'UG-MBL-V013',
-        name: 'Mbale Kitchen',
-        category: 'Restaurant',
-        address: 'Mbale Central Market, Mbale City',
-        landmark: 'Mbale Central Market',
-        coordinates: { latitude: 1.0779, longitude: 34.1816 },
-        products: [
-            { name: 'Beef Pilau', category: 'Local meals', description: 'Spiced rice served with tender beef.', price: 18000 },
-            { name: 'Grilled Chicken Meal', category: 'Chicken', description: 'Grilled chicken served with a choice of sides.', price: 25000 },
-            { name: 'Egg Rolex', category: 'Quick bites', description: 'Chapati rolled with egg and fresh vegetables.', price: 5000 }
-        ]
-    },
-    {
-        id: 'UG-MBL-V014',
-        name: 'Mbale Care Pharmacy',
-        category: 'Pharmacy',
-        address: 'Mbale Regional Referral Hospital, Mbale City',
-        landmark: 'Mbale Regional Referral Hospital',
-        coordinates: { latitude: 1.0820, longitude: 34.1768 },
-        products: [
-            { name: 'First Aid Kit', category: 'First aid', description: 'Basic home first aid supplies.', price: 30000 },
-            { name: 'Hand Sanitizer (500ml)', category: 'Hygiene', description: 'Alcohol-based hand sanitizer.', price: 12000 },
-            { name: 'Vitamin C Tablets', category: 'Vitamins', description: 'Vitamin C supplement pack.', price: 18000 }
-        ]
-    }
-];
 
 function isNonAnonymousUser(request) {
     return Boolean(request.auth && request.auth.token.firebase?.sign_in_provider !== 'anonymous');
@@ -189,58 +133,6 @@ async function sendOperationalNotification(uid, notificationType, title, body, o
     }
 }
 
-const marketingMessages = [
-    { title: 'Mbale beef pilau', body: "Mbale local-kitchen pick: beef pilau. Sample menu price USh 18,000; check today's availability in Ingofood." },
-    { title: 'Mbale grilled chicken', body: "Mbale local-kitchen pick: grilled chicken meal. Sample menu price USh 25,000; check today's availability in Ingofood." },
-    { title: 'Mbale egg rolex', body: "Mbale local-kitchen pick: egg rolex. Sample menu price USh 5,000; check today's availability in Ingofood." },
-    { title: 'Malewa and matooke', body: "Mbale local-kitchen pick: malewa stew with matooke. Sample menu price USh 15,000; check today's availability in Ingofood." },
-    { title: 'Malewa groundnut sauce', body: "Mbale local-kitchen pick: malewa in groundnut sauce. Sample menu price USh 12,000; check today's availability in Ingofood." },
-    { title: 'Mbale kikomando', body: "Mbale local-kitchen pick: kikomando with beans and chapati. Sample menu price USh 8,000; check today's availability in Ingofood." },
-    { title: 'Beef rolex in Mbale', body: "Mbale local-kitchen pick: beef rolex. Sample menu price USh 10,000; check today's availability in Ingofood." },
-    { title: 'Chicken rolex in Mbale', body: "Mbale local-kitchen pick: chicken rolex. Sample menu price USh 9,000; check today's availability in Ingofood." },
-    { title: 'Chapati and egg', body: "Mbale local-kitchen pick: chapati with egg. Sample menu price USh 6,000; check today's availability in Ingofood." },
-    { title: 'Matooke and beef stew', body: "Mbale local-kitchen pick: matooke with beef stew. Sample menu price USh 18,000; check today's availability in Ingofood." },
-    { title: 'Matooke with groundnuts', body: "Mbale local-kitchen pick: matooke with groundnut sauce. Sample menu price USh 12,000; check today's availability in Ingofood." },
-    { title: 'Posho and beans', body: "Mbale local-kitchen pick: posho with beans. Sample menu price USh 8,000; check today's availability in Ingofood." },
-    { title: 'Posho and beef', body: "Mbale local-kitchen pick: posho with beef stew. Sample menu price USh 15,000; check today's availability in Ingofood." },
-    { title: 'Rice and beans', body: "Mbale local-kitchen pick: rice with beans. Sample menu price USh 9,000; check today's availability in Ingofood." },
-    { title: 'Chicken stew and rice', body: "Mbale local-kitchen pick: chicken stew with rice. Sample menu price USh 20,000; check today's availability in Ingofood." },
-    { title: 'Goat pilau', body: "Mbale local-kitchen pick: spiced goat pilau. Sample menu price USh 22,000; check today's availability in Ingofood." },
-    { title: 'Chicken pilau', body: "Mbale local-kitchen pick: chicken pilau. Sample menu price USh 20,000; check today's availability in Ingofood." },
-    { title: 'Beef katogo', body: "Mbale local-kitchen pick: beef katogo. Sample menu price USh 12,000; check today's availability in Ingofood." },
-    { title: 'Chicken katogo', body: "Mbale local-kitchen pick: chicken katogo. Sample menu price USh 15,000; check today's availability in Ingofood." },
-    { title: 'Matooke and offal', body: "Mbale local-kitchen pick: matooke with offal stew. Sample menu price USh 16,000; check today's availability in Ingofood." },
-    { title: 'Fish stew and matooke', body: "Mbale local-kitchen pick: fish stew with matooke. Sample menu price USh 20,000; check today's availability in Ingofood." },
-    { title: 'Fried tilapia and posho', body: "Mbale local-kitchen pick: fried tilapia with posho. Sample menu price USh 24,000; check today's availability in Ingofood." },
-    { title: 'Tilapia and matooke', body: "Mbale local-kitchen pick: tilapia with matooke. Sample menu price USh 28,000; check today's availability in Ingofood." },
-    { title: 'Goat stew and rice', body: "Mbale local-kitchen pick: goat stew with rice. Sample menu price USh 22,000; check today's availability in Ingofood." },
-    { title: 'Beef stew and rice', body: "Mbale local-kitchen pick: beef stew with rice. Sample menu price USh 18,000; check today's availability in Ingofood." },
-    { title: 'Fried chicken and chips', body: "Mbale local-kitchen pick: fried chicken with chips. Sample menu price USh 22,000; check today's availability in Ingofood." },
-    { title: 'Grilled chicken and posho', body: "Mbale local-kitchen pick: grilled chicken with posho. Sample menu price USh 25,000; check today's availability in Ingofood." },
-    { title: 'Mbale chicken wings', body: "Mbale local-kitchen pick: chicken wings. Sample menu price USh 18,000; check today's availability in Ingofood." },
-    { title: 'Cassava and groundnuts', body: "Mbale local-kitchen pick: cassava with groundnut sauce. Sample menu price USh 10,000; check today's availability in Ingofood." },
-    { title: 'Sweet potatoes and peas', body: "Mbale local-kitchen pick: sweet potatoes with peas. Sample menu price USh 10,000; check today's availability in Ingofood." },
-    { title: 'Pumpkin and beans', body: "Mbale local-kitchen pick: pumpkin with beans. Sample menu price USh 9,000; check today's availability in Ingofood." },
-    { title: 'Millet bread and groundnuts', body: "Mbale local-kitchen pick: millet bread with groundnut sauce. Sample menu price USh 10,000; check today's availability in Ingofood." },
-    { title: 'Matooke and peas', body: "Mbale local-kitchen pick: matooke with peas. Sample menu price USh 12,000; check today's availability in Ingofood." },
-    { title: 'Matooke and greens', body: "Mbale local-kitchen pick: matooke with local greens. Sample menu price USh 10,000; check today's availability in Ingofood." },
-    { title: 'Vegetable pilau', body: "Mbale local-kitchen pick: vegetable pilau. Sample menu price USh 12,000; check today's availability in Ingofood." },
-    { title: 'Beans and chapati', body: "Mbale local-kitchen pick: beans with chapati. Sample menu price USh 9,000; check today's availability in Ingofood." },
-    { title: 'Chapati rolex with tomato', body: "Mbale local-kitchen pick: egg rolex with fresh tomato. Sample menu price USh 7,000; check today's availability in Ingofood." },
-    { title: 'Beef chapati wrap', body: "Mbale local-kitchen pick: beef chapati wrap. Sample menu price USh 12,000; check today's availability in Ingofood." },
-    { title: 'Chicken chapati wrap', body: "Mbale local-kitchen pick: chicken chapati wrap. Sample menu price USh 12,000; check today's availability in Ingofood." },
-    { title: 'Samosa snack', body: "Mbale local-kitchen pick: two samosas. Sample menu price USh 5,000; check today's availability in Ingofood." },
-    { title: 'Fresh mandazi', body: "Mbale local-kitchen pick: three mandazi. Sample menu price USh 3,000; check today's availability in Ingofood." },
-    { title: 'Roasted gonja', body: "Mbale local-kitchen pick: roasted gonja. Sample menu price USh 5,000; check today's availability in Ingofood." },
-    { title: 'Cassava chips', body: "Mbale local-kitchen pick: cassava chips. Sample menu price USh 6,000; check today's availability in Ingofood." },
-    { title: 'Roasted maize', body: "Mbale local-kitchen pick: roasted maize. Sample menu price USh 3,000; check today's availability in Ingofood." },
-    { title: 'Maize and beans', body: "Mbale local-kitchen pick: maize with beans. Sample menu price USh 8,000; check today's availability in Ingofood." },
-    { title: 'Passion fruit juice', body: "Mbale local-kitchen pick: fresh passion fruit juice. Sample menu price USh 4,000; check today's availability in Ingofood." },
-    { title: 'Tea and chapati', body: "Mbale local-kitchen pick: tea with chapati. Sample menu price USh 6,000; check today's availability in Ingofood." },
-    { title: 'Rolex and passion juice', body: "Mbale local-kitchen pick: egg rolex with passion fruit juice. Sample menu price USh 9,000; check today's availability in Ingofood." },
-    { title: 'Millet porridge and mandazi', body: "Mbale local-kitchen pick: millet porridge with mandazi. Sample menu price USh 7,000; check today's availability in Ingofood." },
-    { title: 'A Mbale breakfast plate', body: "Mbale local-kitchen pick: katogo with a cup of tea. Sample menu price USh 14,000; check today's availability in Ingofood." }
-];
 const appVersionPattern = /<meta\s+name=["']application-version["']\s+content=["']([^"']+)["']/i;
 
 async function getLiveAppVersion() {
@@ -590,74 +482,17 @@ export const bootstrapFirstAdmin = onCall({ region, maxInstances: 2 }, async req
     return { role: 'admin', bootstrapped: true };
 });
 
-async function seedLaunchCatalog(db) {
-    const seedRef = db.collection('platformConfig').doc('launchCatalogSeed');
-    await db.runTransaction(async transaction => {
-        const seedSnapshot = await transaction.get(seedRef);
-        if (seedSnapshot.exists) return;
-
-        const plans = [];
-        for (const vendor of launchCatalog) {
-            const merchantRef = db.collection('merchants').doc(vendor.id);
-            const merchantSnapshot = await transaction.get(merchantRef);
-            if (merchantSnapshot.exists) continue;
-
-            const products = vendor.products.map((product, index) => {
-                const productId = `launch-${index + 1}`;
-                return {
-                    ref: merchantRef.collection('menuItems').doc(productId),
-                    data: { ...product, active: true, sampleData: true }
-                };
-            });
-            const productSnapshots = await Promise.all(products.map(product => transaction.get(product.ref)));
-            plans.push({ vendor, merchantRef, products, productSnapshots });
-        }
-
-        for (const { vendor, merchantRef, products, productSnapshots } of plans) {
-            transaction.create(merchantRef, {
-                name: vendor.name,
-                category: vendor.category,
-                address: vendor.address,
-                region: 'Eastern',
-                district: 'Mbale District',
-                town: 'Mbale City',
-                landmark: vendor.landmark,
-                coordinates: vendor.coordinates,
-                status: 'active',
-                orderingEnabled: false,
-                deliveryFee: 0,
-                minimumOrder: 0,
-                sampleData: true,
-                createdAt: FieldValue.serverTimestamp(),
-                updatedAt: FieldValue.serverTimestamp()
-            });
-            products.forEach((product, index) => {
-                if (!productSnapshots[index].exists) {
-                    transaction.create(product.ref, {
-                        ...product.data,
-                        createdAt: FieldValue.serverTimestamp(),
-                        updatedAt: FieldValue.serverTimestamp()
-                    });
-                }
-            });
-        }
-        transaction.create(seedRef, {
-            status: 'complete',
-            vendorCount: plans.length,
-            createdAt: FieldValue.serverTimestamp()
-        });
-    });
-}
-
 export const listCustomerCatalog = onCall({ region, maxInstances: 5 }, async () => {
     const db = getFirestore();
-    await seedLaunchCatalog(db);
     const merchantsSnapshot = await db.collection('merchants')
         .where('town', '==', 'Mbale City')
         .limit(50)
         .get();
     const vendors = await Promise.all(merchantsSnapshot.docs
-        .filter(document => document.data().status === 'active')
+        .filter(document => {
+            const merchant = document.data();
+            return merchant.status === 'active' && merchant.sampleData !== true;
+        })
         .map(async document => {
             const merchant = document.data();
             const [privateSnapshot, productsSnapshot] = await Promise.all([
@@ -686,29 +521,60 @@ export const listCustomerCatalog = onCall({ region, maxInstances: 5 }, async () 
                     Boolean(privateSnapshot.data()?.ownerUid),
                 deliveryFee: Number.isSafeInteger(merchant.deliveryFee) ? merchant.deliveryFee : null,
                 minimumOrder: Number.isSafeInteger(merchant.minimumOrder) ? merchant.minimumOrder : null,
-                products: productsSnapshot.docs.map(productDocument => ({
-                    id: productDocument.id,
-                    name: String(productDocument.data().name || ''),
-                    category: String(productDocument.data().category || 'Menu'),
-                    description: String(productDocument.data().description || ''),
-                    price: Number.isSafeInteger(productDocument.data().price) ? productDocument.data().price : 0,
-                    image: String(productDocument.data().image || ''),
-                    addons: Array.isArray(productDocument.data().addons)
-                        ? productDocument.data().addons.filter(addon =>
-                            addon && typeof addon.id === 'string' &&
-                            /^[a-z0-9_-]{1,80}$/.test(addon.id) &&
-                            typeof addon.name === 'string' && addon.name.trim() &&
-                            Number.isSafeInteger(addon.price) && addon.price > 0
-                        ).map(addon => ({
-                            id: addon.id,
-                            name: addon.name,
-                            price: addon.price
-                        }))
-                        : []
-                })).filter(product => product.name && product.price > 0)
+                products: productsSnapshot.docs
+                    .filter(productDocument => productDocument.data().sampleData !== true)
+                    .map(productDocument => ({
+                        id: productDocument.id,
+                        name: String(productDocument.data().name || ''),
+                        category: String(productDocument.data().category || 'Menu'),
+                        description: String(productDocument.data().description || ''),
+                        price: Number.isSafeInteger(productDocument.data().price) ? productDocument.data().price : 0,
+                        image: String(productDocument.data().image || ''),
+                        addons: Array.isArray(productDocument.data().addons)
+                            ? productDocument.data().addons.filter(addon =>
+                                addon && typeof addon.id === 'string' &&
+                                /^[a-z0-9_-]{1,80}$/.test(addon.id) &&
+                                typeof addon.name === 'string' && addon.name.trim() &&
+                                Number.isSafeInteger(addon.price) && addon.price > 0
+                            ).map(addon => ({
+                                id: addon.id,
+                                name: addon.name,
+                                price: addon.price
+                            }))
+                            : []
+                    })).filter(product => product.name && product.price > 0)
             };
         }));
     return { vendors: vendors.filter(vendor => vendor.products.length > 0) };
+});
+
+export const listAdminMerchantCatalog = onCall({ region, maxInstances: 5 }, async request => {
+    await requireStaffAccount(request, 'admin');
+    const snapshot = await getFirestore().collection('merchants').limit(100).get();
+    const merchants = await Promise.all(snapshot.docs
+        .filter(document => document.data().sampleData !== true)
+        .map(async document => {
+            const merchant = document.data();
+            const [privateSnapshot, menuSnapshot] = await Promise.all([
+                getFirestore().collection('merchantPrivate').doc(document.id).get(),
+                document.ref.collection('menuItems').where('active', '==', true).limit(100).get()
+            ]);
+            return {
+                id: document.id,
+                name: String(merchant.name || ''),
+                category: String(merchant.category || ''),
+                address: String(merchant.address || ''),
+                town: String(merchant.town || ''),
+                status: String(merchant.status || 'pending'),
+                orderingEnabled: merchant.orderingEnabled === true,
+                orderingOpen: merchant.orderingOpen === true,
+                ownerLinked: Boolean(privateSnapshot.data()?.ownerUid),
+                activeMenuItems: menuSnapshot.docs.filter(menuItem =>
+                    menuItem.data().sampleData !== true
+                ).length
+            };
+        }));
+    return { merchants };
 });
 
 export const saveMerchantCatalog = onCall({ region, maxInstances: 5 }, async request => {
@@ -1807,40 +1673,8 @@ export const scheduledPushNotifications = onSchedule({
     timeZone: 'Africa/Kampala',
     retryCount: 3,
     maxInstances: 1
-}, async event => {
+}, async () => {
     const messaging = getMessaging();
-    const scheduleTime = Date.parse(event.scheduleTime) || Date.now();
-    const marketingSettings = await getFirestore()
-        .collection('notificationSettings')
-        .doc('marketing')
-        .get();
-    if (isMarketingCampaignEnabled(marketingSettings.data())) {
-        const messageIndex = Math.floor(scheduleTime / (60 * 60 * 1000)) % marketingMessages.length;
-        const message = marketingMessages[messageIndex];
-        const messageId = await messaging.send({
-            topic: marketingTopic,
-            notification: message,
-            data: { url: '/' },
-            webpush: {
-                notification: {
-                    icon: `${appUrl}/assets/ingofood-pwa-512.png`,
-                    badge: `${appUrl}/assets/food-delivery-rider-badge-96.png`,
-                    requireInteraction: true,
-                    vibrate: [200, 100, 200]
-                },
-                fcmOptions: { link: `${appUrl}/` }
-            }
-        });
-        logger.info('Sent scheduled marketing push notification.', {
-            messageId,
-            scheduleTime: event.scheduleTime,
-            topic: marketingTopic
-        });
-    } else {
-        logger.info('Skipped scheduled marketing push; campaigns are explicitly disabled.', {
-            scheduleTime: event.scheduleTime
-        });
-    }
     try {
         await sendAppUpdateIfVersionChanged(messaging);
     } catch (error) {

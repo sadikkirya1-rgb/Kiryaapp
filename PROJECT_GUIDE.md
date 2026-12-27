@@ -6,16 +6,16 @@ A modern, role-based delivery platform built with **HTML5, CSS3, and vanilla Jav
 
 ## 📋 Project Overview
 
-Kirya is a **browser-based frontend prototype** for a multi-role delivery ecosystem:
+Kirya is a Firebase-backed multi-role delivery application:
 
 | Role | App | Purpose | Status |
 |------|-----|---------|--------|
-| 🛒 **User** | Customer App | Place prototype orders and track merchant/rider status | 🧪 Prototype |
-| 🏍️ **Rider** | Driver App | Manage availability, review offers, advance assignments | 🧪 Prototype |
-| 🏪 **Merchant** | Seller Dashboard | Manage orders, pickup location, customers, and dispatch | 🧪 Prototype |
-| 🛡️ **Admin** | Platform Control | Inspect platform dashboard prototype | 🧪 Prototype |
+| 🛒 **User** | Customer App | Browse the live catalog and place cash-on-delivery orders | Production flow |
+| 🏍️ **Rider** | Driver App | Share device location and process server-assigned deliveries | Production flow |
+| 🏪 **Merchant** | Seller Dashboard | Control ordering availability and process the live order inbox | Production flow |
+| 🛡️ **Admin** | Platform Control | Onboard businesses, provision staff, activate ordering, and dispatch orders | Production flow |
 
-The role-specific entry pages embed `index.html`. Customer checkout still routes to the single Al Reef demo merchant queue, while the separate Uganda marketplace fixture pack provides synthetic sample jobs, merchants, riders, and customers across Kampala, Entebbe/Wakiso, Jinja, Mbarara, Gulu, Mbale, Fort Portal, Masaka, and Lira. It includes 25 category-specific sample merchants and orders: five each for Restaurant, Pharmacy, Bar, Grocery, and Retail. Admin and rider map item icons are chosen from merchant category, and the admin map clusters markers at country-wide zoom. Merchant orders, customer tracking, rider assignments, and rider GPS locations share browser `localStorage` when opened on the same origin. The rider, merchant assignments, and customer order maps show recent rider GPS while the rider is online; customers only see the rider assigned to their active order. GPS requires location permission and HTTPS (or localhost). This does not synchronize across devices or provide authenticated identities, server-side concurrency, push notifications, turn-by-turn navigation, identity verification, or real payouts.
+Role-specific entry pages wrap the shared application in `index.html`. Catalogs, orders, merchant availability, staff access, and rider operations use Firebase Authentication and Cloud Functions backed by Firestore. Customer browsing is limited to active real businesses with live catalog items; businesses marked `sampleData` are excluded. Customer checkout prices are quoted and revalidated by the server. Rider location sharing requires device permission and HTTPS (or localhost).
 
 ---
 
@@ -29,22 +29,15 @@ python3 -m http.server 8000
 
 ### 2. Open in Browser
 - **Landing Page (Entry Point):** http://localhost:8000/landing.html
-- **Full App (Demo):** http://localhost:8000/index.html
+- **Shared App:** http://localhost:8000/index.html
 - **User App:** http://localhost:8000/apps/user/index.html
 - **Rider App:** http://localhost:8000/apps/rider/index.html
 - **Merchant App:** http://localhost:8000/apps/merchant/index.html
 - **Admin App:** http://localhost:8000/apps/admin/index.html
 
-### Demo Data Walkthrough
+### Production data setup
 
-All added accounts and orders are synthetic browser-demo records; they are not real Ugandan businesses or people. The regional fixtures cover Kampala, Entebbe/Wakiso, Jinja, Mbarara, Gulu, Mbale, Fort Portal, Masaka, and Lira.
-
-- **Customer:** Open Orders and choose a sample profile. For example, Naki T. uses `+256 700 010104` and has sample Entebbe order history.
-- **Rider:** Open Account, choose a regional demo rider, select a Demo map region such as Jinja, then go online to see nearby sample jobs without sharing device GPS.
-- **Admin:** Open Pickup approvals to inspect the Uganda-wide map, filter jobs and merchants, approve rider requests, and review the dispatch audit.
-- **Merchant:** Check the regional partner/customer directory and the additional Kampala order queue; approved marketplace jobs appear in Marketplace pickup notices.
-
-These flows use local browser storage and sample route/commission estimates. They are for UI testing only and do not send real notifications, verify identity, or transfer payouts.
+Configure Firebase Authentication and deploy the Functions before testing operational workflows. An administrator creates a business from the admin onboarding form, provisions and links its merchant account, confirms its live catalog and fees, then activates ordering. No sample businesses or promotional menus are seeded by the app. Prototype records stored in this browser are cleared once after the production-data update; Firestore records are not deleted automatically.
 
 ---
 
@@ -55,7 +48,7 @@ Kiryaapp/
 │
 ├── 🎯 ENTRY POINTS
 │   ├── landing.html              # Map-selection onboarding
-│   └── index.html                # Full delivery app prototype
+│   └── index.html                # Shared customer and operations app
 │
 ├── 🎨 DESIGN SYSTEM
 │   ├── style.css                 # Main app styles
@@ -63,20 +56,12 @@ Kiryaapp/
 │       ├── app-theme.css         # Role-specific theme
 │       └── constants.js          # Shared config
 │
-├── 💻 FRONTEND APPS
+├── 💻 ROLE ENTRY POINTS
 │   └── apps/
-│       ├── user/
-│       │   ├── index.html        # User interface
-│       │   └── app.js            # State & logic
-│       ├── rider/
-│       │   ├── index.html        # Rider interface
-│       │   └── app.js            # State & logic
-│       ├── merchant/
-│       │   ├── index.html        # Merchant interface
-│       │   └── app.js            # State & logic
-│       └── admin/
-│           ├── index.html        # Admin interface
-│           └── app.js            # State & logic
+│       ├── user/index.html       # Customer wrapper
+│       ├── rider/index.html      # Rider wrapper
+│       ├── merchant/index.html   # Merchant wrapper
+│       └── admin/index.html      # Admin wrapper
 │
 ├── 🧩 SHARED MODULES
 │   └── modules/
@@ -86,8 +71,10 @@ Kiryaapp/
 │       ├── riderHelpers.js       # Rider route math
 │       └── merchantHelpers.js    # Merchant analytics
 │
-├── 📜 MAIN APP SCRIPT
-│   └── script.js                 # Core app logic
+├── 📜 APP AND BACKEND
+│   ├── script.js                 # Shared app logic
+│   ├── modules/customer-auth.js  # Firebase Authentication and callable wrappers
+│   └── functions/index.js        # Server-side catalog, ordering, and operations
 │
 ├── 📚 DOCUMENTATION
 │   ├── API_SPECIFICATION.md      # REST API endpoints (50+)
@@ -104,59 +91,28 @@ Kiryaapp/
 ## ✨ Features
 
 ### User App 🛒
-- Browse nearby restaurants
-- Search by cuisine/category
-- Manage saved addresses
-- Cart management
-- Checkout flow
-- Order tracking with merchant preparation and rider-delivery status
-- Active-order badge in customer navigation
-- Select a sample customer profile to inspect region-specific sample order history
-- Favorite restaurants
-- Order history
-- Profile management
+- Browse the live Firebase business catalog
+- Search available products and categories
+- Cart totals include quantities and selected add-ons
+- Checkout confirms server-quoted prices and cash-on-delivery terms
+- Guest order history and phone-based recovery
+- Customer profile and order status notifications
 
 ### Rider App 🏍️
-- Online/offline status toggle
-- Rider bottom navigation: Home, Orders, Earnings, and Account
-- Review assigned merchant offers and accept or decline with a required reason
-- Browse sample food, grocery, and pharmacy delivery jobs on the rider map with commission, pickup/drop-off pins, route distance, and live-GPS distance to pickup
-- Test nearby offers across Kampala, Entebbe/Wakiso, Jinja, Mbarara, Gulu, Mbale, Fort Portal, Masaka, and Lira with the rider's demo-region selector
-- Request an available marketplace pickup; a platform admin must approve it before the job is assigned and the vendor is notified
-- New rider registrations stay off duty until admin verification; pickup/drop-off confirmations are rider attestations, not independent proof
-- Share current device GPS while online and advance deliveries through pickup, in-transit, and delivered
-- Customer address and tap-to-call contact on accepted deliveries
-- Completed-delivery history and marketplace commission totals (prototype only; no real payout processing)
-- Live rider marker on the rider map; GPS stops being shared when the rider goes offline
+- Set availability through the server-backed rider account
+- Share current device GPS while online
+- Review assigned deliveries and accept, decline, or advance their status
+- Open pickup and customer directions and contact details
 
 ### Merchant App 🏪
-- Dashboard with sales metrics
-- Menu management
-- Incoming order queue
-- Order status updates
-- Store pickup address shared with rider offers and customer tracking
-- Marketplace pickup notices show the approved rider, item, commission, pickup/drop-off area, and route estimate
-- Live map of assigned riders with recent GPS locations
-- Customer orders and rider dispatch linked in the browser prototype
-- Sales analytics
-- Customer ratings
-- Promotion management
-- Team management
+- View the server-backed live order inbox for the linked business
+- Pause or enable customer ordering through the server
 
 ### Admin App 🛡️
-- Platform metrics dashboard
-- User/rider/merchant monitoring
-- Kampala operations map with partner transport icons, vendors, sample pickup items and commissions, route lines, and customer drop-off pins
-- Uganda demo merchant directory with region/category filtering and sample riders/customers/orders across eight additional regions
-- Map filters, layer toggles, fit-visible control, road route/ETA when routing is available, and live/stale/sample GPS labels
-- Rider verification, rejection/suspension audit, and manual commission ledger (recording a payout does not transfer money)
-- Review and approve or reject marketplace rider pickup requests
-- Financial tracking
-- Alert management
-- System health monitoring
-- Payout processing
-- Report generation
-- Compliance tracking
+- Create pending business and menu records through the server
+- Provision merchant, rider, and admin sign-in accounts
+- Activate ordering after business verification and account linkage
+- View the Firebase business directory and dispatch ready orders to available riders
 
 ---
 
@@ -184,47 +140,13 @@ Kiryaapp/
 
 ## 🔌 App-Specific JavaScript Logic
 
-Each app includes comprehensive state management:
-
-### Customer and Rider Workflows
-
-The active customer and rider interfaces are routed from `index.html`; the role entry pages embed that application. Customer checkout records delivery orders in the merchant order register, and rider actions update the same browser-stored delivery records. The rider bottom navigation exposes Home, Orders, Earnings, and Account. `apps/user/app.js` and `apps/rider/app.js` are legacy scaffolds and are not loaded by the current entry pages.
-
-### Merchant App (`apps/merchant/app.js`)
-```javascript
-merchantState = {
-  merchantId: 'merchant_xxx',
-  storeName: 'Al Reef Restaurant',
-  menu: [],                    // Menu items
-  orders: [],                  // Order history
-  sales: { today, week, month },
-  ordersCount: 68,
-  rating: 4.7,
-  activeOrders: 0
-}
-```
-
-### Admin App (`apps/admin/app.js`)
-```javascript
-adminState = {
-  adminId: 'admin_xxx',
-  metrics: {
-    totalUsers: 24800,
-    activeRiders: 1350,
-    activeMerchants: 621,
-    platformUptime: 99.9,
-    dailyRevenue: 94000000
-  },
-  alerts: [],                  // System alerts
-  systemStatus: 'healthy'
-}
-```
+Role pages embed the shared app rather than maintaining separate role-specific JavaScript bundles. Production catalog and business-directory reads, checkout pricing, merchant order operations, rider assignments, staff access, and dispatch use authenticated Firebase callable functions. Browser storage is not the source of truth for production catalog or order records.
 
 ---
 
 ## 📡 API Integration
 
-The frontend is ready to integrate with a REST backend. See [API_SPECIFICATION.md](API_SPECIFICATION.md) for complete documentation.
+The deployed app currently uses Firebase Authentication and Cloud Functions backed by Firestore. The REST endpoints described in [API_SPECIFICATION.md](API_SPECIFICATION.md) are an unimplemented design reference; they are not called by the application.
 
 ### Example Authentication Flow
 ```javascript

@@ -284,7 +284,7 @@ Response: {
   "data": [
     {
       "id": "merchant_xxx",
-      "name": "Al Reef Restaurant",
+      "name": "Example business",
       "rating": 4.8,
       "deliveryTime": "22 min",
       "deliveryCost": 5000,
@@ -305,7 +305,7 @@ Response: {
   "statusCode": 200,
   "data": {
     "id": "merchant_xxx",
-    "name": "Al Reef Restaurant",
+    "name": "Example business",
     "description": "Traditional Indian cuisine",
     "rating": 4.8,
     "reviews": [...],
@@ -398,13 +398,13 @@ Response: {
   "data": [
     {
       "id": "order_xxx",
-      "restaurant": "Al Reef",
-      "customer": "Ahmed",
-      "pickupAddress": "Downtown Al Ain",
-      "deliveryAddress": "Al Khaleej Street",
+      "restaurant": "Example business",
+      "customer": "Customer name",
+      "pickupAddress": "Business pickup address",
+      "deliveryAddress": "Customer delivery address",
       "distance": 2.3,
       "estimatedPay": 35000,
-      "items": ["Biryani x1", "Naan x2"]
+      "items": ["Menu item x1"]
     }
   ]
 }
@@ -494,7 +494,7 @@ Response: {
   "data": {
     "store": {
       "id": "merchant_xxx",
-      "name": "Al Reef Restaurant",
+      "name": "Example business",
       "status": "online" | "offline" | "busy",
       "rating": 4.7
     },

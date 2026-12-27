@@ -8,7 +8,7 @@ import {
 } from './modules/cartHelpers.js';
 import { initializeFirebase } from './modules/firebase.js';
 import { MAX_IMAGE_UPLOAD_BYTES, prepareImageForUpload } from './modules/image-optimization.js';
-import { ugandaDeliveryLocationOptions, ugandaRegionalOffers, ugandaRegionalCustomers, ugandaRegionalRiders, ugandaRegionalMerchants, ugandaMbaleDemoVendors, ugandaRegionalTransactions, ugandaCategoryOffers, ugandaCategoryMerchants, ugandaCategoryTransactions } from './modules/ugandaDemoData.js';
+import { ugandaDeliveryLocationOptions } from './modules/ugandaDeliveryLocations.js';
 
 const appVersion = document.querySelector('meta[name="application-version"]')?.content;
 if (appVersion) {
@@ -88,9 +88,34 @@ let pendingOrderRecoveryPhone = '';
 const lastScreenStoragePrefix = 'kiryaLastScreen:';
 const deliveryLocationStorageKey = 'kiryaDeliveryLocation';
 const adminDeliveryLocationsStorageKey = 'kiryaAdminDeliveryLocations';
-const adminVendorsStorageKey = 'kiryaAdminVendors';
 const adminUsersStorageKey = 'kiryaAdminUsers';
 const adminSettingsStorageKey = 'kiryaAdminSettings';
+const legacyPrototypeStorageKey = 'kiryaPrototypeDataClearedV1';
+const legacyPrototypeCollectionKeys = [
+    'kiryaMarketplaceOffers',
+    'kiryaAdminVendors',
+    'kiryaAdminUsers',
+    'kiryaAdminVendorProducts',
+    'kiryaMerchantMenu',
+    'kiryaMerchantActiveOrders',
+    'kiryaMerchantPastOrders',
+    'kiryaMerchantCustomers',
+    'kiryaMerchantPartners',
+    'kiryaMerchantDeliveries',
+    'kiryaRiderLiveLocations',
+    'kiryaRiderPartnerId'
+];
+
+try {
+    if (localStorage.getItem(legacyPrototypeStorageKey) !== 'complete') {
+        legacyPrototypeCollectionKeys.forEach(key => localStorage.removeItem(key));
+        localStorage.setItem(legacyPrototypeStorageKey, 'complete');
+    }
+} catch (error) {
+    console.error('Unable to clear legacy browser-only prototype records.', error);
+    showToast('Old local demo records could not be cleared from this browser.');
+}
+
 const defaultAdminSettings = {
     deliveryFee: 0,
     minimumOrder: 0,
@@ -121,7 +146,6 @@ let suppressLastScreenWrites = false;
 let deliveryLocationStep = 0;
 let pendingDeliveryLocation = {};
 let editingAdminDeliveryLocationId = null;
-let editingAdminVendorId = null;
 let editingAdminUserId = null;
 let editingAdminRiderId = null;
 let returnToCheckoutAfterAddressEdit = false;
@@ -178,22 +202,6 @@ function hideDeliveryLocationPicker(focusTarget) {
     picker.classList.remove('active');
 }
 
-function getDemoPhotoForImage(image) {
-    const rawImage = String(image || '').trim();
-    if (/^data:image\/(?:jpeg|png|webp);base64,/i.test(rawImage) || /^https?:\/\//i.test(rawImage) ||
-        /^(?:\/|\.{1,2}\/|assets\/)/i.test(rawImage) ||
-        /^[\w.-]+(?:\/[\w.-]+)*\.(?:avif|gif|jpe?g|png|webp)(?:[?#].*)?$/i.test(rawImage)) {
-        return rawImage;
-    }
-    const value = rawImage.toLocaleLowerCase();
-    if (value.includes('chicken-biryani.png') || value.includes('biryani') || value.includes('🍱')) return 'assets/chicken-biryani.png';
-    if (value.includes('🍕') || value.includes('pizza')) return 'assets/merchant-pizza.jpg';
-    if (value.includes('🍗') || value.includes('🍖') || value.includes('chicken') || value.includes('wing') || value.includes('kfc')) return 'assets/merchant-wings.jpg';
-    if (value.includes('🍟') || value.includes('fries') || value.includes('potato')) return 'assets/merchant-fries.jpg';
-    if (value.includes('🥤') || value.includes('🍊') || value.includes('drink') || value.includes('juice') || value.includes('starbucks')) return 'assets/merchant-drink.jpg';
-    return 'assets/merchant-burger.jpg';
-}
-
 function getProductPhotoSource(image) {
     const rawImage = String(image || '').trim();
     if (!rawImage) return '';
@@ -213,7 +221,7 @@ function getProductPhotoSource(image) {
             return '';
         }
     }
-    return getDemoPhotoForImage(rawImage);
+    return '';
 }
 
 function isValidProductPhotoUrl(value) {
@@ -273,15 +281,7 @@ function bindProductPhotoUpload({ inputId, imageInputId, statusId, saveButtonId,
 }
 
 function getVendorCardPhoto(vendor) {
-    const category = String(vendor?.category || '').toLocaleLowerCase();
-    if (category.includes('pharmacy') || category.includes('retail') || category.includes('other')) return '';
-    if (category.includes('grocery') || category.includes('grocer') || category.includes('produce') || category.includes('bar')) {
-        return 'assets/merchant-drink.jpg';
-    }
-    const productDetails = Array.isArray(vendor?.products)
-        ? vendor.products.map(product => `${product.name || ''} ${product.category || ''}`).join(' ')
-        : '';
-    return getDemoPhotoForImage(`${vendor?.name || ''} ${category} ${productDetails}`);
+    return getProductPhotoSource(vendor?.image);
 }
 
 function getDefaultAdminDeliveryLocations() {
@@ -289,13 +289,13 @@ function getDefaultAdminDeliveryLocations() {
         region.districts.flatMap(district =>
             district.towns.flatMap(town =>
                 town.landmarks.map(landmark => ({
-                    id: `sample-${region.name}-${district.name}-${town.name}-${landmark}`.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+                    id: `location-${region.name}-${district.name}-${town.name}-${landmark}`.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
                     region: region.name,
                     district: district.name,
                     town: town.name,
                     landmark,
                     active: true,
-                    sample: true
+                    sample: false
                 }))
             )
         )
@@ -311,7 +311,7 @@ function getAdminDeliveryLocations() {
             ['region', 'district', 'town', 'landmark'].every(key => typeof location[key] === 'string' && location[key].trim())
         );
     } catch (error) {
-        console.warn('Unable to read admin delivery locations; using sample locations.', error);
+        console.error('Unable to read admin delivery locations; using geographic defaults.', error);
         return getDefaultAdminDeliveryLocations();
     }
 }
@@ -1443,7 +1443,7 @@ function populateSearchPopularShops() {
 
         const image = document.createElement('img');
         image.className = 'search-shop-image';
-        image.src = shop.image || getDemoPhotoForImage(shop.name);
+        image.src = shop.image || '';
         image.alt = '';
         image.loading = 'lazy';
 
@@ -1510,7 +1510,7 @@ function populateSearchAllItems() {
         const addButton = document.createElement('button');
         addButton.className = 'search-add-btn';
         addButton.type = 'button';
-        addButton.disabled = !vendor.orderingOpen || vendor.sampleData;
+        addButton.disabled = !vendor.orderingOpen;
         addButton.setAttribute('aria-label', addButton.disabled ? `${product.name} is not available to order yet` : `Add ${product.name} to cart`);
         addButton.textContent = addButton.disabled ? 'Soon' : '+';
         addButton.addEventListener('click', event => {
@@ -1555,216 +1555,14 @@ const catTitle = document.getElementById('catTitle');
 const catBackBtn = document.getElementById('catBackBtn');
 
 /* Category Configuration */
-const categoryConfig = {
-  "Food": {
-    filters: [
-      {icon: "🏷️", name: "Promotions"}, {icon: "🍟", name: "Fast Food"}, {icon: "🍗", name: "Chicken"},
-      {icon: "🍔", name: "Burgers"}, {icon: "🥩", name: "Halal"}, {icon: "🍕", name: "Pizza"},
-      {icon: "🥘", name: "Local"}, {icon: "🍰", name: "Desserts"}
-    ],
-    brands: [
-      {icon: "assets/chicken-biryani.png", name: "McDonald's"}, {icon: "🍗", name: "KFC"}, {icon: "🍕", name: "Pizza Hut"},
-      {icon: "☕", name: "Starbucks"}, {icon: "🥪", name: "Subway"}
-    ],
-    items: [
-      {name: "Tasty Restaurant", image: "assets/chicken-biryani.png", rating: "4.8", time: "20-30 Mins", delivery: "Free"},
-      {name: "Burger King", image: "🍔", rating: "4.5", time: "25-35 Mins", delivery: "500"},
-      {name: "Pizza Hut", image: "🍕", rating: "4.7", time: "30-40 Mins", delivery: "Free"},
-      {name: "KFC", image: "🍗", rating: "4.6", time: "20-30 Mins", delivery: "Free"}
-    ],
-    menu: [
-      {
-        name: "Promotions",
-        items: [
-          { title: "Family Feast", desc: "2 Large Pizzas, Garlic Bread & Coke", price: "85.00", oldPrice: "120.00", image: "🍕" },
-          { title: "Mega Burger Box", desc: "2 Burgers, Fries & Nuggets", price: "45.00", oldPrice: "60.00", image: "🍔" }
-        ]
-      },
-      {
-        name: "Best Sellers",
-        items: [
-          { title: "Crispy Chicken", desc: "3pcs Fried Chicken with Coleslaw", price: "25.00", image: "🍗" },
-          { title: "Cheese Burger", desc: "Beef patty, Cheddar, Lettuce", price: "18.00", image: "🍔" },
-          { title: "Pepperoni Pizza", desc: "Mozzarella & Beef Pepperoni", price: "40.00", image: "🍕" }
-        ]
-      },
-      {
-        name: "Drinks",
-        items: [
-          { title: "Cola", desc: "Regular Ice Cold", price: "5.00", image: "🥤" },
-          { title: "Orange Juice", desc: "Freshly squeezed", price: "12.00", image: "🍊" }
-        ]
-      }
-    ]
-  },
-  "Groceries": {
-    filters: [
-      {icon: "🥬", name: "Vegetables"}, {icon: "🍎", name: "Fruits"}, {icon: "🥛", name: "Dairy"},
-      {icon: "🥩", name: "Meat"}, {icon: "🥖", name: "Bakery"}, {icon: "🥫", name: "Pantry"}
-    ],
-    brands: [
-      {icon: "🛒", name: "Carrefour"}, {icon: "🛍️", name: "Lulu"}, {icon: "🏪", name: "Spinneys"},
-      {icon: "🍏", name: "Viva"}, {icon: "🧺", name: "Choithrams"}
-    ],
-    items: [
-      {name: "Carrefour City", image: "🛒", rating: "4.8", time: "30-60 Mins", delivery: "1500"},
-      {name: "Lulu Hypermarket", image: "🛍️", rating: "4.7", time: "45-90 Mins", delivery: "2000"},
-      {name: "Spinneys", image: "🏪", rating: "4.9", time: "30-60 Mins", delivery: "Free"},
-      {name: "Local Grocery", image: "🧺", rating: "4.5", time: "15-30 Mins", delivery: "Free"}
-    ],
-    menu: [
-      {
-        name: "Fresh Produce",
-        items: [
-          { title: "Bananas (1kg)", desc: "Fresh Ecuador Bananas", price: "6.00", image: "🍌" },
-          { title: "Red Apples (1kg)", desc: "Sweet Royal Gala Apples", price: "8.50", image: "🍎" },
-          { title: "Tomatoes (1kg)", desc: "Local Fresh Tomatoes", price: "4.00", image: "🍅" }
-        ]
-      },
-      {
-        name: "Dairy & Eggs",
-        items: [
-          { title: "Fresh Milk (1L)", desc: "Full Cream Milk", price: "6.50", image: "🥛" },
-          { title: "Eggs (30pcs)", desc: "Large White Eggs", price: "22.00", image: "🥚" },
-          { title: "Cheddar Cheese", desc: "Block 200g", price: "15.00", image: "🧀" }
-        ]
-      },
-      {
-        name: "Bakery",
-        items: [
-          { title: "Sliced Bread", desc: "White Toast Bread", price: "5.00", image: "🍞" },
-          { title: "Croissants (4pcs)", desc: "Butter Croissants", price: "12.00", image: "🥐" }
-        ]
-      }
-    ]
-  },
-  "Shops": {
-    filters: [
-      {icon: "👗", name: "Clothes"}, {icon: "👠", name: "Shoes"}, {icon: "📱", name: "Electronics"},
-      {icon: "💄", name: "Beauty"}, {icon: "🎁", name: "Gifts"}, {icon: "⚽", name: "Sports"}
-    ],
-    brands: [
-      {icon: "🏬", name: "H&M"}, {icon: "👟", name: "Nike"}, {icon: "💄", name: "Sephora"},
-      {icon: "📱", name: "Sharaf DG"}, {icon: "🧸", name: "Toys R Us"}
-    ],
-    items: [
-      {name: "Zara", image: "👗", rating: "4.8", time: "60-90 Mins", delivery: "5000"},
-      {name: "Sharaf DG", image: "📱", rating: "4.7", time: "60-120 Mins", delivery: "Free"},
-      {name: "Sephora", image: "💄", rating: "4.9", time: "45-60 Mins", delivery: "2500"},
-      {name: "Virgin Megastore", image: "💿", rating: "4.8", time: "60-90 Mins", delivery: "3000"}
-    ],
-    menu: [
-      {
-        name: "Clothing",
-        items: [
-          { title: "Cotton T-Shirt", desc: "100% Cotton Basic Tee", price: "45.00", image: "👕" },
-          { title: "Denim Jeans", desc: "Slim Fit Blue Jeans", price: "120.00", image: "👖" },
-          { title: "Running Shoes", desc: "Sports Sneakers", price: "250.00", image: "👟" }
-        ]
-      },
-      {
-        name: "Electronics",
-        items: [
-          { title: "Wireless Earbuds", desc: "Bluetooth 5.0 with Case", price: "150.00", image: "🎧" },
-          { title: "USB-C Cable", desc: "Fast Charging 1m", price: "35.00", image: "🔌" }
-        ]
-      }
-    ]
-  },
-  "Pharmacies": {
-    filters: [
-      {icon: "💊", name: "Medicine"}, {icon: "🧴", name: "Skincare"}, {icon: "🩹", name: "First Aid"},
-      {icon: "💪", name: "Vitamins"}, {icon: "👶", name: "Baby Care"}, {icon: "🧼", name: "Hygiene"}
-    ],
-    brands: [
-      {icon: "⚕️", name: "Life Pharmacy"}, {icon: "🏥", name: "Aster"}, {icon: "💊", name: "Boots"},
-      {icon: "🩺", name: "Supercare"}, {icon: "🌿", name: "Bin Sina"}
-    ],
-    items: [
-      {name: "Life Pharmacy", image: "⚕️", rating: "4.9", time: "30-45 Mins", delivery: "Free"},
-      {name: "Aster Pharmacy", image: "🏥", rating: "4.8", time: "30-45 Mins", delivery: "Free"},
-      {name: "Boots", image: "💊", rating: "4.7", time: "45-60 Mins", delivery: "1000"},
-      {name: "Supercare", image: "🩺", rating: "4.6", time: "20-40 Mins", delivery: "500"}
-    ],
-    menu: [
-      {
-        name: "Medicines",
-        items: [
-          { title: "Panadol Extra", desc: "Pain Relief 24 Tablets", price: "12.00", image: "💊" },
-          { title: "Vitamin C", desc: "Effervescent 20 Tabs", price: "25.00", image: "🍊" },
-          { title: "Cough Syrup", desc: "Herbal Relief 100ml", price: "18.00", image: "🥄" }
-        ]
-      },
-      {
-        name: "Personal Care",
-        items: [
-          { title: "Face Mask", desc: "Surgical Masks 50pcs", price: "15.00", image: "😷" },
-          { title: "Hand Sanitizer", desc: "Gel 500ml", price: "20.00", image: "🧴" }
-        ]
-      }
-    ]
-  },
-  "Packages": {
-    filters: [
-      {icon: "📦", name: "Send"}, {icon: "📬", name: "Receive"}, {icon: "🏙️", name: "Local"},
-      {icon: "✈️", name: "International"}, {icon: "🚚", name: "Moving"}
-    ],
-    brands: [
-      {icon: "🟨", name: "DHL"}, {icon: "🟧", name: "FedEx"}, {icon: "🟥", name: "Aramex"},
-      {icon: "🟦", name: "UPS"}, {icon: "🛵", name: "Careem Box"}
-    ],
-    items: [
-      {name: "DHL Express", image: "🟨", rating: "4.9", time: "Pickup: 15m", delivery: "Var"},
-      {name: "Local Courier", image: "🛵", rating: "4.5", time: "Pickup: 10m", delivery: "5000"},
-      {name: "Aramex", image: "🟥", rating: "4.7", time: "Pickup: 20m", delivery: "Var"},
-      {name: "Fetchr", image: "📦", rating: "4.4", time: "Pickup: 30m", delivery: "3000"}
-    ],
-    menu: [
-      {
-        name: "Delivery Services",
-        items: [
-          { title: "Standard Delivery", desc: "Within City (Same Day)", price: "15.00", image: "🛵" },
-          { title: "Express Delivery", desc: "Within City (2 Hours)", price: "30.00", image: "🚀" },
-          { title: "Document Service", desc: "Secure document handling", price: "20.00", image: "📄" }
-        ]
-      }
-    ]
-  },
-  "Drinks": {
-    filters: [
-      {icon: "💧", name: "Water"}, {icon: "🥤", name: "Juices"}, {icon: "☕", name: "Coffee"},
-      {icon: "🍵", name: "Tea"}, {icon: "🥛", name: "Milkshakes"}, {icon: "🧉", name: "Smoothies"}
-    ],
-    brands: [
-      {icon: "🧜‍♀️", name: "Starbucks"}, {icon: "☕", name: "Costa"}, {icon: "🍩", name: "Tim Hortons"},
-      {icon: "🥤", name: "Juice Time"}, {icon: "💧", name: "Mai Dubai"}
-    ],
-    items: [
-      {name: "Starbucks", image: "☕", rating: "4.8", time: "20-30 Mins", delivery: "Free"},
-      {name: "Mai Dubai Water", image: "💧", rating: "4.9", time: "60-120 Mins", delivery: "Free"},
-      {name: "Juice World", image: "🥤", rating: "4.6", time: "25-35 Mins", delivery: "1500"},
-      {name: "Tea Corner", image: "🍵", rating: "4.5", time: "15-25 Mins", delivery: "500"}
-    ],
-    menu: [
-      {
-        name: "Coffee & Tea",
-        items: [
-          { title: "Iced Latte", desc: "Espresso with milk & ice", price: "18.00", image: "🥤" },
-          { title: "Hot Cappuccino", desc: "Frothy milk coffee", price: "16.00", image: "☕" },
-          { title: "Green Tea", desc: "Hot brewed tea", price: "10.00", image: "🍵" }
-        ]
-      },
-      {
-        name: "Cold Drinks",
-        items: [
-          { title: "Fresh Orange Juice", desc: "No sugar added", price: "20.00", image: "🍊" },
-          { title: "Mineral Water", desc: "6 x 1.5L Case", price: "12.00", image: "💧" },
-          { title: "Mango Smoothie", desc: "Thick & Sweet", price: "22.00", image: "🥭" }
-        ]
-      }
-    ]
-  }
-};
+const categoryConfig = Object.fromEntries(
+    ['Food', 'Groceries', 'Shops', 'Pharmacies', 'Drinks'].map(category => [category, {
+        filters: [],
+        brands: [],
+        items: [],
+        menu: []
+    }])
+);
 
 function getVendorLocationId(region, district, town) {
   const slug = value => String(value || '').normalize('NFKD').toLocaleLowerCase().replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
@@ -1844,7 +1642,7 @@ function createCustomerVendorCard(vendor, index) {
         delivery: vendor.orderingOpen
             ? 'Cash on delivery'
             : vendor.orderingEnabled ? 'Closed now' : 'Orders opening soon',
-        time: vendor.sampleData ? 'Sample listing' : `Serves ${vendor.town || 'Mbale City'}`
+        time: `Serves ${vendor.town || 'Mbale City'}`
     };
     const card = document.createElement('div');
     card.className = 'res-card animate-entry';
@@ -1862,7 +1660,6 @@ function createCustomerVendorCard(vendor, index) {
           <span class="pref-stat"><span aria-hidden="true">🚴‍♂️</span>${item.delivery}</span>
           <span class="pref-stat">${escapeHtml(item.time)}</span>
         </div>
-        ${vendor.sampleData ? '<small class="catalog-listing-note">Illustrative listing · merchant availability not confirmed</small>' : ''}
     `;
     card.querySelector('.heart-btn').addEventListener('click', event => {
         event.stopPropagation();
@@ -1921,20 +1718,6 @@ function getRegisteredVendorMenu() {
   return [...groups].map(([name, items]) => ({ name, items }));
 }
 
-function getDemoVendorMenu(vendor) {
-  const groups = new Map();
-  getAdminVendorProducts().filter(product => product.vendorName === vendor.name && product.active).forEach(product => {
-    if (!groups.has(product.category)) groups.set(product.category, []);
-    groups.get(product.category).push({
-      title: product.name,
-      desc: product.description,
-      price: Number(product.price),
-      image: product.image
-    });
-  });
-  return [...groups].map(([name, items]) => ({ name, items }));
-}
-
 function renderCategoryContent(category) {
   const isBrowseCategory = Object.hasOwn(categoryConfig, category);
   if (isBrowseCategory) window.currentBrowseCategory = category;
@@ -1969,7 +1752,7 @@ function renderCategoryContent(category) {
       container.className = 'brand-container';
       container.innerHTML = `
           <div class="brand-item">
-            <div class="brand-image"><img src="${getDemoPhotoForImage(b.icon)}" alt="${escapeHtml(b.name)}" loading="lazy"></div>
+            <div class="brand-image">${getProductPhotoSource(b.icon) ? `<img src="${escapeHtml(getProductPhotoSource(b.icon))}" alt="${escapeHtml(b.name)}" loading="lazy">` : ''}</div>
           </div>
           <div class="brand-name">${escapeHtml(b.name)}</div>
           <div class="brand-delivery-info"><span class="bike-icon">🚴‍♂️</span><span>Free delivery</span></div>
@@ -2107,7 +1890,7 @@ function openRestaurant(name, menuData, vendor = null) {
   
   // Default to Food menu if no menuData provided
   const menu = menuData || categoryConfig["Food"].menu;
-  const restaurantPhoto = getDemoPhotoForImage(name);
+  const restaurantPhoto = getProductPhotoSource(vendor?.image);
   const coverImage = document.getElementById('resCoverImage');
   const profileImage = document.getElementById('resProfileImage');
   if (coverImage) {
@@ -2126,14 +1909,12 @@ function openRestaurant(name, menuData, vendor = null) {
   navContainer.innerHTML = '';
   contentContainer.innerHTML = '';
   const canOrderFromVendor = vendor?.orderingEnabled === true &&
-      vendor.orderingOpen === true && vendor.sampleData !== true;
+      vendor.orderingOpen === true;
   const orderingNotice = document.createElement('p');
   orderingNotice.className = 'catalog-ordering-notice';
   orderingNotice.textContent = canOrderFromVendor
       ? 'Cash on delivery is available for this verified merchant.'
-      : vendor?.sampleData
-          ? 'Illustrative launch listing. This merchant has not confirmed availability; orders are disabled.'
-          : vendor?.orderingEnabled
+      : vendor?.orderingEnabled
               ? 'This business is currently closed to new orders. You can browse its menu and try again later.'
           : 'This menu is for browsing only. Choose a verified live merchant to place an order.';
   contentContainer.appendChild(orderingNotice);
@@ -2181,7 +1962,9 @@ function openRestaurant(name, menuData, vendor = null) {
                 </div>
             </div>
             <div class="res-item-img-box">
-                <img class="demo-menu-photo" src="${getDemoPhotoForImage(item.image)}" alt="${escapeHtml(item.title)}" loading="lazy">
+                ${getProductPhotoSource(item.image)
+                  ? `<img class="res-menu-photo" src="${escapeHtml(getProductPhotoSource(item.image))}" alt="${escapeHtml(item.title)}" loading="lazy">`
+                  : `<span class="res-menu-photo-placeholder" aria-hidden="true">${escapeHtml(item.image || '🍽️')}</span>`}
                 <div class="res-item-add-btn${canOrderFromVendor ? '' : ' is-disabled'}" aria-hidden="true"><span class="initial-plus">${canOrderFromVendor ? '+' : '—'}</span><div class="quantity-selector"><span class="quantity-btn minus">-</span><span class="quantity-value">1</span><span class="quantity-btn plus">+</span></div></div>
             </div>
           `;
@@ -4121,24 +3904,9 @@ function openAdmin() {
     document.getElementById('adminScreen').classList.add('active');
     rememberLastScreen('admin');
     bindAdminLiveOperations();
-    renderAdminDemoMetrics();
-    renderAdminMarketplaceRequests();
-    renderAdminMarketplaceAudit();
-    renderAdminMarketplacePayouts();
-    bindAdminPayoutFilters();
     bindAdminBusinessCatalogManagement();
     bindAdminStaffAccountProvisioning();
-    bindAdminUserManagement();
-    bindAdminRiderManagement();
     bindAdminVendorManagement();
-    bindAdminProductManagement();
-    bindAdminOrderManagement();
-    bindAdminDeliveryManagement();
-    bindAdminSettingsManagement();
-    if (document.querySelector('.admin-section.active')?.dataset.section === 'approvals') {
-        initAdminMarketplaceMap();
-        setTimeout(() => adminMarketplaceMap?.invalidateSize(), 100);
-    }
 }
 
 function bindAdminLiveOperations() {
@@ -4266,114 +4034,15 @@ document.getElementById('adminBackBtn')?.addEventListener('click', () => {
     }
 });
 
-const marketplaceOfferSeed = [
-    {
-        id: 901,
-        title: 'Family chicken biryani',
-        description: 'Two sealed meal packs, ready for pickup now.',
-        category: 'Food',
-        icon: '🍛',
-        vendorName: 'Al Reef Restaurant',
-        pickupAddress: 'Kisementi, Kampala',
-        pickupCoordinates: { latitude: 0.3371, longitude: 32.5864 },
-        vendorCoordinates: { latitude: 0.3380, longitude: 32.5860 },
-        dropoffAddress: 'Kololo, Kampala',
-        dropoffArea: 'Kololo, Kampala',
-        dropoffCoordinates: { latitude: 0.3219, longitude: 32.5940 },
-        pickupToDropoffKm: 3.2,
-        commissionAmount: 8000,
-        status: 'available'
-    },
-    {
-        id: 902,
-        title: 'Fresh grocery basket',
-        description: 'Fruit, bread, and household essentials packed by the vendor.',
-        category: 'Groceries',
-        icon: '🛍️',
-        vendorName: 'Ntinda Fresh Market',
-        pickupAddress: 'Ntinda Shopping Centre, Kampala',
-        pickupCoordinates: { latitude: 0.3578, longitude: 32.6131 },
-        vendorCoordinates: { latitude: 0.3585, longitude: 32.6123 },
-        dropoffAddress: 'Naguru, Kampala',
-        dropoffArea: 'Naguru, Kampala',
-        dropoffCoordinates: { latitude: 0.3458, longitude: 32.6075 },
-        pickupToDropoffKm: 2.6,
-        commissionAmount: 7000,
-        status: 'available'
-    },
-    {
-        id: 903,
-        title: 'Pharmacy parcel',
-        description: 'A small, sealed pharmacy order. Handle with care.',
-        category: 'Pharmacy',
-        icon: '💊',
-        vendorName: 'Wandegeya Pharmacy',
-        pickupAddress: 'Wandegeya, Kampala',
-        pickupCoordinates: { latitude: 0.3378, longitude: 32.5682 },
-        vendorCoordinates: { latitude: 0.3385, longitude: 32.5690 },
-        dropoffAddress: 'Rubaga, Kampala',
-        dropoffArea: 'Rubaga, Kampala',
-        dropoffCoordinates: { latitude: 0.3017, longitude: 32.5566 },
-        pickupToDropoffKm: 5.1,
-        commissionAmount: 9000,
-        status: 'available'
-    },
-    ...ugandaRegionalOffers,
-    ...ugandaCategoryOffers
-];
-
-function mergeDemoRecords(records, samples) {
-    const existingIds = new Set(records.map(record => String(record.id)));
-    const additions = samples.filter(record => !existingIds.has(String(record.id)));
-    return [...records, ...additions.map(record => ({ ...record }))];
-}
-
-function isValidMarketplaceOffer(offer) {
-    const validCoordinate = coordinate => coordinate &&
-        Number.isFinite(coordinate.latitude) && Math.abs(coordinate.latitude) <= 90 &&
-        Number.isFinite(coordinate.longitude) && Math.abs(coordinate.longitude) <= 180;
-    return offer && Number.isInteger(offer.id) && typeof offer.title === 'string' &&
-        typeof offer.description === 'string' && typeof offer.vendorName === 'string' &&
-        typeof offer.pickupAddress === 'string' && typeof offer.dropoffArea === 'string' &&
-        validCoordinate(offer.pickupCoordinates) && validCoordinate(offer.vendorCoordinates) && validCoordinate(offer.dropoffCoordinates) &&
-        Number.isFinite(offer.pickupToDropoffKm) && Number.isFinite(offer.commissionAmount) &&
-        ['available', 'requested', 'approved', 'rejected', 'delivered'].includes(offer.status);
-}
-
-function loadMarketplaceOffers() {
-    try {
-        const saved = localStorage.getItem('kiryaMarketplaceOffers');
-        if (saved === null) {
-            localStorage.setItem('kiryaMarketplaceOffers', JSON.stringify(marketplaceOfferSeed));
-            return marketplaceOfferSeed.map(offer => ({ ...offer }));
-        }
-        const savedOffers = JSON.parse(saved).map(offer => ({
-            ...offer,
-            vendorCoordinates: offer.vendorCoordinates || offer.pickupCoordinates
-        }));
-        const offers = mergeDemoRecords(savedOffers, [...ugandaRegionalOffers, ...ugandaCategoryOffers]);
-        if (!Array.isArray(offers) || !offers.every(isValidMarketplaceOffer)) {
-            throw new Error('Saved marketplace offers have an invalid format.');
-        }
-        if (offers.length !== savedOffers.length) localStorage.setItem('kiryaMarketplaceOffers', JSON.stringify(offers));
-        return offers;
-    } catch (error) {
-        console.error('Unable to load marketplace offers.', error);
-        return marketplaceOfferSeed.map(offer => ({ ...offer }));
-    }
-}
-
-let marketplaceOffers = loadMarketplaceOffers();
+const marketplaceOfferSeed = [];
+function loadMarketplaceOffers() { return []; }
+let marketplaceOffers = [];
 let adminMarketplaceMap = null;
 let adminMarketplaceCluster = null;
 let adminMarketplaceMapControlsInitialized = false;
 const adminMarketplaceMarkers = new Map();
 const adminMarketplaceRouteCache = new Map();
 const adminMarketplaceRouteRequests = new Set();
-const adminMapDemoRiders = [
-    { id: 'sample-car', name: 'Noah K. (sample)', vehicle: 'Car', availability: 'available', verificationStatus: 'verified demo', area: 'Naguru, Kampala', latitude: 0.3631, longitude: 32.6010 },
-    { id: 'sample-walk', name: 'Patrick O. (sample)', vehicle: 'Walking', availability: 'available', verificationStatus: 'verified demo', area: 'Kampala Central', latitude: 0.3251, longitude: 32.5704 }
-];
 
 function saveMarketplaceOffers(offers) {
     try {
@@ -4387,220 +4056,17 @@ function saveMarketplaceOffers(offers) {
     }
 }
 
-const adminDashboardData = [
-    { merchant: 'Spice Corner', order: '#8821', amount: 1250000, status: 'Cleared', type: 'revenue', role: 'merchant' },
-    { merchant: 'Blue Bowl', order: '#8817', amount: 980000, status: 'Pending', type: 'orders', role: 'merchant' },
-    { merchant: 'Pizza Kingdom', order: '#8799', amount: 1740000, status: 'Cleared', type: 'revenue', role: 'merchant' },
-    { merchant: 'Fresh Mart', order: '#8783', amount: 640000, status: 'Flagged', type: 'compliance', role: 'merchant' },
-    { merchant: 'Moses Rider', order: '#8771', amount: 420000, status: 'Verified', type: 'users', role: 'rider' },
-    { merchant: 'Grace Admin', order: '#8759', amount: 310000, status: 'Active', type: 'users', role: 'user' },
-    { merchant: 'Boda Hub', order: '#8745', amount: 2100000, status: 'Pending', type: 'orders', role: 'merchant' },
-    { merchant: 'Kampala Eats', order: '#8732', amount: 1180000, status: 'Cleared', type: 'revenue', role: 'merchant' },
-    ...ugandaRegionalTransactions,
-    ...ugandaCategoryTransactions
-];
-
-function getDefaultAdminVendors() {
-    const sources = [
-        ...ugandaMbaleDemoVendors,
-        ...ugandaRegionalMerchants,
-        ...ugandaCategoryMerchants,
-        ...marketplaceOfferSeed,
-        ...ugandaRegionalOffers,
-        ...ugandaCategoryOffers,
-        ...adminDashboardData.filter(record => record.role === 'merchant').map(record => ({
-            name: record.merchant,
-            category: record.category || 'General',
-            area: record.area || 'Kampala',
-            address: record.area || 'Kampala'
-        }))
-    ];
-    const seenNames = new Set();
-    return sources.reduce((vendors, source) => {
-        const name = String(source.name || source.vendorName || '').trim();
-        const key = name.toLocaleLowerCase();
-        if (!name || seenNames.has(key)) return vendors;
-        seenNames.add(key);
-        vendors.push({
-            id: `sample-vendor-${vendors.length + 1}`,
-            name,
-            category: String(source.category || 'General'),
-            phone: '',
-            email: '',
-            area: String(source.area || source.dropoffArea || 'Kampala'),
-            address: String(source.address || source.pickupAddress || source.area || source.dropoffArea || 'Kampala'),
-            status: 'Active',
-            sample: true
-        });
-        return vendors;
-    }, []);
-}
-
-function loadAdminVendors() {
-    try {
-        const saved = localStorage.getItem(adminVendorsStorageKey);
-        if (saved === null) {
-            const vendors = getDefaultAdminVendors();
-            localStorage.setItem(adminVendorsStorageKey, JSON.stringify(vendors));
-            return vendors;
-        }
-        const vendors = JSON.parse(saved);
-        if (!Array.isArray(vendors) || !vendors.every(vendor =>
-            vendor && typeof vendor.id === 'string' &&
-            ['name', 'category', 'area', 'address'].every(key => typeof vendor[key] === 'string') &&
-            ['phone', 'email'].every(key => typeof vendor[key] === 'string') &&
-            ['Active', 'Pending', 'Inactive'].includes(vendor.status)
-        )) {
-            throw new Error('Saved vendor records have an invalid format.');
-        }
-        return vendors;
-    } catch (error) {
-        console.warn('Unable to read saved vendors; using sample vendors.', error);
-        return getDefaultAdminVendors();
-    }
-}
-
-let adminVendors = loadAdminVendors();
-
-const adminUserData = [
-    { name: 'J. Smith', role: 'Verified rider', group: 'riders', initials: 'JS', tone: 'green', action: 'View' },
-    { name: 'A. Muwonge', role: 'Merchant', group: 'merchants', initials: 'AM', tone: 'blue', action: 'View' },
-    { name: 'H. Kato', role: 'Customer', group: 'users', initials: 'HK', tone: 'amber', action: 'View' },
-    { name: 'L. Gikonyo', role: 'Suspended', group: 'compliance', initials: 'LG', tone: 'red', action: 'Review' },
-    ...ugandaRegionalRiders.map(rider => ({
-        name: rider.name,
-        role: `Sample rider · ${rider.area}`,
-        group: 'riders',
-        initials: rider.name.split(/\s+/).slice(0, 2).map(part => part[0]).join('').toUpperCase(),
-        tone: 'green',
-        action: 'View'
-    })),
-    ...ugandaRegionalCustomers.map(customer => ({
-        name: customer.name,
-        role: `Sample customer · ${customer.address}`,
-        group: 'users',
-        initials: customer.name.split(/\s+/).slice(0, 2).map(part => part[0]).join('').toUpperCase(),
-        tone: 'amber',
-        action: 'View'
-    }))
-];
-
-function getDefaultAdminUsers() {
-    return adminUserData.map((user, index) => {
-        const rider = ugandaRegionalRiders.find(record => record.name === user.name);
-        const customer = ugandaRegionalCustomers.find(record => record.name === user.name);
-        const role = user.name === 'Grace Admin'
-            ? 'Admin'
-            : user.group === 'riders' ? 'Rider'
-                : user.group === 'merchants' ? 'Vendor'
-                    : 'Customer';
-        return {
-            id: `sample-user-${index + 1}`,
-            name: user.name,
-            email: rider?.email || customer?.email || '',
-            phone: rider?.phone || customer?.phone || '',
-            role,
-            area: rider?.area || customer?.address || '',
-            status: user.role === 'Suspended' ? 'Suspended' : 'Active',
-            sample: true
-        };
-    });
-}
-
-function loadAdminUsers() {
-    try {
-        const saved = localStorage.getItem(adminUsersStorageKey);
-        if (saved === null) {
-            const users = getDefaultAdminUsers();
-            localStorage.setItem(adminUsersStorageKey, JSON.stringify(users));
-            return users;
-        }
-        const users = JSON.parse(saved);
-        if (!Array.isArray(users) || !users.every(user =>
-            user && typeof user.id === 'string' &&
-            ['name', 'email', 'phone', 'area'].every(key => typeof user[key] === 'string') &&
-            ['Customer', 'Rider', 'Vendor', 'Admin'].includes(user.role) &&
-            ['Active', 'Inactive', 'Suspended'].includes(user.status)
-        )) {
-            throw new Error('Saved user records have an invalid format.');
-        }
-        const mergedUsers = mergeDemoRecords(users, getDefaultAdminUsers());
-        if (mergedUsers.length !== users.length) localStorage.setItem(adminUsersStorageKey, JSON.stringify(mergedUsers));
-        return mergedUsers;
-    } catch (error) {
-        console.warn('Unable to read saved users; using sample users.', error);
-        return getDefaultAdminUsers();
-    }
-}
-
-let adminUsers = loadAdminUsers();
-
-let adminVendorProducts = null;
+const adminDashboardData = [];
+let adminVendors = [];
+let adminUsers = [];
+let adminVendorProducts = [];
 const adminVendorProductsStorageKey = 'kiryaAdminVendorProducts';
-let adminRiderRecordCount = 2 + ugandaRegionalRiders.length;
+let adminRiderRecordCount = 0;
 let adminPayoutRecordCount = 0;
 let adminOrderRecordCount = 0;
 let adminDeliveryRecordCount = 0;
 
-function getDefaultAdminVendorProducts() {
-    const products = ugandaMbaleDemoVendors.flatMap(vendor =>
-        vendor.products.map((product, index) => ({
-            id: `demo-${vendor.id}-${index + 1}`,
-            vendorName: vendor.name,
-            name: product.name,
-            category: product.category,
-            description: product.description,
-            price: Number(product.price),
-            image: product.image || '',
-            active: true,
-            sample: true,
-            source: 'demo-vendor'
-        }))
-    );
-    if (Array.isArray(merchantMenuItems)) {
-        products.push(...merchantMenuItems.map(item => ({
-            id: `shop-${item.id}`,
-            vendorName: 'Al Reef Restaurant',
-            name: item.name,
-            category: item.category || 'Menu',
-            description: item.description || '',
-            price: Number(item.price),
-            image: item.img || item.image || '',
-            active: Boolean(item.active),
-            sample: true,
-            source: 'merchant-menu',
-            sourceId: item.id
-        })));
-    }
-    return products;
-}
-
-function loadAdminVendorProducts() {
-    const samples = getDefaultAdminVendorProducts();
-    try {
-        const saved = localStorage.getItem(adminVendorProductsStorageKey);
-        if (saved === null) {
-            localStorage.setItem(adminVendorProductsStorageKey, JSON.stringify(samples));
-            return samples;
-        }
-        const records = JSON.parse(saved);
-        if (!Array.isArray(records) || !records.every(product =>
-            product && typeof product.id === 'string' &&
-            ['vendorName', 'name', 'category', 'description', 'image'].every(key => typeof product[key] === 'string') &&
-            Number.isFinite(product.price) && product.price > 0 &&
-            typeof product.active === 'boolean'
-        )) throw new Error('Saved product records have an invalid format.');
-        const products = mergeDemoRecords(records, samples);
-        if (products.length !== records.length) localStorage.setItem(adminVendorProductsStorageKey, JSON.stringify(products));
-        return products;
-    } catch (error) {
-        console.warn('Unable to read saved products; using sample products.', error);
-        return samples;
-    }
-}
-
 function getAdminVendorProducts() {
-    if (!adminVendorProducts) adminVendorProducts = loadAdminVendorProducts();
     return adminVendorProducts;
 }
 
@@ -4617,9 +4083,7 @@ function saveAdminVendorProducts(products) {
         image: product.image,
         active: product.active
     }));
-    const shopMenuChanged = products.some(product =>
-        product.source === 'merchant-menu' || product.vendorName === 'Al Reef Restaurant'
-    );
+    const shopMenuChanged = products.some(product => product.source === 'merchant-menu');
     if (shopMenuChanged) {
         if (!saveMerchantCollections({
             [adminVendorProductsStorageKey]: products,
@@ -4645,35 +4109,22 @@ function saveAdminVendorProducts(products) {
 }
 
 function renderAdminDemoMetrics() {
-    const sampleOrderValue = adminDashboardData
-        .filter(record => ['orders', 'revenue'].includes(record.type))
-        .reduce((sum, record) => sum + Number(record.amount || 0), 0);
-    const activeRiders = merchantPartners.filter(partner => partner.status === 'active');
-    const availableRiders = activeRiders.filter(partner => partner.availability === 'available' && riderIsVerified(partner));
-    const demoJobs = marketplaceOffers.length + demoActiveOrders.length + dummyPastOrders.length;
-    const pendingReviews = marketplaceOffers.filter(offer => offer.status === 'requested').length +
-        merchantPartners.filter(partner => partner.verificationStatus === 'pending').length;
-    document.querySelector('[data-metric="revenue"]').textContent = formatMerchantCurrency(sampleOrderValue);
-    document.getElementById('adminRiderSampleNote').textContent = `${availableRiders.length} available · sample GPS clearly labeled`;
-    document.querySelector('[data-metric="riders"]').textContent = String(activeRiders.length);
-    document.getElementById('adminOrderSampleNote').textContent = `${demoJobs} sample records · not live platform volume`;
-    document.querySelector('[data-metric="orders"]').textContent = String(demoJobs);
-    document.getElementById('adminAlertSampleNote').textContent = `${pendingReviews} pending rider reviews`;
-    document.querySelector('[data-metric="alerts"]').textContent = String(pendingReviews);
+    const metricValues = {
+        revenue: '—',
+        riders: '—',
+        orders: '—',
+        alerts: '—'
+    };
+    Object.entries(metricValues).forEach(([key, value]) => {
+        const metric = document.querySelector(`[data-metric="${key}"]`);
+        if (metric) metric.textContent = value;
+    });
 }
 
 const adminNavConfig = [
-    { section: 'overview', icon: '◉', label: 'Overview', count: () => adminDashboardData.length + adminUserData.length },
-    { section: 'users', icon: '👥', label: 'Users', count: () => adminUsers.length },
-    { section: 'riders', icon: '🏍', label: 'Riders', count: () => adminRiderRecordCount },
-    { section: 'approvals', icon: '✓', label: 'Pickup approvals', count: () => marketplaceOffers.filter(offer => offer.status === 'requested').length },
-    { section: 'merchants', icon: '🏪', label: 'Vendors', count: () => adminVendors.length },
-    { section: 'products', icon: '▦', label: 'Products', count: () => getAdminVendorProducts().length },
-    { section: 'orders', icon: '▤', label: 'Orders', count: () => adminOrderRecordCount },
-    { section: 'deliveries', icon: '🚚', label: 'Deliveries', count: () => adminDeliveryRecordCount },
-    { section: 'deliveryLocations', icon: '⌖', label: 'Delivery locations', count: () => getAdminDeliveryLocations().filter(location => location.active).length },
-    { section: 'payouts', icon: '💰', label: 'Payouts', count: () => adminPayoutRecordCount },
-    { section: 'settings', icon: '⚙', label: 'Settings', count: () => 3 }
+    { section: 'overview', icon: '◉', label: 'Overview', count: () => null },
+    { section: 'users', icon: '👥', label: 'Staff accounts', count: () => null },
+    { section: 'merchants', icon: '🏪', label: 'Businesses', count: () => adminVendors.length }
 ];
 
 function escapeHtml(value) {
@@ -4732,65 +4183,11 @@ function renderAdminTable() {
     `).join('');
 }
 
-function saveAdminVendors(vendors) {
-    try {
-        localStorage.setItem(adminVendorsStorageKey, JSON.stringify(vendors));
-        adminVendors = vendors;
-        const navCount = document.querySelector('.admin-nav-item[data-section="merchants"] .admin-nav-badge');
-        if (navCount) navCount.textContent = String(adminVendors.length);
-        return true;
-    } catch (error) {
-        console.error('Unable to save vendor records.', error);
-        showToast('Vendor changes could not be saved. Check browser storage and try again.');
-        return false;
-    }
-}
-
-function resetAdminVendorForm() {
-    const form = document.getElementById('adminVendorForm');
-    if (!form) return;
-    form.reset();
-    editingAdminVendorId = null;
-    document.getElementById('adminVendorFormTitle').textContent = 'Register a vendor';
-    document.getElementById('adminVendorSubmit').textContent = 'Register vendor';
-    document.getElementById('adminVendorCancel').hidden = true;
-}
-
-function renderAdminVendors() {
-    const tableBody = document.getElementById('adminVendorTableBody');
-    const count = document.getElementById('adminVendorCount');
-    if (!tableBody || !count) return;
-    const search = (document.getElementById('adminVendorSearch')?.value || '').trim().toLocaleLowerCase();
-    const statusFilter = document.getElementById('adminVendorFilter')?.value || 'all';
-    const vendors = adminVendors.filter(vendor =>
-        (statusFilter === 'all' || vendor.status === statusFilter) &&
-        `${vendor.name} ${vendor.category} ${vendor.phone} ${vendor.email} ${vendor.area} ${vendor.address}`
-            .toLocaleLowerCase().includes(search)
-    );
-    count.textContent = `${vendors.length} ${vendors.length === 1 ? 'vendor' : 'vendors'}`;
-    const navCount = document.querySelector('.admin-nav-item[data-section="merchants"] .admin-nav-badge');
-    if (navCount) navCount.textContent = String(adminVendors.length);
-    tableBody.innerHTML = vendors.length ? vendors.map(vendor => `
-        <tr>
-            <td><strong>${escapeHtml(vendor.name)}</strong>${vendor.sample ? '<small class="admin-table-area">Sample vendor</small>' : ''}</td>
-            <td>${escapeHtml(vendor.category)}</td>
-            <td>${vendor.phone ? `<span>${escapeHtml(vendor.phone)}</span>` : ''}${vendor.email ? `<small class="admin-table-area">${escapeHtml(vendor.email)}</small>` : ''}${!vendor.phone && !vendor.email ? '—' : ''}</td>
-            <td>${escapeHtml(vendor.area)}<small class="admin-table-area">${escapeHtml(vendor.address)}</small></td>
-            <td><span class="status-badge ${getStatusClass(vendor.status)}">${escapeHtml(vendor.status)}</span></td>
-            <td class="admin-vendor-actions">
-                <button class="mini-btn" type="button" data-vendor-edit="${escapeHtml(vendor.id)}">Edit</button>
-                <button class="mini-btn" type="button" data-vendor-toggle="${escapeHtml(vendor.id)}">${vendor.status === 'Active' ? 'Deactivate' : 'Activate'}</button>
-                <button class="mini-btn danger" type="button" data-vendor-delete="${escapeHtml(vendor.id)}">Delete</button>
-            </td>
-        </tr>
-    `).join('') : '<tr><td colspan="6" class="empty-state">No vendors match this search. Register a vendor using the form above.</td></tr>';
-}
-
 function renderAdminOrders() {
     const tableBody = document.getElementById('adminOrderTableBody');
     const count = document.getElementById('adminOrderCount');
     if (!tableBody || !count) return;
-    const active = demoActiveOrders.map(order => ({ ...order, adminActive: true }));
+    const active = merchantActiveOrders.map(order => ({ ...order, adminActive: true }));
     const past = dummyPastOrders.map(order => ({ ...order, adminActive: false }));
     const allOrders = [...active, ...past];
     const search = (document.getElementById('adminOrderSearch')?.value || '').trim().toLocaleLowerCase();
@@ -4840,7 +4237,7 @@ function bindAdminOrderManagement() {
         const id = button.dataset.orderSave;
         const selectedStatus = tableBody.querySelector(`[data-order-status="${CSS.escape(id)}"]`)?.value;
         if (!selectedStatus) return;
-        const activeOrder = demoActiveOrders.find(order => order.id === id);
+        const activeOrder = merchantActiveOrders.find(order => order.id === id);
         const pastOrder = dummyPastOrders.find(order => order.id === id);
         if (!activeOrder && !pastOrder) return;
         const activeDelivery = merchantDeliveries.find(delivery =>
@@ -4859,7 +4256,7 @@ function bindAdminOrderManagement() {
                 showToast('A reason is required to cancel an order.');
                 return;
             }
-            const nextActive = demoActiveOrders.filter(order => order.id !== id);
+            const nextActive = merchantActiveOrders.filter(order => order.id !== id);
             const nextPast = [{
                 ...activeOrder,
                 status: selectedStatus,
@@ -4877,10 +4274,10 @@ function bindAdminOrderManagement() {
                 kiryaMerchantActiveOrders: nextActive,
                 kiryaMerchantPastOrders: nextPast
             })) return;
-            demoActiveOrders = nextActive;
+            merchantActiveOrders = nextActive;
             dummyPastOrders = nextPast;
         } else if (activeOrder) {
-            const nextActive = demoActiveOrders.map(order => order.id === id ? {
+            const nextActive = merchantActiveOrders.map(order => order.id === id ? {
                 ...order,
                 status: selectedStatus,
                 statusHistory: [...(order.statusHistory || []), {
@@ -4890,13 +4287,13 @@ function bindAdminOrderManagement() {
                 }]
             } : order);
             if (!saveMerchantCollection('kiryaMerchantActiveOrders', nextActive)) return;
-            demoActiveOrders = nextActive;
+            merchantActiveOrders = nextActive;
         } else if (pastOrder && ['Delivered', 'Cancelled'].includes(selectedStatus)) {
             const nextPast = dummyPastOrders.map(order => order.id === id ? { ...order, status: selectedStatus } : order);
             if (!saveMerchantCollection('kiryaMerchantPastOrders', nextPast)) return;
             dummyPastOrders = nextPast;
         } else if (pastOrder) {
-            const nextActive = [...demoActiveOrders, {
+            const nextActive = [...merchantActiveOrders, {
                 ...pastOrder,
                 status: selectedStatus,
                 received: pastOrder.date || 'Restored by admin',
@@ -4911,7 +4308,7 @@ function bindAdminOrderManagement() {
                 kiryaMerchantActiveOrders: nextActive,
                 kiryaMerchantPastOrders: nextPast
             })) return;
-            demoActiveOrders = nextActive;
+            merchantActiveOrders = nextActive;
             dummyPastOrders = nextPast;
         }
         renderAdminOrders();
@@ -4994,7 +4391,7 @@ function bindAdminDeliveryManagement() {
                     : offer
                 );
             } else if (nextStatus === 'delivered') {
-                const order = demoActiveOrders.find(record => record.id === delivery.order);
+                const order = merchantActiveOrders.find(record => record.id === delivery.order);
                 if (order) {
                     const deliveredOrder = {
                         ...order,
@@ -5008,14 +4405,14 @@ function bindAdminDeliveryManagement() {
                             actor: 'Platform admin'
                         }]
                     };
-                    collections.kiryaMerchantActiveOrders = demoActiveOrders.filter(record => record.id !== order.id);
+                    collections.kiryaMerchantActiveOrders = merchantActiveOrders.filter(record => record.id !== order.id);
                     collections.kiryaMerchantPastOrders = [deliveredOrder, ...dummyPastOrders];
                 }
             }
             if (!saveMerchantCollections(collections)) return;
             if (collections.kiryaMarketplaceOffers) marketplaceOffers = collections.kiryaMarketplaceOffers;
             merchantDeliveries = nextDeliveries;
-            if (collections.kiryaMerchantActiveOrders) demoActiveOrders = collections.kiryaMerchantActiveOrders;
+            if (collections.kiryaMerchantActiveOrders) merchantActiveOrders = collections.kiryaMerchantActiveOrders;
             if (collections.kiryaMerchantPastOrders) dummyPastOrders = collections.kiryaMerchantPastOrders;
             renderAdminDeliveries();
             renderAdminMarketplacePayouts();
@@ -5050,101 +4447,59 @@ function bindAdminDeliveryManagement() {
     renderAdminDeliveries();
 }
 
-function bindAdminVendorManagement() {
-    const form = document.getElementById('adminVendorForm');
-    const tableBody = document.getElementById('adminVendorTableBody');
-    if (!form || !tableBody || form.dataset.bound === 'true') return;
-    form.dataset.bound = 'true';
-
-    form.addEventListener('submit', event => {
-        event.preventDefault();
-        if (!form.reportValidity()) return;
-        const values = Object.fromEntries(new FormData(form).entries());
-        const name = String(values.name).trim();
-        const category = String(values.category).trim();
-        const area = String(values.area).trim();
-        const address = String(values.address).trim();
-        const duplicate = adminVendors.some(vendor =>
-            vendor.id !== editingAdminVendorId && vendor.name.toLocaleLowerCase() === name.toLocaleLowerCase()
-        );
-        if (duplicate) {
-            showToast('A vendor with this business name is already registered.');
-            return;
-        }
-        const existing = adminVendors.find(vendor => vendor.id === editingAdminVendorId);
-        const updatedVendor = {
-            id: existing?.id || `vendor-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-            name,
-            category,
-            phone: String(values.phone).trim(),
-            email: String(values.email).trim(),
-            area,
-            address,
-            status: String(values.status),
-            sample: existing?.sample || false,
-        };
-        const nextVendors = existing
-            ? adminVendors.map(vendor => vendor.id === existing.id ? updatedVendor : vendor)
-            : [...adminVendors, updatedVendor];
-        const oldName = existing?.name;
-        const nextProducts = getAdminVendorProducts().map(product =>
-            oldName && product.vendorName === oldName
-                ? { ...product, vendorName: name }
-                : product
-        );
-        if (oldName && oldName !== name && !saveAdminVendorProducts(nextProducts)) return;
-        if (!saveAdminVendors(nextVendors)) return;
-        resetAdminVendorForm();
+async function refreshAdminVendors() {
+    const status = document.getElementById('adminVendorStatusMessage');
+    const refreshButton = document.getElementById('adminVendorRefresh');
+    if (refreshButton) refreshButton.disabled = true;
+    if (status) status.textContent = 'Loading businesses from the production catalog…';
+    try {
+        const { listAdminMerchantCatalog } = await import('./modules/customer-auth.js');
+        adminVendors = await listAdminMerchantCatalog();
         renderAdminVendors();
-        renderAdminProducts();
-        showToast(existing ? 'Vendor record updated.' : 'Vendor registered.');
-    });
+        if (status) status.textContent = `${adminVendors.length} production business record${adminVendors.length === 1 ? '' : 's'} loaded from Firebase.`;
+    } catch (error) {
+        console.error('Unable to load the production business catalog.', error);
+        adminVendors = [];
+        renderAdminVendors();
+        if (status) status.textContent = error.message || 'The production business catalog could not be loaded.';
+    } finally {
+        if (refreshButton) refreshButton.disabled = false;
+    }
+}
 
-    document.getElementById('adminVendorCancel').addEventListener('click', resetAdminVendorForm);
-    document.getElementById('adminVendorSearch').addEventListener('input', renderAdminVendors);
-    document.getElementById('adminVendorFilter').addEventListener('change', renderAdminVendors);
-    tableBody.addEventListener('click', event => {
-        const button = event.target.closest('button');
-        if (!button) return;
-        const vendorId = button.dataset.vendorEdit || button.dataset.vendorToggle || button.dataset.vendorDelete;
-        const vendor = adminVendors.find(record => record.id === vendorId);
-        if (!vendor) return;
+function renderAdminVendors() {
+    const tableBody = document.getElementById('adminVendorTableBody');
+    const count = document.getElementById('adminVendorCount');
+    if (!tableBody || !count) return;
+    const search = (document.getElementById('adminVendorSearch')?.value || '').trim().toLocaleLowerCase();
+    const statusFilter = document.getElementById('adminVendorFilter')?.value || 'all';
+    const vendors = adminVendors.filter(vendor =>
+        (statusFilter === 'all' || vendor.status === statusFilter) &&
+        `${vendor.name} ${vendor.category} ${vendor.address} ${vendor.town}`.toLocaleLowerCase().includes(search)
+    );
+    count.textContent = `${vendors.length} ${vendors.length === 1 ? 'business' : 'businesses'}`;
+    const navCount = document.querySelector('.admin-nav-item[data-section="merchants"] .admin-nav-badge');
+    if (navCount) navCount.textContent = String(adminVendors.length);
+    tableBody.innerHTML = vendors.length ? vendors.map(vendor => `
+        <tr>
+            <td><strong>${escapeHtml(vendor.name)}</strong><small class="admin-table-area">${escapeHtml(vendor.id)}</small></td>
+            <td>${escapeHtml(vendor.category)}</td>
+            <td>${escapeHtml(vendor.address)}<small class="admin-table-area">${escapeHtml(vendor.town)}</small></td>
+            <td>${vendor.activeMenuItems}</td>
+            <td><span class="status-badge ${vendor.status === 'active' && vendor.orderingEnabled ? 'success' : 'pending'}">${escapeHtml(vendor.status)}</span></td>
+            <td>${vendor.ownerLinked ? 'Merchant linked' : 'Merchant account not linked'}${vendor.orderingOpen ? ' · accepting orders' : ''}</td>
+        </tr>
+    `).join('') : '<tr><td colspan="6" class="empty-state">No production businesses found. Use the server-backed onboarding form to add one.</td></tr>';
+}
 
-        if (button.dataset.vendorEdit) {
-            editingAdminVendorId = vendor.id;
-            document.getElementById('adminVendorName').value = vendor.name;
-            document.getElementById('adminVendorCategory').value = vendor.category;
-            document.getElementById('adminVendorPhone').value = vendor.phone;
-            document.getElementById('adminVendorEmail').value = vendor.email;
-            document.getElementById('adminVendorArea').value = vendor.area;
-            document.getElementById('adminVendorAddress').value = vendor.address;
-            document.getElementById('adminVendorStatus').value = vendor.status;
-            document.getElementById('adminVendorFormTitle').textContent = `Edit ${vendor.name}`;
-            document.getElementById('adminVendorSubmit').textContent = 'Save changes';
-            document.getElementById('adminVendorCancel').hidden = false;
-            document.getElementById('adminVendorName').focus();
-            return;
-        }
-
-        if (button.dataset.vendorToggle) {
-            const status = vendor.status === 'Active' ? 'Inactive' : 'Active';
-            if (!saveAdminVendors(adminVendors.map(record => record.id === vendor.id ? { ...record, status } : record))) return;
-            renderAdminVendors();
-            return;
-        }
-
-        if (button.dataset.vendorDelete && window.confirm(`Delete ${vendor.name} from the vendor register?`)) {
-            const nextProducts = getAdminVendorProducts().map(product =>
-                product.vendorName === vendor.name ? { ...product, active: false } : product
-            );
-            if (!saveAdminVendorProducts(nextProducts)) return;
-            if (!saveAdminVendors(adminVendors.filter(record => record.id !== vendor.id))) return;
-            if (editingAdminVendorId === vendor.id) resetAdminVendorForm();
-            renderAdminVendors();
-            renderAdminProducts();
-        }
-    });
-    renderAdminVendors();
+function bindAdminVendorManagement() {
+    const tableBody = document.getElementById('adminVendorTableBody');
+    if (!tableBody || tableBody.dataset.bound === 'true') return;
+    tableBody.dataset.bound = 'true';
+    document.getElementById('adminVendorSearch')?.addEventListener('input', renderAdminVendors);
+    document.getElementById('adminVendorFilter')?.addEventListener('change', renderAdminVendors);
+    document.getElementById('adminVendorRefresh')?.addEventListener('click', refreshAdminVendors);
+    void refreshAdminVendors();
 }
 
 function setAdminProductFormVisible(visible) {
@@ -5270,10 +4625,6 @@ function bindAdminProductManagement() {
         }
         let source = existing?.source || 'admin';
         let sourceId = existing?.sourceId;
-        if (!existing && vendorName === 'Al Reef Restaurant') {
-            source = 'merchant-menu';
-            sourceId = Math.max(0, ...merchantMenuItems.map(item => Number(item.id) || 0)) + 1;
-        }
         const product = {
             id: existing?.id || `${source}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
             vendorName,
@@ -5493,7 +4844,7 @@ function saveAdminUsers(users) {
         user.sourceCustomerId !== undefined && !retainedCustomerIds.has(String(user.sourceCustomerId))
     );
     for (const user of removedCustomers) {
-        const hasOrders = [...demoActiveOrders, ...dummyPastOrders].some(order =>
+        const hasOrders = [...merchantActiveOrders, ...dummyPastOrders].some(order =>
             String(order.customerId) === String(user.sourceCustomerId) ||
             (user.phone && merchantPhoneKey(order.phone || '') === merchantPhoneKey(user.phone))
         );
@@ -6039,7 +5390,7 @@ function renderAdminNav() {
     nav.innerHTML = adminNavConfig.map(({ section, label, icon, count }) => `
         <button class="admin-nav-item ${section === activeSection ? 'active' : ''}" data-section="${section}" type="button">
             <span class="admin-nav-label"><span class="admin-nav-icon">${icon}</span>${label}</span>
-            <span class="admin-nav-badge">${count()}</span>
+            ${count() === null ? '' : `<span class="admin-nav-badge">${count()}</span>`}
         </button>
     `).join('');
 
@@ -6067,45 +5418,9 @@ function bindAdminSectionNavigation() {
                 if (backdrop) backdrop.classList.remove('active');
                 document.getElementById('adminMobileNavToggle')?.setAttribute('aria-expanded', 'false');
             }
-            if (sectionName === 'overview') {
-                renderAdminTable();
-                renderAdminUsers();
-            }
-            if (sectionName === 'users') {
-                bindAdminUserManagement();
-                renderAdminUsers();
-            }
-            if (sectionName === 'riders') {
-                bindAdminRiderManagement();
-                renderAdminRiderReview();
-            }
-            if (sectionName === 'approvals') renderAdminMarketplaceAudit();
             if (sectionName === 'merchants') {
                 bindAdminVendorManagement();
                 renderAdminVendors();
-            }
-            if (sectionName === 'products') {
-                bindAdminProductManagement();
-                renderAdminProducts();
-            }
-            if (sectionName === 'orders') {
-                bindAdminOrderManagement();
-                renderAdminOrders();
-            }
-            if (sectionName === 'deliveries') {
-                bindAdminDeliveryManagement();
-                renderAdminDeliveries();
-            }
-            if (sectionName === 'deliveryLocations') bindAdminDeliveryLocationManagement();
-            if (sectionName === 'payouts') {
-                bindAdminPayoutFilters();
-                renderAdminMarketplacePayouts();
-            }
-            if (sectionName === 'settings') bindAdminSettingsManagement();
-            if (sectionName === 'approvals') {
-                initAdminMarketplaceMap();
-                renderAdminMarketplaceMap();
-                setTimeout(() => adminMarketplaceMap?.invalidateSize(), 100);
             }
         });
     });
@@ -6247,42 +5562,9 @@ let customerTrackingMaps = new Map();
 let liveRiderMapRefreshTimer = null;
 const riderLocationStorageKey = 'kiryaRiderLiveLocations';
 const riderLocationMaxAgeMs = 120000;
-let riderLocationIsDemo = false;
-let riderDemoRegion = (() => {
-    try {
-        const saved = localStorage.getItem('kiryaRiderDemoRegion');
-        return ['live', 'kampala', 'wakiso', 'entebbe', 'jinja', 'mbarara', 'gulu', 'mbale', 'fort portal', 'masaka', 'lira'].includes(saved) ? saved : 'live';
-    } catch (error) {
-        return 'live';
-    }
-})();
 let customerTrackingOrders = [];
 
-const riderPartnerFallback = [
-    { id: 1, name: 'James M.', phone: '+256 700 111222', email: 'james@example.com', vehicle: 'Motorcycle', area: 'Ntinda, Kampala', status: 'active', availability: 'off-duty', verificationStatus: 'verified', sampleCoordinates: { latitude: 0.3578, longitude: 32.6131 } },
-    { id: 2, name: 'Grace N.', phone: '+256 780 333444', email: 'grace@example.com', vehicle: 'Motorcycle', area: 'Bugolobi, Kampala', status: 'active', availability: 'off-duty', verificationStatus: 'verified', sampleCoordinates: { latitude: 0.3080, longitude: 32.6240 } },
-    ...ugandaRegionalRiders
-];
-const ugandaDemoAreaCenters = {
-    kampala: { latitude: 0.3476, longitude: 32.5825 },
-    wakiso: { latitude: 0.3476, longitude: 32.5825 },
-    entebbe: { latitude: 0.0515, longitude: 32.4634 },
-    jinja: { latitude: 0.4247, longitude: 33.2042 },
-    mbarara: { latitude: -0.6077, longitude: 30.6540 },
-    gulu: { latitude: 2.7742, longitude: 32.2995 },
-    mbale: { latitude: 1.0780, longitude: 34.1805 },
-    'fort portal': { latitude: 0.6705, longitude: 30.2745 },
-    masaka: { latitude: -0.3333, longitude: 31.7336 },
-    lira: { latitude: 2.2494, longitude: 32.8994 }
-};
-
-function getRiderDemoPosition(partner) {
-    if (riderDemoRegion !== 'live' && ugandaDemoAreaCenters[riderDemoRegion]) return ugandaDemoAreaCenters[riderDemoRegion];
-    if (partner?.sampleCoordinates) return partner.sampleCoordinates;
-    const area = String(partner?.area || '').toLowerCase();
-    const match = Object.entries(ugandaDemoAreaCenters).find(([name]) => area.includes(name));
-    return match?.[1] || ugandaDemoAreaCenters.kampala;
-}
+const riderPartnerFallback = [];
 const riderActiveStatuses = ['accepted', 'assigned', 'picked-up', 'in-transit'];
 
 function readRiderCollection(key, fallback = []) {
@@ -6480,16 +5762,17 @@ function distanceBetweenCoordinates(first, second) {
 
 function getRiderMarketplacePosition() {
     const liveMarkerLocation = riderLocationMarker?.getLatLng();
-    if (liveMarkerLocation) return { position: liveMarkerLocation, source: riderLocationIsDemo ? 'demo area' : 'live GPS' };
+    if (liveMarkerLocation) return { position: liveMarkerLocation, source: 'live GPS' };
     const partner = riderCurrentPartner();
     const storedLocation = partner && getFreshRiderLocation(readLiveRiderLocations() || [], partner.id);
-    if (storedLocation) return { position: { lat: storedLocation.latitude, lng: storedLocation.longitude }, source: storedLocation.demoSample ? 'demo area' : 'live GPS' };
-    const sample = getRiderDemoPosition(partner);
-    return { position: { lat: sample.latitude, lng: sample.longitude }, source: 'sample area' };
+    if (storedLocation) return { position: { lat: storedLocation.latitude, lng: storedLocation.longitude }, source: 'live GPS' };
+    return null;
 }
 
 function getOfferDistanceFromRider(offer) {
-    const { position, source } = getRiderMarketplacePosition();
+    const riderPosition = getRiderMarketplacePosition();
+    if (!riderPosition) return { distanceKm: null, source: 'GPS unavailable' };
+    const { position, source } = riderPosition;
     const pickup = { lat: offer.pickupCoordinates.latitude, lng: offer.pickupCoordinates.longitude };
     return {
         distanceKm: distanceBetweenCoordinates(position, pickup) / 1000,
@@ -6533,13 +5816,13 @@ function marketplaceOfferPopup(offer) {
     return `<article class="marketplace-offer-popup">
       <span class="marketplace-offer-category">${escapeMerchantText(offer.category || 'Delivery')}</span>
     <h3>${escapeMerchantText(offer.orderNumber || `MAP-${offer.id}`)} · ${escapeMerchantText(offer.title)}</h3>
-    <p>${escapeMerchantText(offer.customerName || 'Sample customer')} · ${escapeMerchantText(offer.dropoffArea)}</p>
+    <p>${escapeMerchantText(offer.customerName || 'Customer')} · ${escapeMerchantText(offer.dropoffArea)}</p>
       <p>${escapeMerchantText(offer.description)}</p>
       <strong class="marketplace-commission">Rider commission · ${formatMerchantCurrency(offer.commissionAmount)}</strong>
       <dl><div><dt>Pickup</dt><dd>${escapeMerchantText(offer.pickupAddress)}</dd></div>
         <div><dt>Drop-off area</dt><dd>${escapeMerchantText(offer.dropoffArea)}</dd></div>
         <div><dt>Pickup to drop-off</dt><dd>~${Number(offer.pickupToDropoffKm).toFixed(1)} km route estimate</dd></div>
-        <div><dt>Pickup from you</dt><dd>${riderDistance.distanceKm.toFixed(1)} km · ${escapeMerchantText(riderDistance.source)} straight-line estimate</dd></div></dl>
+        <div><dt>Pickup from you</dt><dd>${riderDistance.distanceKm === null ? escapeMerchantText(riderDistance.source) : `${riderDistance.distanceKm.toFixed(1)} km · ${escapeMerchantText(riderDistance.source)} straight-line estimate`}</dd></div></dl>
       <button type="button" data-marketplace-request="${offer.id}" ${isRequestable ? '' : 'disabled'}>${isRequestable ? 'Request this pickup' : 'Go online to request'}</button>
       <small>Admin approval is required before the vendor receives a confirmed rider assignment.</small>
     </article>`;
@@ -6663,53 +5946,41 @@ function renderAdminMarketplaceMap() {
     const visibleKeys = new Set();
     const riderLocations = readLiveRiderLocations() || [];
     const status = document.getElementById('adminMapDataStatus');
-    const samplePositions = [
-        { latitude: 0.3476, longitude: 32.5825 },
-        { latitude: 0.3536, longitude: 32.5915 },
-        { latitude: 0.3415, longitude: 32.5740 }
-    ];
     const vehicleMatches = (vehicle, selected) => selected === 'all' ||
         (selected === 'car' ? /car|van|auto/i.test(vehicle) :
             selected === 'walking' ? /walk|foot/i.test(vehicle) : /bike|motorcycle|bicycle|cycle/i.test(vehicle));
     const riderSearchMatches = rider => !filters.area || `${rider.name} ${rider.area}`.toLowerCase().includes(filters.area);
     const partners = (merchantPartners || []).filter(partner => partner.status === 'active');
-    const riderRows = filters.showRiders ? partners.map((partner, index) => {
+    const riderRows = filters.showRiders ? partners.flatMap(partner => {
         const savedLocation = riderLocations.find(record => String(record.partnerId) === String(partner.id));
         const freshLocation = partner.availability === 'available' ? getFreshRiderLocation(riderLocations, partner.id) : null;
         const staleLocation = savedLocation && Date.now() - Date.parse(savedLocation.updatedAt) > riderLocationMaxAgeMs
             ? savedLocation
             : null;
         const location = freshLocation || staleLocation;
-        const sample = partner.sampleCoordinates || samplePositions[index % samplePositions.length];
+        if (!location) return [];
         return {
             id: `partner-${partner.id}`,
             name: partner.name,
             vehicle: partner.vehicle,
             availability: riderIsVerified(partner) ? partner.availability || 'available' : 'off-duty',
             verificationStatus: partner.verificationStatus || 'pending',
-            latitude: location?.latitude ?? sample.latitude,
-            longitude: location?.longitude ?? sample.longitude,
+            latitude: location.latitude,
+            longitude: location.longitude,
             area: partner.area || '',
-            live: Boolean(freshLocation && !freshLocation.demoSample),
-            demo: Boolean(freshLocation?.demoSample),
+            live: Boolean(freshLocation),
             stale: Boolean(staleLocation),
             updatedAt: location?.updatedAt
         };
     }).filter(rider => vehicleMatches(rider.vehicle, filters.vehicle) && riderSearchMatches(rider)) : [];
-    if (filters.showRiders) {
-        riderRows.push(...adminMapDemoRiders.filter(rider =>
-            vehicleMatches(rider.vehicle, filters.vehicle) && riderSearchMatches(rider)
-        ));
-    }
     riderRows.forEach(rider => {
         const key = `rider:${rider.id}`;
         visibleKeys.add(key);
         const locationLabel = rider.live
             ? `Live GPS · ${formatLocationAge(rider.updatedAt)}`
-            : rider.demo ? `Demo location · ${formatLocationAge(rider.updatedAt)}`
-                : rider.stale ? `STALE GPS · last update ${formatLocationAge(rider.updatedAt)}` : 'Sample position · not live';
+            : `STALE GPS · last update ${formatLocationAge(rider.updatedAt)}`;
         upsertAdminMarketplaceMarker(key, [rider.latitude, rider.longitude], adminRiderMapIcon(rider.vehicle, rider.stale),
-            `<strong>${escapeMerchantText(rider.name)}</strong><br>${escapeMerchantText(rider.vehicle)} rider · ${escapeMerchantText(rider.availability)}<br>Verification: ${escapeMerchantText(rider.verificationStatus || 'verified demo')}<br>${escapeMerchantText(rider.area || 'Kampala')}<br>${escapeMerchantText(locationLabel)}`);
+            `<strong>${escapeMerchantText(rider.name)}</strong><br>${escapeMerchantText(rider.vehicle)} rider · ${escapeMerchantText(rider.availability)}<br>Verification: ${escapeMerchantText(rider.verificationStatus)}<br>${escapeMerchantText(rider.area || '')}<br>${escapeMerchantText(locationLabel)}`);
     });
 
     const visibleOffers = marketplaceOffers.filter(offer =>
@@ -7456,10 +6727,9 @@ function updateRiderPickupRoute(location) {
 }
 
 function updateRiderMapLocation(location) {
-    riderLocationIsDemo = Boolean(location?.demoSample);
     const locationText = document.getElementById('riderStepLocation');
     if (locationText) locationText.textContent = location
-        ? `${location.demoSample ? 'DEMO LOCATION' : 'GPS'} · ${location.latitude.toFixed(6)}, ${location.longitude.toFixed(6)}`
+        ? `GPS · ${location.latitude.toFixed(6)}, ${location.longitude.toFixed(6)}`
         : isRiderOnline ? 'Waiting for your live GPS location…' : 'Go online to share your live GPS location.';
     if (!location) {
         if (riderMarkerAnimationFrame !== null) {
@@ -7468,10 +6738,6 @@ function updateRiderMapLocation(location) {
         }
         riderLocationMarker?.remove();
         riderLocationMarker = null;
-        if (riderMap && !isRiderOnline) {
-            const samplePosition = getRiderDemoPosition(riderCurrentPartner());
-            riderMap.setView([samplePosition.latitude, samplePosition.longitude], 12);
-        }
         updateRiderPickupRoute(null);
         return;
     }
@@ -7480,7 +6746,7 @@ function updateRiderMapLocation(location) {
     if (!riderLocationMarker) {
         riderLocationMarker = L.marker(position, { icon: liveRiderMarkerIcon() })
             .addTo(riderMap)
-            .bindPopup(`${escapeMerchantText(location.name)} · ${location.demoSample ? 'demo map position' : 'your live location'}`);
+            .bindPopup(`${escapeMerchantText(location.name)} · your live location`);
         riderMap.setView(position, 16);
     } else {
         if (riderMarkerAnimationFrame !== null) cancelAnimationFrame(riderMarkerAnimationFrame);
@@ -7506,7 +6772,7 @@ function updateRiderMapLocation(location) {
 function updateMerchantRiderTrackingMap(locations) {
     if (!merchantRiderTrackingMap) return;
     const orderId = document.getElementById('merchantDeliveryOrder')?.value;
-    const selectedOrder = demoActiveOrders.find(order => order.id === orderId);
+    const selectedOrder = merchantActiveOrders.find(order => order.id === orderId);
     const deliveryAddress = document.getElementById('merchantDeliveryAddress')?.value.trim() ||
         (selectedOrder ? merchantOrderDeliveryAddress(selectedOrder) : '');
     const editingDeliveryId = Number(document.getElementById('merchantDeliveryId')?.value) || null;
@@ -7555,7 +6821,7 @@ function updateMerchantRiderTrackingMap(locations) {
 function selectMerchantRiderFromMap(partnerId) {
     const partner = merchantPartners.find(record => record.id === partnerId);
     const orderId = document.getElementById('merchantDeliveryOrder').value;
-    const order = demoActiveOrders.find(record => record.id === orderId);
+    const order = merchantActiveOrders.find(record => record.id === orderId);
     const editingDeliveryId = Number(document.getElementById('merchantDeliveryId').value) || null;
     if (!order) {
         document.getElementById('merchantDeliveryOrder').focus();
@@ -7664,27 +6930,6 @@ function stopRiderLocationTracking(partnerId) {
 function startRiderLocationTracking(partner) {
     if (riderLocationWatchId !== null || !partner) return;
     const status = document.getElementById('riderLocationStatus');
-    if (riderDemoRegion !== 'live') {
-        const position = getRiderDemoPosition(partner);
-        const location = {
-            partnerId: partner.id,
-            name: partner.name,
-            latitude: position.latitude,
-            longitude: position.longitude,
-            updatedAt: new Date().toISOString(),
-            demoSample: true
-        };
-        const locations = readLiveRiderLocations();
-        if (!locations) return;
-        if (!writeLiveRiderLocations([
-            ...locations.filter(record => String(record.partnerId) !== String(partner.id)),
-            location
-        ])) return;
-        if (status) status.textContent = `Demo position enabled · ${partner.area || 'Uganda'} · device GPS is not shared.`;
-        ensureLiveRiderMapRefresh();
-        refreshLiveRiderMaps();
-        return;
-    }
     if (!navigator.geolocation || !window.isSecureContext) {
         if (status) status.textContent = 'Live GPS requires location permission and a secure (HTTPS) connection.';
         showToast('Live rider tracking requires GPS permission and HTTPS.');
@@ -7736,7 +6981,7 @@ function readRiderDeliveries() {
 }
 
 function readRiderActiveOrders() {
-    return readRiderCollection('kiryaMerchantActiveOrders', demoActiveOrders);
+    return readRiderCollection('kiryaMerchantActiveOrders', merchantActiveOrders);
 }
 
 function readRiderPastOrders() {
@@ -7763,7 +7008,7 @@ function setRiderAvailability(isAvailable, forceOffline = false) {
         showToast(`Only an active${isRiderVerificationRequired() ? ', verified' : ''} rider partner can go online.`);
         return false;
     }
-    if (isAvailable && riderDemoRegion === 'live' && (!navigator.geolocation || !window.isSecureContext)) {
+    if (isAvailable && (!navigator.geolocation || !window.isSecureContext)) {
         showToast('Going online requires GPS support, location permission, and an HTTPS connection.');
         return false;
     }
@@ -7822,7 +7067,7 @@ function renderRiderAvailability() {
 function refreshMerchantAfterRiderWrite({ partners, deliveries, activeOrders, pastOrders } = {}) {
     if (partners) merchantPartners = partners;
     if (deliveries) merchantDeliveries = deliveries;
-    if (activeOrders) demoActiveOrders = activeOrders;
+    if (activeOrders) merchantActiveOrders = activeOrders;
     if (pastOrders) dummyPastOrders = pastOrders;
     if (partners || deliveries) {
         renderMerchantPartners();
@@ -7895,27 +7140,6 @@ function initializeRiderWorkspace() {
     if (!riderWorkspaceInitialized) {
         riderWorkspaceInitialized = true;
         renderRiderPartnerOptions();
-        const demoRegionSelect = document.getElementById('riderDemoRegionSelect');
-        if (demoRegionSelect) {
-            demoRegionSelect.value = riderDemoRegion;
-            demoRegionSelect.addEventListener('change', event => {
-                if (isRiderOnline) {
-                    event.target.value = riderDemoRegion;
-                    showToast('Go offline before changing between device GPS and demo map regions.');
-                    return;
-                }
-                riderDemoRegion = event.target.value;
-                try {
-                    localStorage.setItem('kiryaRiderDemoRegion', riderDemoRegion);
-                } catch (error) {
-                    console.error('Unable to save the selected demo region.', error);
-                }
-                const position = getRiderDemoPosition(riderCurrentPartner());
-                riderMap?.setView([position.latitude, position.longitude], 12);
-                renderMarketplaceMapOffers();
-                showToast(riderDemoRegion === 'live' ? 'Device GPS mode selected.' : `Demo map region set to ${riderDemoRegion}.`);
-            });
-        }
         document.querySelector('.rider-bottom-nav')?.addEventListener('click', event => {
             const button = event.target.closest('[data-rider-tab]');
             if (button) setRiderTab(button.dataset.riderTab);
@@ -8323,8 +7547,7 @@ function initRiderMap() {
     });
     const satelliteLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { attribution: 'Tiles &copy; Esri', maxZoom: 19 });
 
-    const riderDemoPosition = getRiderDemoPosition(riderCurrentPartner());
-    riderMap = L.map('riderMap', { zoomControl: false, layers: [streetLayer] }).setView([riderDemoPosition.latitude, riderDemoPosition.longitude], 12);
+    riderMap = L.map('riderMap', { zoomControl: false, layers: [streetLayer] }).setView([0, 0], 2);
 
     const baseMaps = {
         "Street View": streetLayer,
@@ -8544,13 +7767,7 @@ const merchantMenuScreen = document.getElementById('merchantMenuScreen');
 const merchantAddMenuBtn = document.getElementById('merchantAddMenuBtn');
 const merchantEditItemScreen = document.getElementById('merchantEditItemScreen');
 
-let merchantMenuItems = [
-    { id: 1, name: "Double Cheese Burger", price: 25000, category: "Burgers", img: "🍔", image: "assets/merchant-burger.jpg", description: "Two grilled beef patties with melted cheese and house sauce.", ingredients: "Beef, cheddar, brioche bun, lettuce, tomato, house sauce", active: true },
-    { id: 2, name: "Spicy Chicken Wings", price: 30000, category: "Chicken", img: "🍗", image: "assets/merchant-wings.jpg", description: "Crispy wings tossed in a gently spiced glaze.", ingredients: "Chicken wings, chili, garlic, honey, sesame", active: true },
-    { id: 3, name: "Fresh Orange Juice", price: 8000, category: "Drinks", img: "🥤", image: "assets/merchant-drink.jpg", description: "Freshly squeezed orange juice, served chilled.", ingredients: "Fresh oranges", active: true },
-    { id: 4, name: "French Fries", price: 15000, category: "Sides", img: "🍟", image: "assets/merchant-fries.jpg", description: "Golden fries with a light seasoning.", ingredients: "Potatoes, vegetable oil, sea salt", active: false },
-    { id: 5, name: "Chicken Pizza", price: 35000, category: "Pizza", img: "🍕", image: "assets/merchant-pizza.jpg", description: "Stone-baked pizza topped with chicken and fresh herbs.", ingredients: "Chicken, mozzarella, tomato, red onion, herbs", active: true }
-];
+let merchantMenuItems = [];
 
 merchantMenuItems = loadMerchantCollection('kiryaMerchantMenu', merchantMenuItems, item =>
     item && Number.isInteger(item.id) && typeof item.name === 'string' &&
@@ -8741,33 +7958,6 @@ function renderMerchantMenuItems() {
     });
 }
 
-function renderMerchantDemoVendors() {
-    const list = document.getElementById('merchantDemoVendorList');
-    if (!list) return;
-    const vendors = ugandaMbaleDemoVendors.filter(vendor =>
-        adminVendors.find(record => record.name === vendor.name)?.status === 'Active'
-    );
-    list.innerHTML = vendors.map(vendor => `
-        <article class="merchant-demo-vendor">
-            <div class="merchant-demo-vendor-heading">
-                <strong>${escapeMerchantText(vendor.name)}</strong>
-                <span>${escapeMerchantText(vendor.category)} · ${escapeMerchantText(vendor.address)}</span>
-            </div>
-            <div class="merchant-demo-products">
-                ${getAdminVendorProducts().filter(product => product.vendorName === vendor.name && product.active).map(product => `
-                    <div class="merchant-demo-product">
-                        ${getProductPhotoSource(product.image)
-                            ? `<img class="merchant-demo-product-icon" src="${escapeMerchantText(getProductPhotoSource(product.image))}" alt="" loading="lazy">`
-                            : `<span class="merchant-demo-product-icon" aria-hidden="true">${escapeMerchantText(product.image || '🍽')}</span>`}
-                        <div><strong>${escapeMerchantText(product.name)}</strong><small>${escapeMerchantText(product.category)} · ${escapeMerchantText(product.description)}</small></div>
-                        <b>${formatMerchantCurrency(product.price)}</b>
-                    </div>
-                `).join('') || '<p class="merchant-marketplace-empty">No products currently available.</p>'}
-            </div>
-        </article>
-    `).join('');
-}
-
 function openEditItemScreen(itemId) {
     const titleEl = document.getElementById('editItemTitle');
     const nameInput = document.getElementById('editItemName');
@@ -8854,7 +8044,6 @@ function openMerchantMenu() {
     setMerchantNavView('menu');
     merchantMenuScreen.classList.add('active');
     renderMerchantMenuItems();
-    renderMerchantDemoVendors();
 }
 
 function openMerchantNewItem() {
@@ -8940,17 +8129,7 @@ const merchantStoreToggleBtn = document.getElementById('merchantStoreToggleBtn')
 const merchantStoreStatusIndicator = document.getElementById('merchantStoreStatusIndicator');
 const merchantKioskScreen = document.getElementById('merchantKioskScreen');
 const merchantKioskCartJump = document.getElementById('merchantKioskCartJump');
-function loadMerchantStoreStatus() {
-    try {
-        return localStorage.getItem('kiryaMerchantStoreOpen') !== 'false';
-    } catch (error) {
-        console.error('Unable to load merchant store status.', error);
-        showToast('Could not load the saved store status.');
-        return true;
-    }
-}
-
-let merchantStoreIsOpen = loadMerchantStoreStatus();
+let merchantStoreIsOpen = false;
 
 function loadMerchantPickupAddress() {
     try {
@@ -8967,7 +8146,7 @@ function loadMerchantPickupAddress() {
 }
 
 function loadMerchantProfile() {
-    const fallback = { name: 'Al Reef Restaurant', category: 'Restaurant', phone: '', serviceAreas: [] };
+    const fallback = { name: '', category: '', phone: '', serviceAreas: [] };
     try {
         const saved = localStorage.getItem('kiryaMerchantProfile');
         if (saved === null) return fallback;
@@ -9281,48 +8460,21 @@ document.addEventListener('keydown', event => {
     }
 });
 
-const merchantOrderSamples = [
-    { id: '#8909', customer: 'Joel M. (sample)', customerId: 12, phone: '+256 700 030112', items: '1x Spicy Chicken Wings, 1x Fresh Orange Juice', total: 'UGX 38,000', received: '11:02 AM', status: 'new', demoSample: true, area: 'Ntinda, Kampala' },
-    { id: '#8908', customer: 'Esther A. (sample)', customerId: 13, phone: '+256 700 030113', items: '1x Chicken Pizza, 1x French Fries', total: 'UGX 50,000', received: '11:08 AM', status: 'preparing', demoSample: true, area: 'Kisaasi, Kampala' },
-    { id: '#8907', customer: 'Brian T. (sample)', customerId: 14, phone: '+256 700 030114', items: '2x Double Cheese Burger', total: 'UGX 50,000', received: '11:14 AM', status: 'ready', demoSample: true, area: 'Ntinda, Kampala' },
-    { id: '#8906', customer: 'Lydia K. (sample)', customerId: 15, phone: '+256 700 030115', items: '1x Spicy Chicken Wings, 2x Fresh Orange Juice', total: 'UGX 46,000', received: '11:19 AM', status: 'new', demoSample: true, area: 'Bukoto, Kampala' }
-];
-
-let demoActiveOrders = loadMerchantCollection('kiryaMerchantActiveOrders', [
-    { id: '#8912', customer: 'Sarah N.', items: '2x Chicken Biryani, 1x Mango Juice', total: 'UGX 42,000', received: '10:42 AM', status: 'new' },
-    { id: '#8911', customer: 'Daniel K.', items: '1x Family Pizza, 2x Soda', total: 'UGX 68,000', received: '10:35 AM', status: 'preparing' },
-    { id: '#8910', customer: 'Amina S.', items: '1x Grilled Chicken, 1x Fries', total: 'UGX 51,000', received: '10:28 AM', status: 'ready' }
-], order =>
+let merchantActiveOrders = loadMerchantCollection('kiryaMerchantActiveOrders', [], order =>
     order && typeof order.id === 'string' && typeof order.customer === 'string' &&
     typeof order.items === 'string' && typeof order.total === 'string' &&
     /\d/.test(order.total) && typeof order.received === 'string' &&
     ['new', 'preparing', 'ready'].includes(order.status)
 );
-const savedMerchantOrders = demoActiveOrders;
-demoActiveOrders = mergeDemoRecords(demoActiveOrders, merchantOrderSamples);
-if (demoActiveOrders.length !== savedMerchantOrders.length) saveMerchantCollection('kiryaMerchantActiveOrders', demoActiveOrders);
 
-let merchantCustomers = [
-    { id: 1, name: 'Sarah N.', phone: '+256 772 123456', email: 'sarah@example.com', address: 'Kololo, Kampala', orders: 12, lastOrderAt: new Date(Date.now() - 1 * 86400000).toISOString() },
-    { id: 2, name: 'Daniel K.', phone: '+256 701 234567', email: 'daniel@example.com', address: 'Ntinda, Kampala', orders: 8, lastOrderAt: new Date(Date.now() - 4 * 86400000).toISOString() },
-    { id: 3, name: 'Amina S.', phone: '+256 783 345678', email: 'amina@example.com', address: 'Bugolobi, Kampala', orders: 5, lastOrderAt: new Date(Date.now() - 2 * 86400000).toISOString() },
-    { id: 12, name: 'Joel M. (sample)', phone: '+256 700 030112', email: 'joel.demo@example.test', address: 'Ntinda, Kampala', orders: 1, lastOrderAt: new Date().toISOString(), demoSample: true },
-    { id: 13, name: 'Esther A. (sample)', phone: '+256 700 030113', email: 'esther.demo@example.test', address: 'Kisaasi, Kampala', orders: 2, lastOrderAt: new Date().toISOString(), demoSample: true },
-    { id: 14, name: 'Brian T. (sample)', phone: '+256 700 030114', email: 'brian.demo@example.test', address: 'Ntinda, Kampala', orders: 3, lastOrderAt: new Date().toISOString(), demoSample: true },
-    { id: 15, name: 'Lydia K. (sample)', phone: '+256 700 030115', email: 'lydia.demo@example.test', address: 'Bukoto, Kampala', orders: 1, lastOrderAt: new Date().toISOString(), demoSample: true },
-    ...ugandaRegionalCustomers
-];
-
-const savedMerchantCustomers = loadMerchantCollection('kiryaMerchantCustomers', merchantCustomers, customer =>
+let merchantCustomers = loadMerchantCollection('kiryaMerchantCustomers', [], customer =>
     customer && Number.isInteger(customer.id) && typeof customer.name === 'string' &&
     typeof customer.phone === 'string' && typeof customer.email === 'string' &&
     typeof customer.address === 'string' && Number.isInteger(customer.orders) && customer.orders >= 0
 );
-merchantCustomers = mergeDemoRecords(savedMerchantCustomers, merchantCustomers);
-if (merchantCustomers.length !== savedMerchantCustomers.length) saveMerchantCollection('kiryaMerchantCustomers', merchantCustomers);
 
 let merchantNeedsOrderMigration = false;
-demoActiveOrders = demoActiveOrders.map(order => {
+merchantActiveOrders = merchantActiveOrders.map(order => {
     const customer = merchantCustomers.find(record =>
         record.id === order.customerId ||
         (order.phone && merchantPhoneKey(record.phone) === merchantPhoneKey(order.phone)) ||
@@ -9350,33 +8502,22 @@ demoActiveOrders = demoActiveOrders.map(order => {
             }]
     };
 });
-if (merchantNeedsOrderMigration) saveMerchantCollection('kiryaMerchantActiveOrders', demoActiveOrders);
+if (merchantNeedsOrderMigration) saveMerchantCollection('kiryaMerchantActiveOrders', merchantActiveOrders);
 
-let merchantPartners = [
-    { id: 1, name: 'James M.', phone: '+256 700 111222', email: 'james@example.com', vehicle: 'Motorcycle', area: 'Ntinda, Kampala', status: 'active', verificationStatus: 'verified', sample: true },
-    { id: 2, name: 'Grace N.', phone: '+256 780 333444', email: 'grace@example.com', vehicle: 'Motorcycle', area: 'Bugolobi, Kampala', status: 'active', verificationStatus: 'verified', sample: true },
-    ...ugandaRegionalRiders
-];
-
-const savedMerchantPartners = loadMerchantCollection('kiryaMerchantPartners', merchantPartners, partner =>
+let merchantPartners = loadMerchantCollection('kiryaMerchantPartners', [], partner =>
     partner && Number.isInteger(partner.id) && typeof partner.name === 'string' &&
     typeof partner.phone === 'string' && typeof partner.email === 'string' &&
     typeof partner.vehicle === 'string' && typeof partner.area === 'string' &&
     ['active', 'inactive'].includes(partner.status)
-);
-merchantPartners = mergeDemoRecords(savedMerchantPartners, merchantPartners).map(partner => ({
+).map(partner => ({
     ...partner,
-    availability: ['available', 'off-duty'].includes(partner.availability) ? partner.availability : 'available',
-    verificationStatus: ['verified', 'pending', 'rejected'].includes(partner.verificationStatus) ? partner.verificationStatus : 'verified',
+    availability: ['available', 'off-duty'].includes(partner.availability) ? partner.availability : 'off-duty',
+    verificationStatus: ['verified', 'pending', 'rejected'].includes(partner.verificationStatus) ? partner.verificationStatus : 'pending',
     adminAudit: Array.isArray(partner.adminAudit) ? partner.adminAudit : []
 }));
-if (merchantPartners.length !== savedMerchantPartners.length) saveMerchantCollection('kiryaMerchantPartners', merchantPartners);
 bindAdminDashboard();
 
-let merchantDeliveries = [
-    { id: 1, order: '#8911', customer: 'Daniel K.', address: 'Ntinda, Kampala', driver: 'James M.', phone: '+256 700 111222', status: 'in-transit' },
-    { id: 2, order: '#8910', customer: 'Amina S.', address: 'Bugolobi, Kampala', driver: 'Grace N.', phone: '+256 780 333444', status: 'assigned' }
-];
+let merchantDeliveries = [];
 
 const merchantDeliveryStatusLabels = {
     offered: 'Offered',
@@ -9399,7 +8540,7 @@ merchantDeliveries = loadMerchantCollection('kiryaMerchantDeliveries', merchantD
 ).map(delivery => {
     const now = new Date().toISOString();
     const partner = merchantPartners.find(record => merchantPhoneKey(record.phone) === merchantPhoneKey(delivery.phone));
-    const order = demoActiveOrders.find(record => record.id === delivery.order);
+    const order = merchantActiveOrders.find(record => record.id === delivery.order);
     const customer = order && merchantCustomers.find(record =>
         record.id === order.customerId ||
         (order.phone && merchantPhoneKey(record.phone) === merchantPhoneKey(order.phone)) ||
@@ -9506,7 +8647,7 @@ document.getElementById('merchantPickupAddressSave').addEventListener('click', (
     }
     const now = new Date().toISOString();
     const profile = { name, category, phone, address, location, serviceAreas: selectedServiceAreas };
-    const nextOrders = demoActiveOrders.map(order => ({
+    const nextOrders = merchantActiveOrders.map(order => ({
         ...order,
         pickupAddress: order.fulfillment === 'delivery' ? address : order.pickupAddress
     }));
@@ -9518,7 +8659,7 @@ document.getElementById('merchantPickupAddressSave').addEventListener('click', (
     })) return;
     merchantProfile = profile;
     merchantPickupAddress = address;
-    demoActiveOrders = nextOrders;
+    merchantActiveOrders = nextOrders;
     updateMerchantPickupMarkers();
     updateRiderPickupDestination();
     updateRiderPickupRoute(riderLocationMarker?.getLatLng() || null);
@@ -9631,11 +8772,11 @@ function recordMerchantDeliveryStatus(delivery, status, actor = 'Merchant staff'
         : record
     );
     const order = status === 'delivered'
-        ? demoActiveOrders.find(record => record.id === delivery.order)
+        ? merchantActiveOrders.find(record => record.id === delivery.order)
         : null;
     const nextActiveOrders = order
-        ? demoActiveOrders.filter(record => record.id !== order.id)
-        : demoActiveOrders;
+        ? merchantActiveOrders.filter(record => record.id !== order.id)
+        : merchantActiveOrders;
     const nextPastOrders = order
         ? [{
             ...order,
@@ -9661,7 +8802,7 @@ function recordMerchantDeliveryStatus(delivery, status, actor = 'Merchant staff'
     merchantDeliveries = nextDeliveries;
     notifiedOverdueDeliveries.delete(delivery.id);
     if (order) {
-        demoActiveOrders = nextActiveOrders;
+        merchantActiveOrders = nextActiveOrders;
         dummyPastOrders = nextPastOrders;
     }
     renderMerchantActiveOrders();
@@ -9683,7 +8824,7 @@ function renderMerchantCustomers() {
         `${customer.name} ${customer.phone} ${customer.email} ${customer.address}`.toLowerCase().includes(search)
     ).map(customer => {
         const phone = merchantPhoneKey(customer.phone);
-        const orders = [...demoActiveOrders, ...dummyPastOrders].filter(order =>
+        const orders = [...merchantActiveOrders, ...dummyPastOrders].filter(order =>
             order.customerId === customer.id ||
             (order.phone && merchantPhoneKey(order.phone) === phone) ||
             (order.customer && order.customer.toLowerCase() === customer.name.toLowerCase())
@@ -9901,7 +9042,7 @@ function populateMerchantAssignmentOptions() {
     const editingDelivery = merchantDeliveries.find(record =>
         record.id === Number(document.getElementById('merchantDeliveryId').value)
     );
-    const availableOrders = demoActiveOrders.filter(order =>
+    const availableOrders = merchantActiveOrders.filter(order =>
         merchantOrderCanDispatch(order) &&
         !merchantDeliveries.some(delivery =>
             merchantActiveDeliveryStatuses.includes(delivery.status) &&
@@ -9909,7 +9050,7 @@ function populateMerchantAssignmentOptions() {
         )
     );
     const currentOrder = editingDelivery && !availableOrders.some(order => order.id === editingDelivery.order)
-        ? demoActiveOrders.find(order => order.id === editingDelivery.order) || {
+        ? merchantActiveOrders.find(order => order.id === editingDelivery.order) || {
             id: editingDelivery.order,
             customer: editingDelivery.customer
         }
@@ -9927,7 +9068,7 @@ function populateMerchantAssignmentOptions() {
 }
 
 function updateMerchantAssignmentOrder() {
-    const order = demoActiveOrders.find(record =>
+    const order = merchantActiveOrders.find(record =>
         record.id === document.getElementById('merchantDeliveryOrder').value
     );
     const editingDelivery = merchantDeliveries.find(record =>
@@ -10089,7 +9230,7 @@ document.getElementById('merchantDeliveryForm').addEventListener('submit', event
     const deliveryId = document.getElementById('merchantDeliveryId').value;
     const existingDelivery = merchantDeliveries.find(record => record.id === Number(deliveryId));
     const orderNumber = document.getElementById('merchantDeliveryOrder').value.trim();
-    const order = demoActiveOrders.find(record => record.id === orderNumber);
+    const order = merchantActiveOrders.find(record => record.id === orderNumber);
     if (!order || !merchantOrderCanDispatch(order)) {
         document.getElementById('merchantDeliveryOrder').focus();
         showToast('Choose an eligible ready delivery order with customer contact details and a delivery address.');
@@ -10331,7 +9472,7 @@ for (const [type, render] of Object.entries(merchantRegisterRenderers)) {
 document.getElementById('merchantCustomerExport').addEventListener('click', () => exportMerchantRecords(
     'customers.csv',
     merchantCustomers.map(customer => {
-        const matchingOrders = [...demoActiveOrders, ...dummyPastOrders].filter(order =>
+        const matchingOrders = [...merchantActiveOrders, ...dummyPastOrders].filter(order =>
         order.customerId === customer.id ||
         (order.phone && merchantPhoneKey(order.phone) === merchantPhoneKey(customer.phone)) ||
         (order.customer && order.customer.toLowerCase() === customer.name.toLowerCase())
@@ -10372,11 +9513,6 @@ const merchantKioskCart = new Map();
 updateMerchantStoreStatus();
 let merchantKioskCategory = 'All';
 let merchantKioskSearchTerm = '';
-let merchantKioskOrderSequence = Math.max(
-    8999,
-    ...demoActiveOrders.map(order => Number(order.id.replace(/\D/g, '')))
-) + 1;
-
 function openMerchantKiosk() {
     setMerchantNavView('kiosk');
     renderMerchantKioskCatalog();
@@ -10542,99 +9678,6 @@ document.getElementById('merchantKioskCartItems')?.addEventListener('click', eve
     renderMerchantKioskProducts();
 });
 
-document.getElementById('merchantKioskPlaceOrder')?.addEventListener('click', () => {
-    const customerNameInput = document.getElementById('merchantKioskCustomerName');
-    const customerPhoneInput = document.getElementById('merchantKioskCustomerPhone');
-    const fulfillment = document.getElementById('merchantKioskFulfillment').value;
-    const deliveryAddressInput = document.getElementById('merchantKioskDeliveryAddress');
-    const tableNumberInput = document.getElementById('merchantKioskTableNumber');
-    const customerName = customerNameInput.value.trim();
-    const customerPhone = customerPhoneInput.value.trim();
-    const deliveryAddress = deliveryAddressInput.value.trim();
-    const tableNumber = Number(tableNumberInput.value);
-    if (!customerName) { customerNameInput.focus(); showToast('Enter your name to place the order.'); return; }
-    if (customerPhone.replace(/\D/g, '').length < 8) { customerPhoneInput.focus(); showToast('Enter a valid phone number.'); return; }
-    if (fulfillment === 'delivery' && !deliveryAddress) {
-        deliveryAddressInput.focus();
-        showToast('Enter a delivery address.');
-        return;
-    }
-    if (fulfillment === 'dine-in' && (!Number.isInteger(tableNumber) || tableNumber < 1 || tableNumber > 999)) {
-        tableNumberInput.focus();
-        showToast('Enter your table number.');
-        return;
-    }
-    if (!merchantStoreIsOpen || merchantKioskCart.size === 0) return;
-
-    const entries = [...merchantKioskCart.values()];
-    const total = entries.reduce((sum, entry) => sum + entry.item.price * entry.quantity, 0);
-    const existingCustomer = merchantCustomers.find(record => merchantPhoneKey(record.phone) === merchantPhoneKey(customerPhone));
-    const customerId = existingCustomer?.id || Math.max(0, ...merchantCustomers.map(record => record.id)) + 1;
-    const createdAt = new Date().toISOString();
-    const order = {
-        id: `#${merchantKioskOrderSequence++}`,
-        customer: customerName,
-        phone: customerPhone,
-        customerId,
-        merchant: 'Al Reef Restaurant',
-        createdAt,
-        statusHistory: [{ status: 'new', at: createdAt, actor: 'Customer (prototype)' }],
-        fulfillment,
-        deliveryAddress: fulfillment === 'delivery' ? deliveryAddress : '',
-        pickupAddress: fulfillment === 'delivery' ? merchantPickupAddress : '',
-        table: fulfillment === 'dine-in' ? tableNumber : null,
-        items: entries.map(({ item, quantity }) => `${quantity}x ${item.name}`).join(', '),
-        total: formatMerchantCurrency(total),
-        received: new Date().toLocaleTimeString('en-UG', { hour: 'numeric', minute: '2-digit' }),
-        status: 'new'
-    };
-    const nextCustomers = existingCustomer
-        ? merchantCustomers.map(record => record.id === existingCustomer.id
-            ? {
-                ...record,
-                address: fulfillment === 'delivery' ? deliveryAddress : record.address,
-                orders: record.orders + 1,
-                lastOrderAt: order.createdAt,
-                updatedAt: order.createdAt
-            }
-            : record)
-        : [{
-            id: Math.max(0, ...merchantCustomers.map(record => record.id)) + 1,
-            name: customerName,
-            phone: customerPhone,
-            email: '',
-            address: fulfillment === 'delivery' ? deliveryAddress : '',
-            orders: 1,
-            lastOrderAt: order.createdAt,
-            createdAt: order.createdAt,
-            updatedAt: order.createdAt
-        }, ...merchantCustomers];
-    const nextActiveOrders = [order, ...demoActiveOrders];
-    if (!saveMerchantCollections({
-        kiryaMerchantActiveOrders: nextActiveOrders,
-        kiryaMerchantCustomers: nextCustomers
-    })) return;
-    demoActiveOrders = nextActiveOrders;
-    merchantCustomers = nextCustomers;
-    renderCustomerOrders();
-    merchantKioskCart.clear();
-    customerNameInput.value = '';
-    customerPhoneInput.value = '';
-    deliveryAddressInput.value = '';
-    tableNumberInput.value = '';
-    document.getElementById('merchantKioskSavedCustomer').value = '';
-    document.getElementById('merchantKioskFulfillment').value = 'dine-in';
-    updateMerchantKioskFulfillment();
-    renderMerchantKioskSavedCustomers();
-    renderMerchantActiveOrders();
-    renderMerchantCustomers();
-    renderMerchantAssignmentOptions();
-    updateMerchantOrderMetrics();
-    renderMerchantKioskCart();
-    renderMerchantKioskProducts();
-    showToast(`Order ${order.id} sent to Al Reef Restaurant.`);
-});
-
 document.getElementById('merchantKioskSearch')?.addEventListener('keydown', event => {
     if (event.key === 'Escape') {
         event.target.value = '';
@@ -10648,7 +9691,7 @@ function renderMerchantActiveOrders() {
     if (!list) return;
 
     const activeStatuses = new Set(['new', 'preparing', 'ready']);
-    const activeOrders = demoActiveOrders.filter(order => activeStatuses.has(order.status));
+    const activeOrders = merchantActiveOrders.filter(order => activeStatuses.has(order.status));
     document.getElementById('merchantActiveOrdersBadge').textContent = activeOrders.length;
     document.getElementById('merchantActiveOrdersNavCount').textContent = activeOrders.length;
     list.innerHTML = '';
@@ -10704,7 +9747,7 @@ document.getElementById('merchantActiveOrderList')?.addEventListener('click', ev
     const card = button?.closest('[data-order-id]');
     if (!button || !card) return;
 
-    const order = demoActiveOrders.find(item => item.id === card.dataset.orderId);
+    const order = merchantActiveOrders.find(item => item.id === card.dataset.orderId);
     if (!order) return;
 
     const action = button.dataset.activeOrderAction;
@@ -10740,7 +9783,7 @@ document.getElementById('merchantActiveOrderList')?.addEventListener('click', ev
         ]
     };
     if (action === 'complete' || action === 'decline') {
-        const nextActiveOrders = demoActiveOrders.filter(item => item.id !== order.id);
+        const nextActiveOrders = merchantActiveOrders.filter(item => item.id !== order.id);
         const nextPastOrders = [{
             ...updatedOrder,
             date: `Today, ${order.received}`,
@@ -10754,12 +9797,12 @@ document.getElementById('merchantActiveOrderList')?.addEventListener('click', ev
             kiryaMerchantActiveOrders: nextActiveOrders,
             kiryaMerchantPastOrders: nextPastOrders
         })) return;
-        demoActiveOrders = nextActiveOrders;
+        merchantActiveOrders = nextActiveOrders;
         dummyPastOrders = nextPastOrders;
     } else {
-        const nextActiveOrders = demoActiveOrders.map(item => item.id === order.id ? updatedOrder : item);
+        const nextActiveOrders = merchantActiveOrders.map(item => item.id === order.id ? updatedOrder : item);
         if (!saveMerchantCollection('kiryaMerchantActiveOrders', nextActiveOrders)) return;
-        demoActiveOrders = nextActiveOrders;
+        merchantActiveOrders = nextActiveOrders;
     }
     renderCustomerOrders();
     renderMerchantActiveOrders();
@@ -10768,13 +9811,7 @@ document.getElementById('merchantActiveOrderList')?.addEventListener('click', ev
     showToast(`Order ${order.id} ${action === 'decline' ? 'declined' : action === 'complete' ? 'completed' : nextStatus === 'ready' ? 'marked ready' : 'accepted'}.`);
 });
 
-let dummyPastOrders = loadMerchantCollection('kiryaMerchantPastOrders', [
-    { id: '#8820', date: 'Today, 10:30 AM', items: '2x Cheese Burger, 1x Cola', total: 'UGX 55,000', status: 'Delivered', statusColor: '#019E81' },
-    { id: '#8819', date: 'Yesterday, 8:15 PM', items: '1x Family Pizza Feast', total: 'UGX 85,000', status: 'Delivered', statusColor: '#019E81' },
-    { id: '#8818', date: 'Yesterday, 7:00 PM', items: '3x Spicy Wings (6pcs)', total: 'UGX 90,000', status: 'Cancelled', statusColor: '#ff4757' },
-    { id: '#8817', date: '22 Oct, 1:00 PM', items: '1x Zinger Wrap', total: 'UGX 22,000', status: 'Delivered', statusColor: '#019E81' },
-    { id: '#8816', date: '21 Oct, 9:45 PM', items: '2x Milkshakes', total: 'UGX 36,000', status: 'Delivered', statusColor: '#019E81' }
-], order =>
+let dummyPastOrders = loadMerchantCollection('kiryaMerchantPastOrders', [], order =>
     order && typeof order.id === 'string' && typeof order.date === 'string' &&
     typeof order.items === 'string' && typeof order.total === 'string' &&
     /\d/.test(order.total) &&
@@ -10782,11 +9819,11 @@ let dummyPastOrders = loadMerchantCollection('kiryaMerchantPastOrders', [
 );
 
 function getMerchantAnalyticsSnapshot() {
-    const activeOrders = demoActiveOrders.filter(order => ['new', 'preparing', 'ready'].includes(order.status));
+    const activeOrders = merchantActiveOrders.filter(order => ['new', 'preparing', 'ready'].includes(order.status));
     const orderStatus = {
-        New: demoActiveOrders.filter(order => order.status === 'new').length,
-        Preparing: demoActiveOrders.filter(order => order.status === 'preparing').length,
-        Ready: demoActiveOrders.filter(order => order.status === 'ready').length,
+        New: merchantActiveOrders.filter(order => order.status === 'new').length,
+        Preparing: merchantActiveOrders.filter(order => order.status === 'preparing').length,
+        Ready: merchantActiveOrders.filter(order => order.status === 'ready').length,
         Delivered: dummyPastOrders.filter(order => order.status === 'Delivered').length,
         Cancelled: dummyPastOrders.filter(order => order.status === 'Cancelled').length
     };
@@ -10831,8 +9868,8 @@ function updateMerchantAnalytics() {
 }
 
 function updateMerchantOrderMetrics() {
-    const orderCount = demoActiveOrders.length + dummyPastOrders.length;
-    const salesTotal = [...demoActiveOrders, ...dummyPastOrders].reduce((sum, order) =>
+    const orderCount = merchantActiveOrders.length + dummyPastOrders.length;
+    const salesTotal = [...merchantActiveOrders, ...dummyPastOrders].reduce((sum, order) =>
         sum + Number(order.total.replace(/[^\d.]/g, '')), 0
     );
     const activeRiderAssignments = merchantDeliveries.filter(delivery =>
@@ -10942,8 +9979,8 @@ window.addEventListener('storage', event => {
                 throw new Error('Saved merchant profile is invalid.');
             }
             merchantProfile = {
-                name: typeof profile.name === 'string' && profile.name.trim() ? profile.name.trim() : 'Al Reef Restaurant',
-                category: ['Restaurant', 'Pharmacy', 'Bar', 'Grocery', 'Retail', 'Other'].includes(profile.category) ? profile.category : 'Restaurant',
+                name: typeof profile.name === 'string' && profile.name.trim() ? profile.name.trim() : '',
+                category: ['Restaurant', 'Pharmacy', 'Bar', 'Grocery', 'Retail', 'Other'].includes(profile.category) ? profile.category : '',
                 phone: typeof profile.phone === 'string' ? profile.phone : '',
                 address: typeof profile.address === 'string' ? profile.address : merchantPickupAddress,
                 location: getVendorLocationNode(profile.location)
@@ -11026,7 +10063,7 @@ window.addEventListener('storage', event => {
         showToast('A merchant update could not be synchronized in this tab.');
         return;
     }
-    if (collectionKey === 'kiryaMerchantActiveOrders') demoActiveOrders = records;
+    if (collectionKey === 'kiryaMerchantActiveOrders') merchantActiveOrders = records;
     else if (collectionKey === 'kiryaMerchantPastOrders') dummyPastOrders = records;
     else if (collectionKey === 'kiryaMerchantCustomers') merchantCustomers = records;
     else if (collectionKey === 'kiryaMerchantDeliveries') merchantDeliveries = records;

@@ -1,8 +1,8 @@
-# Kirya Platform - Frontend Prototype
+# Kirya Platform - Implementation History
 
 ## ✅ What Has Been Built
 
-This repository contains a multi-role delivery frontend prototype. Role entry pages embed the main application; this is not a production backend or cross-device service.
+This document records earlier prototype work. The current app uses Firebase Authentication, Cloud Functions, and Firestore for production catalog, checkout, staff, merchant, and rider workflows. See [README.md](README.md) for the current setup and operational requirements.
 
 ### 📱 Role Interfaces
 
@@ -45,9 +45,7 @@ This repository contains a multi-role delivery frontend prototype. Role entry pa
    - System monitoring
    - Alert management
 
-Merchant, rider, and customer workflow records and live rider GPS are stored in browser `localStorage` and can synchronize between same-origin tabs. GPS requires rider permission and a secure context; merchant maps show assigned riders, and customer maps show only the rider assigned to that active order. Authentication, server-side authorization/concurrency, cross-device sync, push notifications, turn-by-turn navigation, and rider payout configuration require backend integration.
-
-The demo storefront exposes multiple sample restaurant names but has one merchant workspace: all customer marketplace orders enter the shared Al Reef demo queue, retain their selected restaurant label, and use the merchant-configured pickup address for rider offers. Production must route by merchant/store ID instead.
+The app now loads real business and menu records from Firebase. New businesses remain unavailable for ordering until an administrator links a merchant account and activates them. Legacy Firestore documents marked `sampleData` are filtered from customer and admin catalogs; they are not automatically deleted.
 
 ### 🎨 Professional Design System
 
@@ -104,18 +102,18 @@ python3 -m http.server 8000
 
 ### Access the Applications
 - **Landing Page:** http://localhost:8000/landing.html
-- **Full Demo App:** http://localhost:8000/index.html
+- **Shared App:** http://localhost:8000/index.html
 - **User App:** http://localhost:8000/apps/user/index.html
 - **Rider App:** http://localhost:8000/apps/rider/index.html
 - **Merchant App:** http://localhost:8000/apps/merchant/index.html
 - **Admin App:** http://localhost:8000/apps/admin/index.html
 
-### Test the Features
-Open browser DevTools (F12 > Console) and watch the logs as you:
-1. Click "Browse restaurants" on User App
-2. Toggle status on Rider App
-3. View dashboard on Merchant App
-4. Check metrics on Admin App
+### Test production workflows
+Configure Firebase Authentication and deploy the Functions before testing:
+1. Use an admin account to create a pending business and provision its merchant account.
+2. Confirm the real menu and fees, link the merchant, and activate ordering.
+3. Confirm the customer catalog loads the business and checkout shows the server quote.
+4. Use the merchant and rider accounts to process an order through the live inbox.
 
 ---
 
@@ -138,15 +136,14 @@ Open browser DevTools (F12 > Console) and watch the logs as you:
 ### Frontend (Current)
 - **HTML5** - Semantic markup
 - **CSS3** - Grid, flexbox, gradients, animations
-- **Vanilla JavaScript** - No dependencies
-- **LocalStorage** - Client-side state
+- **Vanilla JavaScript modules** - Shared customer and role interfaces
+- **LocalStorage** - Non-authoritative client preferences and cart state
 
-### Ready for Backend Integration
-- **Node.js + Express** - API server
-- **PostgreSQL** - Main database
-- **Redis** - Caching layer
-- **JWT** - Authentication
-- **Socket.io** - Real-time features
+### Production Backend
+- **Firebase Authentication** - Customer and staff identity
+- **Cloud Functions** - Validated catalog, checkout, merchant, and rider operations
+- **Cloud Firestore** - Business, menu, order, and operational records
+- **Firebase Storage** - Customer profile photos
 
 ---
 
@@ -155,12 +152,11 @@ Open browser DevTools (F12 > Console) and watch the logs as you:
 | File | Purpose | Size |
 |------|---------|------|
 | `landing.html` | Entry point with map selection UI | 4 KB |
-| `index.html` | Full delivery app prototype | 8 KB |
+| `index.html` | Shared customer and operations app | 8 KB |
 | `style.css` | Main app styling | 6 KB |
 | `script.js` | Core app logic | 12 KB |
 | `packages/shared/app-theme.css` | Unified design system | 5 KB |
-| `apps/*/app.js` | Role-specific logic (4 files) | 15 KB |
-| `apps/*/index.html` | Role-specific UI (4 files) | 8 KB |
+| `apps/*/index.html` | Role-specific wrappers for the shared app | — |
 | `API_SPECIFICATION.md` | Complete API docs | 25 KB |
 | `BACKEND_SETUP.md` | Backend implementation | 18 KB |
 | `PROJECT_GUIDE.md` | Project overview | 12 KB |
@@ -247,30 +243,12 @@ Each app has its own:
 
 ## 🔌 Ready for Backend Integration
 
-The frontend is fully prepared to connect to a REST API:
-
-### Authentication Example
-```javascript
-// Already prepared in code
-const token = localStorage.getItem('auth_token');
-fetch('https://api.kirya.app/auth/login', {
-  method: 'POST',
-  headers: { 'Content-Type': 'application/json' },
-  body: JSON.stringify({ email, password, role })
-})
-```
+Current Firebase integration:
 
 ### API Integration Points
-- `apps/user/app.js` - User service calls
-- `apps/rider/app.js` - Rider service calls
-- `apps/merchant/app.js` - Merchant service calls
-- `apps/admin/app.js` - Admin service calls
-
-All apps follow the same pattern:
-1. Fetch data from API
-2. Update local state
-3. Re-render UI
-4. Show notifications
+- `modules/customer-auth.js` - Firebase sign-in and callable function wrappers
+- `functions/index.js` - Server-validated catalog, checkout, and operational endpoints
+- `script.js` - Shared role-aware user interface
 
 ---
 

@@ -301,6 +301,12 @@ export async function listCustomerCatalog() {
     return result.data.vendors;
 }
 
+export async function listAdminMerchantCatalog() {
+    const result = await callAppFunction('listAdminMerchantCatalog');
+    if (!Array.isArray(result?.merchants)) throw new Error('The business catalog response is invalid.');
+    return result.merchants;
+}
+
 export async function saveMerchantCatalog(catalog) {
     const [app, functionsSdk] = await Promise.all([
         getFirebaseApp(),

@@ -1635,7 +1635,7 @@ body.merchant-nav-open .merchant-nav-backdrop { opacity: 1; pointer-events: auto
 .admin-search-wrap input { width: 100%; min-width: 180px; padding: 10px 12px; border-radius: 12px; background: #f1f5f9; color: #0f172a; border: 1px solid #e2e8f0; font-size: 0.85rem; box-sizing: border-box; }
 .admin-status-pill { background: rgba(16, 185, 129, 0.12); color: #047857; border-radius: 999px; padding: 8px 12px; font-size: 0.75rem; font-weight: 800; display: flex; align-items: center; gap: 8px; }
 .live-dot { width: 8px; height: 8px; background: #22c55e; border-radius: 50%; display: inline-block; box-shadow: 0 0 0 4px rgba(34, 197, 94, 0.2); }
-.demo-dot { width: 8px; height: 8px; border-radius: 50%; background: #d58a2a; display: inline-block; box-shadow: 0 0 0 4px rgba(213, 138, 42, 0.14); }
+.admin-status-dot { width: 8px; height: 8px; border-radius: 50%; background: #059669; display: inline-block; box-shadow: 0 0 0 4px rgba(5, 150, 105, 0.14); }
 .admin-demo-status { background: rgba(213, 138, 42, 0.12); color: #8a5d1b; }
 .admin-dashboard { background: linear-gradient(180deg, #f4f7fb 0%, #eef4ff 100%); }
 .admin-sidebar-backdrop { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.34); opacity: 0; pointer-events: none; transition: opacity 0.2s ease; z-index: 30; }
@@ -2997,4 +2997,40 @@ body.merchant-nav-open .merchant-nav-backdrop { opacity: 1; pointer-events: auto
   .pwa-prompt-card,
   .pwa-update-card { right: 12px; bottom: max(12px, env(safe-area-inset-bottom)); max-width: calc(100vw - 24px); }
   .pwa-push-card { top: max(12px, env(safe-area-inset-top)); right: 12px; max-width: calc(100vw - 24px); }
+}
+
+.admin-section[data-section="overview"] > :not(.admin-live-operations) {
+  display: none !important;
+}
+.admin-section[data-section="users"] #adminUserForm,
+.admin-section[data-section="users"] #adminUserForm ~ .admin-vendor-table-heading,
+.admin-section[data-section="users"] #adminUserForm ~ .admin-vendor-table-wrap,
+.admin-section[data-section="users"] #adminUserList {
+  display: none !important;
+}
+.admin-section[data-section="riders"],
+.admin-section[data-section="approvals"],
+.admin-section[data-section="products"],
+.admin-section[data-section="orders"],
+.admin-section[data-section="deliveries"],
+.admin-section[data-section="deliveryLocations"],
+.admin-section[data-section="payouts"],
+.admin-section[data-section="settings"] {
+  display: none !important;
+}
+#merchantPortalContent > :not(.merchant-record-panel) {
+  display: none !important;
+}
+.merchant-side-nav > button:not([data-merchant-view="dashboard"]),
+.merchant-sidebar-footer,
+#merchantProfileScreen,
+#merchantKioskScreen,
+#merchantMenuScreen,
+#merchantEditItemScreen,
+#merchantOrdersScreen,
+#merchantActiveOrdersScreen,
+#merchantDeliveryScreen,
+#merchantAssignedRidersScreen,
+#merchantCustomersScreen {
+  display: none !important;
 }
