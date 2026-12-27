@@ -81,6 +81,9 @@ let orderStatusChartInstance;
 let menuAvailabilityChartInstance;
 let customerCatalogVendors = [];
 let customerCatalogError = false;
+let checkoutOrderQuote = null;
+let checkoutQuoteFingerprint = '';
+let pendingOrderRecoveryPhone = '';
 
 const lastScreenStoragePrefix = 'kiryaLastScreen:';
 const deliveryLocationStorageKey = 'kiryaDeliveryLocation';
@@ -1803,7 +1806,8 @@ function getCustomerVendorMenu(vendor) {
           desc: product.description,
           price: product.price,
           image: product.image,
-          productId: product.id
+          productId: product.id,
+          addons: product.addons || []
       });
   });
   return [...groups].map(([name, items]) => ({ name, items }));
@@ -1840,7 +1844,7 @@ function createCustomerVendorCard(vendor, index) {
         delivery: vendor.orderingOpen
             ? 'Cash on delivery'
             : vendor.orderingEnabled ? 'Closed now' : 'Orders opening soon',
-        time: vendor.sampleData ? 'Launch sample listing' : `Serves ${vendor.deliveryAreaLabel}`
+        time: vendor.sampleData ? 'Sample listing' : `Serves ${vendor.town || 'Mbale City'}`
     };
     const card = document.createElement('div');
     card.className = 'res-card animate-entry';
@@ -2067,9 +2071,35 @@ const catNotificationsBtn = document.getElementById('catNotificationsBtn');
 
 if (resProfileBtn) resProfileBtn.addEventListener('click', openProfile);
 if (catProfileBtn) catProfileBtn.addEventListener('click', openProfile);
-const showCustomerNotificationsUnavailable = () => showToast('Customer notifications are not available yet.');
-if (resNotificationsBtn) resNotificationsBtn.addEventListener('click', showCustomerNotificationsUnavailable);
-if (catNotificationsBtn) catNotificationsBtn.addEventListener('click', showCustomerNotificationsUnavailable);
+async function enableCustomerOrderNotifications(event) {
+    const button = event.currentTarget;
+    if (!('Notification' in window) || !('serviceWorker' in navigator) || !('PushManager' in window)) {
+        showToast('Order notifications are not supported by this browser.');
+        return;
+    }
+    button.disabled = true;
+    try {
+        const permission = Notification.permission === 'granted'
+            ? 'granted'
+            : await Notification.requestPermission();
+        if (permission !== 'granted') {
+            showToast('Allow notifications in your browser settings to receive order updates.');
+            return;
+        }
+        const { enablePushNotifications } = await import('./modules/firebase-push.js');
+        await withAppActivity('Enabling order notifications…', () =>
+            enablePushNotifications({ appUpdates: false, marketing: false })
+        );
+        showToast('Order status notifications are enabled on this device.');
+    } catch (error) {
+        console.error('Unable to enable customer order notifications.', error);
+        showToast(error.message || 'Order notifications could not be enabled. Please try again.');
+    } finally {
+        button.disabled = false;
+    }
+}
+if (resNotificationsBtn) resNotificationsBtn.addEventListener('click', enableCustomerOrderNotifications);
+if (catNotificationsBtn) catNotificationsBtn.addEventListener('click', enableCustomerOrderNotifications);
 
 function openRestaurant(name, menuData, vendor = null) {
   document.getElementById('resScreenName').textContent = name;
@@ -2140,6 +2170,7 @@ function openRestaurant(name, menuData, vendor = null) {
           itemCard.dataset.productId = item.productId || '';
           itemCard.dataset.merchantId = vendor?.id || '';
           itemCard.dataset.price = Number.isFinite(numericPrice) ? String(numericPrice) : '';
+          itemCard.dataset.addons = JSON.stringify(item.addons || []);
           itemCard.innerHTML = `
             <div class="res-item-info">
                 <div class="res-item-title">${escapeHtml(item.title)}</div>
@@ -2475,7 +2506,41 @@ function openDishDetail(itemCard) {
     addToCartButton.disabled = !canOrder;
     addToCartButton.textContent = canOrder ? 'Add to cart' : 'Orders not available';
     const addonSection = document.getElementById('dishDetailAddons');
-    if (addonSection) addonSection.hidden = canOrder;
+    const addonOptions = document.getElementById('dishDetailAddonOptions');
+    if (addonOptions) {
+        addonOptions.replaceChildren();
+        let addons = [];
+        try {
+            addons = JSON.parse(itemCard.dataset.addons || '[]');
+        } catch (error) {
+            console.error('The menu item add-on data is invalid.', error);
+        }
+        addons.forEach(addon => {
+            if (!addon || typeof addon.id !== 'string' || typeof addon.name !== 'string' ||
+                !Number.isSafeInteger(addon.price) || addon.price < 1) return;
+            const label = document.createElement('label');
+            label.className = 'addon-item';
+            const info = document.createElement('div');
+            info.className = 'addon-info';
+            const name = document.createElement('span');
+            name.className = 'addon-name';
+            name.textContent = addon.name;
+            const price = document.createElement('span');
+            price.className = 'addon-price';
+            price.dataset.price = String(addon.price);
+            price.textContent = `+ ${formatCurrency(addon.price)}`;
+            const checkbox = document.createElement('input');
+            checkbox.type = 'checkbox';
+            checkbox.className = 'addon-checkbox';
+            checkbox.dataset.addonId = addon.id;
+            const customCheckbox = document.createElement('span');
+            customCheckbox.className = 'custom-checkbox';
+            info.append(name, price);
+            label.append(info, checkbox, customCheckbox);
+            addonOptions.appendChild(label);
+        });
+    }
+    if (addonSection) addonSection.hidden = !canOrder || !addonOptions?.childElementCount;
     document.getElementById('dishDetailImage').innerHTML = image;
 
     // Reset quantity
@@ -2538,6 +2603,10 @@ if (dishFooter) {
         let quantity = parseInt(quantityEl.textContent, 10);
 
         if (e.target.classList.contains('plus')) {
+            if (quantity >= 30) {
+                showToast('You can order up to 30 of each menu item.');
+                return;
+            }
             quantityEl.textContent = quantity + 1;
             updateDishDetailTotal();
         } else if (e.target.classList.contains('minus')) {
@@ -2556,6 +2625,7 @@ if (dishFooter) {
             dishDetailScreen.querySelectorAll('.addon-checkbox:checked').forEach(checkbox => {
                 const item = checkbox.closest('.addon-item');
                 selectedAddons.push({
+                    id: checkbox.dataset.addonId,
                     name: item.querySelector('.addon-name').textContent,
                     price: parseFloat(item.querySelector('.addon-price').dataset.price)
                 });
@@ -2618,7 +2688,7 @@ function openCart() {
             
             if (item.addons && item.addons.length > 0) {
                 item.addons.forEach(addon => {
-                    detailsHtml += `<div>+ ${addon.name} (${formatCurrency(Number(addon.price || 0))})</div>`;
+                    detailsHtml += `<div>+ ${escapeHtml(addon.name)} (${formatCurrency(Number(addon.price || 0))})</div>`;
                 });
             }
 
@@ -2627,17 +2697,17 @@ function openCart() {
             div.innerHTML = `
                 <div class="cart-item-img-box">${item.image || '🍽️'}</div>
                 <div class="cart-item-info" style="flex:1;">
-                    <div class="cart-item-header">${item.title}</div>
+                    <div class="cart-item-header">${escapeHtml(item.title)}</div>
                     <div class="cart-item-details">${detailsHtml}</div>
                     <div class="cart-controls">
-                        <div class="cart-control-btn minus" data-index="${index}">-</div>
-                        <div class="cart-quantity-text">${item.quantity}</div>
-                        <div class="cart-control-btn plus" data-index="${index}">+</div>
+                        <button class="cart-control-btn minus" type="button" data-index="${index}" aria-label="Decrease ${escapeHtml(item.title)} quantity">−</button>
+                        <span class="cart-quantity-text" aria-live="polite">${item.quantity}</span>
+                        <button class="cart-control-btn plus" type="button" data-index="${index}" aria-label="Increase ${escapeHtml(item.title)} quantity">+</button>
                     </div>
                 </div>
                 <div style="display:flex; flex-direction:column; align-items:flex-end; justify-content:space-between; gap:10px;">
                     <div class="cart-item-price">${formatCurrency(itemTotal)}</div>
-                    <div class="cart-control-btn delete" data-index="${index}">🗑️</div>
+                    <button class="cart-control-btn delete" type="button" data-index="${index}" aria-label="Remove ${escapeHtml(item.title)} from cart">🗑️</button>
                 </div>
             `;
             cartContent.appendChild(div);
@@ -2651,46 +2721,6 @@ function openCart() {
             rememberLastScreen('restaurant', { name: document.getElementById('resScreenName').textContent });
         });
         cartContent.appendChild(addMoreBtn);
-
-        // Suggested Items Section
-        const suggestedSection = document.createElement('div');
-        suggestedSection.className = 'suggested-section';
-        suggestedSection.innerHTML = '<div class="suggested-title">You may also like</div>';
-        
-        const suggestedScroll = document.createElement('div');
-        suggestedScroll.className = 'suggested-scroll';
-        
-        const suggestedItems = [
-            { title: 'French Fries', price: 15.00, emoji: '🍟' },
-            { title: 'Coca Cola', price: 5.00, emoji: '🥤' },
-            { title: 'Choco Ice Cream', price: 12.00, emoji: '🍦' },
-            { title: 'Fresh Salad', price: 20.00, emoji: '🥗' },
-            { title: 'Onion Rings', price: 18.00, emoji: '🧅' }
-        ];
-
-        suggestedItems.forEach(sItem => {
-            const itemEl = document.createElement('div');
-            itemEl.className = 'suggested-item';
-            itemEl.innerHTML = `
-                <div class="suggested-img-box">
-                    ${sItem.emoji}
-                    <div class="suggested-add-btn">+</div>
-                </div>
-                <div class="suggested-name">${sItem.title}</div>
-                <div class="suggested-price">${formatCurrency(sItem.price)}</div>
-            `;
-            
-            itemEl.querySelector('.suggested-add-btn').addEventListener('click', (e) => {
-                e.stopPropagation();
-                cart.push({ title: sItem.title, basePrice: sItem.price, quantity: 1, addons: [], image: sItem.emoji });
-                showToast(`${sItem.title} added!`);
-                openCart();
-            });
-            suggestedScroll.appendChild(itemEl);
-        });
-        
-        suggestedSection.appendChild(suggestedScroll);
-        cartContent.appendChild(suggestedSection);
 
     }
 
@@ -2708,7 +2738,11 @@ document.getElementById('cartContent').addEventListener('click', (e) => {
     const index = parseInt(btn.dataset.index, 10);
     
     if (btn.classList.contains('plus')) {
-        cart[index].quantity++;
+        if (Number(cart[index].quantity) >= 30) {
+            showToast('You can order up to 30 of each menu item.');
+            return;
+        }
+        cart[index].quantity = Number(cart[index].quantity || 1) + 1;
     } else if (btn.classList.contains('minus')) {
         if (cart[index].quantity > 1) {
             cart[index].quantity--;
@@ -2724,6 +2758,19 @@ document.getElementById('cartContent').addEventListener('click', (e) => {
 /* Checkout Action */
 document.querySelector('.checkout-btn').addEventListener('click', async () => {
     if (cart.length > 0) {
+        if (cart.some(item => !item.productId || !item.merchantId)) {
+            showToast('Choose products from a verified live menu to check out.');
+            return;
+        }
+        if (cart.some(item => (item.addons || []).some(addon => !addon?.id))) {
+            showToast('A selected add-on is out of date. Remove that item and select it again from the live menu.');
+            return;
+        }
+        const merchantIds = new Set(cart.map(item => item.merchantId));
+        if (merchantIds.size !== 1) {
+            showToast('Place separate orders for each restaurant.');
+            return;
+        }
         try {
             const { getCurrentCustomer } = await import('./modules/customer-auth.js');
             const customer = await withAppActivity('Checking your account…', getCurrentCustomer);
@@ -2734,11 +2781,34 @@ document.querySelector('.checkout-btn').addEventListener('click', async () => {
             return;
         }
 
+        const quoteItems = cart.map(item => ({
+            productId: item.productId,
+            quantity: item.quantity,
+            addonIds: (item.addons || []).map(addon => addon.id).sort()
+        }));
+        const quoteRequest = { merchantId: cart[0].merchantId, items: quoteItems, tipAmount: 0 };
+        try {
+            const { quoteCashOnDeliveryOrder } = await import('./modules/customer-auth.js');
+            checkoutOrderQuote = await withAppActivity(
+                'Checking current menu and delivery prices…',
+                () => quoteCashOnDeliveryOrder(quoteRequest)
+            );
+            checkoutQuoteFingerprint = JSON.stringify({
+                merchantId: quoteRequest.merchantId,
+                items: quoteItems
+            });
+        } catch (error) {
+            checkoutOrderQuote = null;
+            checkoutQuoteFingerprint = '';
+            console.error('Unable to quote the customer order.', error);
+            showToast(error.message || 'The current order price could not be confirmed. Please try again.');
+            return;
+        }
+
         const checkoutScreen = document.getElementById('checkoutActionScreen');
         const checkoutContent = checkoutScreen.querySelector('.checkout-content');
-        const cartSummary = computeCartSummary(cart);
-        const grandTotal = cartSummary.subtotal;
-        const totalItems = cartSummary.itemCount;
+        const grandTotal = checkoutOrderQuote.subtotal;
+        const totalItems = cart.reduce((sum, item) => sum + Number(item.quantity || 1), 0);
         const resName = document.getElementById('resScreenName').textContent || 'Restaurant';
 
         checkoutContent.innerHTML = '';
@@ -2774,7 +2844,8 @@ document.querySelector('.checkout-btn').addEventListener('click', async () => {
         orderHeader.appendChild(editCartButton);
         const orderItems = document.createElement('div');
         orderItems.className = 'checkout-order-items';
-        cart.forEach(item => {
+        cart.forEach((item, index) => {
+            const quotedLine = checkoutOrderQuote.lines[index];
             const row = document.createElement('div');
             row.className = 'checkout-order-item';
             const itemInfo = document.createElement('div');
@@ -2782,15 +2853,18 @@ document.querySelector('.checkout-btn').addEventListener('click', async () => {
             const itemName = document.createElement('strong');
             itemName.textContent = `${item.quantity} × ${item.title}`;
             itemInfo.appendChild(itemName);
-            if (item.addons?.length) {
+            if (quotedLine?.addons?.length || item.addons?.length) {
                 const addons = document.createElement('p');
                 addons.className = 'checkout-item-addons';
-                addons.textContent = item.addons.map(addon => addon.name).join(', ');
+                const confirmedAddons = quotedLine?.addons?.length ? quotedLine.addons : item.addons;
+                addons.textContent = confirmedAddons.map(addon =>
+                    `${addon.name} (+ ${formatCurrency(addon.unitPrice ?? addon.price)})`
+                ).join(', ');
                 itemInfo.appendChild(addons);
             }
             const linePrice = document.createElement('span');
             linePrice.className = 'checkout-order-item-price';
-            linePrice.textContent = formatCurrency(getCartItemTotal(item));
+            linePrice.textContent = formatCurrency(quotedLine?.lineTotal ?? getCartItemTotal(item));
             row.append(itemInfo, linePrice);
             orderItems.appendChild(row);
         });
@@ -2968,19 +3042,23 @@ document.querySelector('.checkout-btn').addEventListener('click', async () => {
         summarySection.className = 'checkout-section';
 
         const updateSummary = () => {
-            const productTotal = grandTotal;
-            const subTotal = productTotal;
+            const subTotal = grandTotal;
             const tipAmount = Math.round(subTotal * (tipPercentage / 100));
-            const estimatedTotal = subTotal + tipAmount;
+            const confirmedTotal = subTotal + checkoutOrderQuote.deliveryFee + tipAmount;
+            const minimumOrderMet = checkoutOrderQuote.minimumOrderMet;
+            const amountToMinimum = Math.max(0, checkoutOrderQuote.minimumOrder - subTotal);
             summarySection.innerHTML = `
                 <div class="checkout-section-header"><h4>Price breakdown</h4></div>
-                <div class="checkout-price-row"><span>Estimated items subtotal</span><span>${formatCurrency(subTotal)}</span></div>
-                <div class="checkout-price-row"><span>Delivery fee</span><span class="checkout-unavailable-price">Confirmed by restaurant</span></div>
+                <div class="checkout-price-row"><span>Items subtotal</span><span>${formatCurrency(subTotal)}</span></div>
+                <div class="checkout-price-row"><span>Delivery fee</span><span>${formatCurrency(checkoutOrderQuote.deliveryFee)}</span></div>
                 <div class="checkout-price-row"><span>Courier tip (${tipPercentage}%)</span><span>${formatCurrency(tipAmount)}</span></div>
-                <div class="checkout-price-row checkout-price-total"><span>Estimated total <small>(delivery fee not included)</small></span><strong>${formatCurrency(estimatedTotal)}</strong></div>
-                <p class="checkout-section-caption">The server verifies the active menu prices and delivery fee before accepting an order. Sample menu items cannot be ordered.</p>
+                <div class="checkout-price-row checkout-price-total"><span>Total due on delivery</span><strong>${formatCurrency(confirmedTotal)}</strong></div>
+                ${minimumOrderMet ? '' : `<p class="checkout-minimum-order-note">Add ${formatCurrency(amountToMinimum)} more to meet this restaurant's minimum order of ${formatCurrency(checkoutOrderQuote.minimumOrder)}.</p>`}
+                <p class="checkout-section-caption">Prices are confirmed by the restaurant's live menu. The server rechecks the total when you place the order.</p>
             `;
-            document.getElementById('placeOrderBtn').textContent = 'Place order';
+            const placeButton = document.getElementById('placeOrderBtn');
+            placeButton.disabled = !minimumOrderMet;
+            placeButton.textContent = minimumOrderMet ? 'Place order' : 'Minimum order not met';
         };
         
         const tipHeader = document.createElement('div');
@@ -3043,6 +3121,32 @@ if (cartBackBtn) {
 }
 
 const placeOrderBtn = document.getElementById('placeOrderBtn');
+function showOrderConfirmation(order, contactPhone) {
+    document.getElementById('orderConfirmationReference').textContent = order.id;
+    const breakdown = document.getElementById('orderConfirmationBreakdown');
+    breakdown.replaceChildren();
+    [
+        ['Items subtotal', order.subtotal],
+        ['Delivery fee', order.deliveryFee],
+        ['Courier tip', order.tipAmount || 0],
+        ['Total due on delivery', order.total]
+    ].forEach(([label, amount], index) => {
+        const row = document.createElement('div');
+        row.className = index === 3 ? 'order-confirmation-total' : '';
+        const name = document.createElement('span');
+        name.textContent = label;
+        const value = document.createElement('strong');
+        value.textContent = formatMerchantCurrency(amount);
+        row.append(name, value);
+        breakdown.appendChild(row);
+    });
+    const supportLink = document.getElementById('orderConfirmationSupportLink');
+    supportLink.href = `https://wa.me/971562889428?text=${encodeURIComponent(`Please help me with Ingofood order ${order.id}.`)}`;
+    pendingOrderRecoveryPhone = contactPhone;
+    document.getElementById('phoneRecoveryNumber').value = contactPhone;
+    document.getElementById('orderConfirmationScreen').classList.add('active');
+}
+
 if (placeOrderBtn) {
     let orderRequestId = null;
     let orderRequestFingerprint = '';
@@ -3060,13 +3164,35 @@ if (placeOrderBtn) {
                 return;
             }
 
-            if (cart.some(item => !item.productId || !item.merchantId || item.addons?.length)) {
-                showToast('Sample menu items and unverified add-ons cannot be ordered. Choose an item from a verified live menu.');
+            if (cart.some(item => !item.productId || !item.merchantId)) {
+                showToast('Choose products from a verified live menu to place an order.');
+                return;
+            }
+            if (cart.some(item => (item.addons || []).some(addon => !addon?.id))) {
+                showToast('A selected add-on is out of date. Remove that item and select it again from the live menu.');
                 return;
             }
             const merchantIds = new Set(cart.map(item => item.merchantId));
             if (merchantIds.size !== 1) {
                 showToast('Place separate orders for each restaurant.');
+                return;
+            }
+            const orderItems = cart.map(item => ({
+                productId: item.productId,
+                quantity: item.quantity,
+                addonIds: (item.addons || []).map(addon => addon.id).sort()
+            }));
+            const quoteFingerprint = JSON.stringify({
+                merchantId: cart[0].merchantId,
+                items: orderItems
+            });
+            if (!checkoutOrderQuote || quoteFingerprint !== checkoutQuoteFingerprint) {
+                placeOrderBtn.disabled = true;
+                showToast('Your cart changed. Return to checkout to confirm the updated price.');
+                return;
+            }
+            if (!checkoutOrderQuote.minimumOrderMet) {
+                showToast('Add more items to meet this restaurant’s minimum order.');
                 return;
             }
             const location = getSavedDeliveryLocation();
@@ -3076,10 +3202,11 @@ if (placeOrderBtn) {
                 return;
             }
             const contactPhone = userPhoneNumber || recipientDetails.phone;
-            const tipAmount = Math.round(computeCartSummary(cart).subtotal * (tipPercentage / 100));
+            const tipAmount = Math.round(checkoutOrderQuote.subtotal * (tipPercentage / 100));
+            const expectedTotal = checkoutOrderQuote.subtotal + checkoutOrderQuote.deliveryFee + tipAmount;
             const orderInput = {
                 merchantId: cart[0].merchantId,
-                items: cart.map(item => ({ productId: item.productId, quantity: item.quantity })),
+                items: orderItems,
                 deliveryAddress: {
                     fullAddress,
                     region: location.region || '',
@@ -3091,6 +3218,7 @@ if (placeOrderBtn) {
                 recipientName: recipientDetails.name || '',
                 notes: allergyNotes || '',
                 tipAmount,
+                expectedTotal,
                 needsCutlery: Boolean(document.getElementById('cutlerySwitch')?.checked)
             };
             const fingerprint = JSON.stringify(orderInput);
@@ -3109,25 +3237,141 @@ if (placeOrderBtn) {
             try {
                 const { placeCashOnDeliveryOrder } = await import('./modules/customer-auth.js');
                 const order = await placeCashOnDeliveryOrder({ ...orderInput, requestId: orderRequestId });
-                showToast(`Order ${order.id} saved. Confirmed total: ${formatMerchantCurrency(order.total)}; payment is due on delivery.`);
+                showOrderConfirmation(order, contactPhone);
                 orderRequestId = null;
                 orderRequestFingerprint = '';
                 cart = [];
+                checkoutOrderQuote = null;
+                checkoutQuoteFingerprint = '';
                 updateCartView();
                 document.getElementById('checkoutActionScreen').classList.remove('active');
-                rememberLastScreen('home');
+                rememberLastScreen('orders');
                 setTimeout(() => cartScreen.classList.remove('active'), 300);
             } catch (error) {
                 console.error('Unable to place the cash-on-delivery order.', error);
-                showToast(error.message || 'The order could not be submitted. Please try again.');
+                if (error.code === 'functions/failed-precondition' &&
+                    String(error.message).includes('menu or delivery fee changed')) {
+                    checkoutOrderQuote = null;
+                    placeOrderBtn.disabled = true;
+                    placeOrderBtn.textContent = 'Return to cart to refresh price';
+                    showToast('The price changed. Return to your cart and review a fresh quote before ordering.');
+                } else {
+                    showToast(error.message || 'The order could not be submitted. Please try again.');
+                }
             } finally {
-                placeOrderBtn.disabled = false;
-                placeOrderBtn.textContent = 'Place order';
+                if (checkoutOrderQuote?.minimumOrderMet) {
+                    placeOrderBtn.disabled = false;
+                    placeOrderBtn.textContent = 'Place order';
+                }
                 finishActivity();
             }
         }
     });
 }
+
+document.getElementById('continueBrowsingBtn')?.addEventListener('click', () => {
+    document.getElementById('orderConfirmationScreen').classList.remove('active');
+    rememberLastScreen('home');
+});
+
+document.getElementById('viewOrdersAfterOrderBtn')?.addEventListener('click', () => {
+    document.getElementById('orderConfirmationScreen').classList.remove('active');
+    openCustomerOrders();
+});
+
+document.getElementById('secureOrderHistoryBtn')?.addEventListener('click', () => {
+    document.getElementById('phoneRecoveryStatus').textContent = '';
+    document.getElementById('phoneRecoveryCodeSection').hidden = true;
+    document.getElementById('phoneRecoveryViewOrdersBtn').hidden = true;
+    document.getElementById('phoneRecoveryNumber').value = pendingOrderRecoveryPhone || userPhoneNumber;
+    document.getElementById('phoneRecoveryScreen').dataset.linkCurrentAccount = 'true';
+    document.getElementById('phoneRecoveryScreen').classList.add('active');
+});
+
+document.getElementById('customerOrderPhoneRecoveryBtn')?.addEventListener('click', () => {
+    document.getElementById('phoneRecoveryStatus').textContent = '';
+    document.getElementById('phoneRecoveryCodeSection').hidden = true;
+    document.getElementById('phoneRecoveryViewOrdersBtn').hidden = true;
+    document.getElementById('phoneRecoveryNumber').value = userPhoneNumber;
+    document.getElementById('phoneRecoveryScreen').dataset.linkCurrentAccount = 'true';
+    document.getElementById('phoneRecoveryScreen').classList.add('active');
+});
+
+document.getElementById('loginPhoneOrderRecoveryBtn')?.addEventListener('click', () => {
+    document.getElementById('phoneRecoveryStatus').textContent = '';
+    document.getElementById('phoneRecoveryCodeSection').hidden = true;
+    document.getElementById('phoneRecoveryViewOrdersBtn').hidden = true;
+    document.getElementById('phoneRecoveryNumber').value = '';
+    document.getElementById('phoneRecoveryScreen').dataset.linkCurrentAccount = 'false';
+    document.getElementById('phoneRecoveryScreen').classList.add('active');
+});
+
+document.getElementById('phoneRecoveryBackBtn')?.addEventListener('click', async () => {
+    try {
+        const { cancelCustomerPhoneRecovery } = await import('./modules/customer-auth.js');
+        cancelCustomerPhoneRecovery();
+    } catch (error) {
+        console.error('Unable to clear the phone recovery challenge.', error);
+    }
+    document.getElementById('phoneRecoveryScreen').classList.remove('active');
+});
+
+document.getElementById('sendPhoneRecoveryCodeBtn')?.addEventListener('click', async event => {
+    const button = event.currentTarget;
+    const status = document.getElementById('phoneRecoveryStatus');
+    const phoneNumber = document.getElementById('phoneRecoveryNumber').value;
+    button.disabled = true;
+    status.textContent = 'Sending verification code…';
+    try {
+        const { sendCustomerPhoneRecoveryCode } = await import('./modules/customer-auth.js');
+        const result = await withAppActivity('Sending a phone verification code…', () =>
+            sendCustomerPhoneRecoveryCode(
+                phoneNumber,
+                document.getElementById('phoneRecoveryScreen').dataset.linkCurrentAccount === 'true'
+            )
+        );
+        if (result.alreadyVerified) {
+            status.textContent = 'This phone number is already verified for this account.';
+            document.getElementById('phoneRecoveryViewOrdersBtn').hidden = false;
+        } else {
+            status.textContent = 'Enter the verification code sent by SMS.';
+            document.getElementById('phoneRecoveryCodeSection').hidden = false;
+            document.getElementById('phoneRecoveryCode').focus();
+        }
+    } catch (error) {
+        console.error('Unable to send the phone recovery code.', error);
+        status.textContent = error.message || 'The verification code could not be sent. Please try again.';
+    } finally {
+        button.disabled = false;
+    }
+});
+
+document.getElementById('confirmPhoneRecoveryCodeBtn')?.addEventListener('click', async event => {
+    const button = event.currentTarget;
+    const status = document.getElementById('phoneRecoveryStatus');
+    button.disabled = true;
+    status.textContent = 'Verifying your phone number…';
+    try {
+        const { confirmCustomerPhoneRecoveryCode } = await import('./modules/customer-auth.js');
+        await withAppActivity('Verifying your phone number…', () =>
+            confirmCustomerPhoneRecoveryCode(document.getElementById('phoneRecoveryCode').value)
+        );
+        status.textContent = 'Phone verified. You can now recover orders made with this number on another device.';
+        document.getElementById('phoneRecoveryViewOrdersBtn').hidden = false;
+    } catch (error) {
+        console.error('Unable to verify the customer phone number.', error);
+        status.textContent = error.message || 'The phone number could not be verified. Please try again.';
+    } finally {
+        button.disabled = false;
+    }
+});
+
+document.getElementById('phoneRecoveryViewOrdersBtn')?.addEventListener('click', () => {
+    document.getElementById('phoneRecoveryScreen').classList.remove('active');
+    document.getElementById('orderConfirmationScreen').classList.remove('active');
+    document.getElementById('loginScreen').classList.remove('is-visible');
+    openCustomerOrders();
+});
 
 const allergyScreen = document.getElementById('allergyScreen');
 const allergyBackBtn = document.getElementById('allergyBackBtn');
@@ -3676,7 +3920,7 @@ function renderRiderOperationalOrders(orders) {
         cancelled: 'Cancelled'
     };
     list.innerHTML = `<div class="rider-operational-order-list">${orders.map(order => {
-        const items = order.items.map(item => `${item.quantity} × ${escapeMerchantText(item.name)}`).join(', ');
+        const items = formatOrderItems(order.items);
         const pickupLink = order.merchantAddress
             ? `<a href="https://maps.google.com/?q=${encodeURIComponent(order.merchantAddress)}" target="_blank" rel="noopener noreferrer">Navigate to pickup</a>`
             : '';
@@ -3771,7 +4015,12 @@ async function renderCustomerOrders() {
     orders = orders.map(order => ({
         ...order,
         merchant: order.merchantName || 'Restaurant',
-        items: order.items.map(item => `${item.quantity} × ${item.name}`).join(', '),
+        items: order.items.map(item => {
+            const addons = item.addons?.length
+                ? ` (+ ${item.addons.map(addon => addon.name).join(', ')})`
+                : '';
+            return `${item.quantity} × ${item.name}${addons}`;
+        }).join(', '),
         total: formatMerchantCurrency(order.total),
         deliveryStatus: '',
         createdAt: order.createdAt || ''
@@ -3982,9 +4231,7 @@ function renderAdminLiveOperations(orders, riders) {
         const offerExpired = order.status === 'offered' &&
             (!order.riderOfferExpiresAt || Date.parse(order.riderOfferExpiresAt) <= Date.now());
         const canDispatch = order.status === 'ready' || offerExpired;
-        const items = order.items.map(item =>
-            `${item.quantity} × ${escapeMerchantText(item.name)}`
-        ).join(', ');
+        const items = formatOrderItems(order.items);
         const riderControls = canDispatch
             ? `<div class="admin-live-dispatch-controls">
                 <select data-admin-rider-select="${escapeMerchantText(order.id)}" aria-label="Select rider for order ${escapeMerchantText(order.id)}">
@@ -5531,13 +5778,37 @@ function bindAdminBusinessCatalogManagement() {
         const lines = String(fields.get('products') || '').split(/\r?\n/).map(line => line.trim()).filter(Boolean);
         const products = [];
         for (const [index, line] of lines.entries()) {
-            const [name, category, rawPrice, ...descriptionParts] = line.split('|').map(part => part.trim());
+            const parts = line.split('|').map(part => part.trim());
+            const addonFieldIndex = parts.findIndex(part => /^add-ons?\s*:/i.test(part));
+            const rawAddonField = addonFieldIndex < 0
+                ? ''
+                : parts.splice(addonFieldIndex).join('|').replace(/^add-ons?\s*:/i, '').trim();
+            const [name, category, rawPrice, ...descriptionParts] = parts;
             const price = Number(rawPrice);
             if (!name || !category || !Number.isSafeInteger(price) || price < 1 || !descriptionParts.length) {
                 status.textContent = `Catalogue line ${index + 1} must be: name | category | whole UGX price | description.`;
                 return;
             }
-            products.push({ name, category, price, description: descriptionParts.join(' | ') });
+            const addons = [];
+            if (rawAddonField) {
+                for (const value of rawAddonField.split(';').map(part => part.trim()).filter(Boolean)) {
+                    const separator = value.lastIndexOf('=');
+                    const addonName = separator < 0 ? '' : value.slice(0, separator).trim();
+                    const addonPrice = Number(separator < 0 ? '' : value.slice(separator + 1).trim());
+                    if (!addonName || !Number.isSafeInteger(addonPrice) || addonPrice < 1) {
+                        status.textContent = `Catalogue line ${index + 1} add-ons must be: name=whole UGX price; name=whole UGX price.`;
+                        return;
+                    }
+                    addons.push({ name: addonName, price: addonPrice });
+                }
+            }
+            products.push({
+                name,
+                category,
+                price,
+                description: descriptionParts.join(' | '),
+                addons
+            });
         }
         submitButton.disabled = true;
         status.textContent = 'Saving the pending business and catalogue…';
@@ -5734,9 +6005,7 @@ async function refreshMerchantLiveOrders() {
             return;
         }
         list.innerHTML = orders.map(order => {
-            const items = order.items.map(item =>
-                `${item.quantity} × ${escapeMerchantText(item.name)}`
-            ).join(', ');
+            const items = formatOrderItems(order.items);
             const actions = order.status === 'new'
                 ? `<button class="mini-btn" type="button" data-live-order-id="${escapeMerchantText(order.id)}" data-live-order-status="preparing">Accept · preparing</button><button class="mini-btn danger" type="button" data-live-order-id="${escapeMerchantText(order.id)}" data-live-order-status="cancelled">Cancel</button>`
                 : order.status === 'preparing'
@@ -8297,6 +8566,16 @@ function escapeMerchantText(value) {
         '"': '&quot;',
         "'": '&#39;'
     })[character]);
+}
+
+function formatOrderItems(items) {
+    if (!Array.isArray(items)) return '';
+    return items.map(item => {
+        const addons = Array.isArray(item.addons) && item.addons.length
+            ? ` (+ ${item.addons.map(addon => escapeMerchantText(addon.name)).join(', ')})`
+            : '';
+        return `${item.quantity} × ${escapeMerchantText(item.name)}${addons}`;
+    }).join(', ');
 }
 
 function formatMerchantCurrency(value) {

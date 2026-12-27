@@ -8,6 +8,12 @@ import { HttpsError, onCall } from 'firebase-functions/v2/https';
 import { logger } from 'firebase-functions/logger';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { getCustomerOrderAuthError } from './customer-order-auth.js';
+import {
+    calculateOrderTotals,
+    normalizeOrderItems,
+    normalizePhoneNumber,
+    priceOrderLines
+} from './order-pricing.js';
 import { canTransitionOrderStatus } from './order-workflow.js';
 import { isMarketingCampaignEnabled } from './marketing-campaign.js';
 
@@ -686,7 +692,19 @@ export const listCustomerCatalog = onCall({ region, maxInstances: 5 }, async () 
                     category: String(productDocument.data().category || 'Menu'),
                     description: String(productDocument.data().description || ''),
                     price: Number.isSafeInteger(productDocument.data().price) ? productDocument.data().price : 0,
-                    image: String(productDocument.data().image || '')
+                    image: String(productDocument.data().image || ''),
+                    addons: Array.isArray(productDocument.data().addons)
+                        ? productDocument.data().addons.filter(addon =>
+                            addon && typeof addon.id === 'string' &&
+                            /^[a-z0-9_-]{1,80}$/.test(addon.id) &&
+                            typeof addon.name === 'string' && addon.name.trim() &&
+                            Number.isSafeInteger(addon.price) && addon.price > 0
+                        ).map(addon => ({
+                            id: addon.id,
+                            name: addon.name,
+                            price: addon.price
+                        }))
+                        : []
                 })).filter(product => product.name && product.price > 0)
             };
         }));
@@ -730,12 +748,34 @@ export const saveMerchantCatalog = onCall({ region, maxInstances: 5 }, async req
             throw new HttpsError('invalid-argument', `Catalogue item ${index + 1} has invalid details or price.`);
         }
         const slug = product.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 80);
+        const rawAddons = product.addons === undefined ? [] : product.addons;
+        if (!Array.isArray(rawAddons) || rawAddons.length > 10) {
+            throw new HttpsError('invalid-argument', `Catalogue item ${index + 1} has invalid add-ons.`);
+        }
+        const addons = rawAddons.map(addon => {
+            if (!addon || typeof addon !== 'object' ||
+                typeof addon.name !== 'string' || !addon.name.trim() || addon.name.trim().length > 80 ||
+                !Number.isSafeInteger(addon.price) || addon.price < 1 || addon.price > 1000000) {
+                throw new HttpsError('invalid-argument', `Catalogue item ${index + 1} has an invalid add-on.`);
+            }
+            const addonSlug = addon.name.trim().toLowerCase()
+                .replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60);
+            return {
+                id: addonSlug || `option-${index + 1}`,
+                name: addon.name.trim(),
+                price: addon.price
+            };
+        });
+        if (new Set(addons.map(addon => addon.id)).size !== addons.length) {
+            throw new HttpsError('invalid-argument', `Catalogue item ${index + 1} add-on names must be unique.`);
+        }
         return {
             id: `item-${slug || 'product'}-${index + 1}`,
             name: product.name.trim(),
             category: product.category.trim(),
             description: (product.description || '').trim().slice(0, 500),
-            price: product.price
+            price: product.price,
+            addons
         };
     });
     if (new Set(normalizedProducts.map(product => product.id)).size !== normalizedProducts.length) {
@@ -866,6 +906,89 @@ export const setMerchantOrderingAvailability = onCall({ region, maxInstances: 5 
     return { merchantId: staff.merchantId, isOpen };
 });
 
+function validateOrderMerchant(merchant, merchantPrivate) {
+    if (merchant.status !== 'active' || merchant.orderingEnabled !== true ||
+        merchant.orderingOpen !== true || merchant.sampleData === true ||
+        merchant.town !== 'Mbale City' ||
+        typeof merchantPrivate.ownerUid !== 'string' || !merchantPrivate.ownerUid) {
+        throw new HttpsError('failed-precondition', 'This restaurant is not accepting Mbale orders.');
+    }
+    if (!Number.isSafeInteger(merchant.deliveryFee) || merchant.deliveryFee < 0 ||
+        !Number.isSafeInteger(merchant.minimumOrder) || merchant.minimumOrder < 0) {
+        throw new HttpsError('failed-precondition', 'This restaurant has not configured its delivery fee and minimum order.');
+    }
+}
+
+function normalizeRequestedOrderItems(items) {
+    try {
+        return normalizeOrderItems(items);
+    } catch (error) {
+        throw new HttpsError('invalid-argument', error.message);
+    }
+}
+
+async function priceOrderInTransaction(transaction, merchantRef, merchant, normalizedItems, tipAmount) {
+    const productsById = new Map();
+    for (const item of normalizedItems) {
+        if (productsById.has(item.productId)) continue;
+        const productSnapshot = await transaction.get(
+            merchantRef.collection('menuItems').doc(item.productId)
+        );
+        if (productSnapshot.exists) productsById.set(item.productId, productSnapshot.data());
+    }
+
+    let lines;
+    let totals;
+    try {
+        lines = priceOrderLines(normalizedItems, productsById);
+        totals = calculateOrderTotals(lines, merchant.deliveryFee, tipAmount);
+    } catch (error) {
+        throw new HttpsError('failed-precondition', error.message);
+    }
+    if (tipAmount > totals.subtotal) {
+        throw new HttpsError('invalid-argument', 'The tip cannot exceed the item subtotal.');
+    }
+    return {
+        ...totals,
+        lines,
+        minimumOrder: merchant.minimumOrder,
+        minimumOrderMet: totals.subtotal >= merchant.minimumOrder
+    };
+}
+
+export const quoteCustomerOrder = onCall({ region, maxInstances: 10 }, async request => {
+    const authError = getCustomerOrderAuthError(request.auth);
+    if (authError === 'unauthenticated') {
+        throw new HttpsError('unauthenticated', 'Sign in or continue as a guest to review an order.');
+    }
+    if (authError) throw new HttpsError('permission-denied', 'Only customer accounts can review customer orders.');
+
+    const data = request.data;
+    const merchantId = data?.merchantId;
+    const tipAmount = data?.tipAmount === undefined ? 0 : data.tipAmount;
+    if (typeof merchantId !== 'string' || !/^[A-Za-z0-9_-]{1,120}$/.test(merchantId)) {
+        throw new HttpsError('invalid-argument', 'Select a valid restaurant.');
+    }
+    if (!Number.isSafeInteger(tipAmount) || tipAmount < 0 || tipAmount > 100000) {
+        throw new HttpsError('invalid-argument', 'The courier tip is invalid.');
+    }
+    const normalizedItems = normalizeRequestedOrderItems(data.items);
+    const db = getFirestore();
+    const merchantRef = db.collection('merchants').doc(merchantId);
+    return db.runTransaction(async transaction => {
+        const [merchantSnapshot, merchantPrivateSnapshot] = await Promise.all([
+            transaction.get(merchantRef),
+            transaction.get(db.collection('merchantPrivate').doc(merchantId))
+        ]);
+        if (!merchantSnapshot.exists || !merchantPrivateSnapshot.exists) {
+            throw new HttpsError('not-found', 'This restaurant is not available.');
+        }
+        const merchant = merchantSnapshot.data();
+        validateOrderMerchant(merchant, merchantPrivateSnapshot.data());
+        return priceOrderInTransaction(transaction, merchantRef, merchant, normalizedItems, tipAmount);
+    });
+});
+
 export const createCashOnDeliveryOrder = onCall({ region, maxInstances: 10 }, async request => {
     const authError = getCustomerOrderAuthError(request.auth);
     if (authError === 'unauthenticated') {
@@ -887,9 +1010,6 @@ export const createCashOnDeliveryOrder = onCall({ region, maxInstances: 10 }, as
     }
     if (typeof requestId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId)) {
         throw new HttpsError('invalid-argument', 'A valid order request ID is required.');
-    }
-    if (!Array.isArray(items) || items.length < 1 || items.length > 30) {
-        throw new HttpsError('invalid-argument', 'An order must contain between 1 and 30 menu items.');
     }
     if (!deliveryAddress || typeof deliveryAddress !== 'object' ||
         typeof deliveryAddress.fullAddress !== 'string' ||
@@ -919,28 +1039,24 @@ export const createCashOnDeliveryOrder = onCall({ region, maxInstances: 10 }, as
         !Number.isSafeInteger(tipAmount) || tipAmount < 0 || tipAmount > 100000) {
         throw new HttpsError('invalid-argument', 'Recipient details, notes, or tip amount are invalid.');
     }
-
-    const normalizedItems = items.map(item => {
-        if (!item || typeof item !== 'object' ||
-            typeof item.productId !== 'string' || !/^[A-Za-z0-9_-]{1,120}$/.test(item.productId) ||
-            !Number.isSafeInteger(item.quantity) || item.quantity < 1 || item.quantity > 30) {
-            throw new HttpsError('invalid-argument', 'A menu item or quantity is invalid.');
-        }
-        return { productId: item.productId, quantity: item.quantity };
-    });
-    if (new Set(normalizedItems.map(item => item.productId)).size !== normalizedItems.length) {
-        throw new HttpsError('invalid-argument', 'Combine duplicate menu items before ordering.');
+    if (!Number.isSafeInteger(data.expectedTotal) || data.expectedTotal < 0) {
+        throw new HttpsError('invalid-argument', 'Review the current price before placing your order.');
     }
+    const normalizedItems = normalizeRequestedOrderItems(items);
+    const contactPhoneE164 = normalizePhoneNumber(contactPhone);
+    if (!contactPhoneE164) throw new HttpsError('invalid-argument', 'Enter a valid contact number.');
 
     const orderInput = {
         merchantId,
         items: normalizedItems,
         deliveryAddress: deliveryAddress.fullAddress.trim(),
         contactPhone,
+        contactPhoneE164,
         recipientName,
         notes,
         tipAmount,
-        needsCutlery: data.needsCutlery === true
+        needsCutlery: data.needsCutlery === true,
+        expectedTotal: data.expectedTotal
     };
     const payloadHash = createHash('sha256').update(JSON.stringify(orderInput)).digest('hex');
     const db = getFirestore();
@@ -961,6 +1077,7 @@ export const createCashOnDeliveryOrder = onCall({ region, maxInstances: 10 }, as
                 repeated: true,
                 subtotal: previousData.subtotal,
                 deliveryFee: previousData.deliveryFee,
+                tipAmount: previousData.tipAmount,
                 total: previousData.total
             };
         }
@@ -974,49 +1091,15 @@ export const createCashOnDeliveryOrder = onCall({ region, maxInstances: 10 }, as
         }
         const merchant = merchantSnapshot.data();
         const merchantPrivate = merchantPrivateSnapshot.data();
-        if (merchant.status !== 'active' || merchant.orderingEnabled !== true ||
-            merchant.orderingOpen !== true || merchant.sampleData === true ||
-            merchant.town !== 'Mbale City' ||
-            typeof merchantPrivate.ownerUid !== 'string' || !merchantPrivate.ownerUid) {
-            throw new HttpsError('failed-precondition', 'This restaurant is not accepting Mbale orders.');
+        validateOrderMerchant(merchant, merchantPrivate);
+        const quote = await priceOrderInTransaction(
+            transaction, merchantRef, merchant, normalizedItems, tipAmount
+        );
+        if (quote.total !== data.expectedTotal) {
+            throw new HttpsError('failed-precondition', 'The menu or delivery fee changed. Review the updated total and try again.');
         }
-        if (!Number.isSafeInteger(merchant.deliveryFee) || merchant.deliveryFee < 0) {
-            throw new HttpsError('failed-precondition', 'This restaurant has not configured a delivery fee.');
-        }
-        if (!Number.isSafeInteger(merchant.minimumOrder) || merchant.minimumOrder < 0) {
-            throw new HttpsError('failed-precondition', 'This restaurant has not configured a minimum order.');
-        }
-
-        const lines = [];
-        for (const item of normalizedItems) {
-            const productRef = merchantRef.collection('menuItems').doc(item.productId);
-            const productSnapshot = await transaction.get(productRef);
-            if (!productSnapshot.exists) throw new HttpsError('not-found', 'A menu item is no longer available.');
-            const product = productSnapshot.data();
-            if (product.active !== true || !Number.isSafeInteger(product.price) || product.price < 1 ||
-                typeof product.name !== 'string' || !product.name.trim() || product.name.length > 160) {
-                throw new HttpsError('failed-precondition', 'A menu item is unavailable or has an invalid price.');
-            }
-            lines.push({
-                productId: item.productId,
-                name: String(product.name || ''),
-                unitPrice: product.price,
-                quantity: item.quantity,
-                lineTotal: product.price * item.quantity
-            });
-        }
-
-        const subtotal = lines.reduce((sum, item) => sum + item.lineTotal, 0);
-        if (!Number.isSafeInteger(subtotal) || tipAmount > subtotal) {
-            throw new HttpsError('invalid-argument', 'The order total is invalid.');
-        }
-        if (subtotal < merchant.minimumOrder) {
+        if (!quote.minimumOrderMet) {
             throw new HttpsError('failed-precondition', 'The restaurant minimum order has not been met.');
-        }
-
-        const total = subtotal + merchant.deliveryFee + tipAmount;
-        if (!Number.isSafeInteger(total)) {
-            throw new HttpsError('failed-precondition', 'The order total is too large to process.');
         }
         const orderRecord = {
             customerUid: request.auth.uid,
@@ -1026,16 +1109,17 @@ export const createCashOnDeliveryOrder = onCall({ region, maxInstances: 10 }, as
             merchantName: String(merchant.name || ''),
             merchantAddress: String(merchant.address || ''),
             merchantCoordinates: merchant.coordinates || null,
-            items: lines,
             deliveryAddress: deliveryAddress.fullAddress.trim(),
             contactPhone,
+            contactPhoneE164,
             recipientName,
             notes,
             needsCutlery: data.needsCutlery === true,
-            subtotal,
-            deliveryFee: merchant.deliveryFee,
+            items: quote.lines,
+            subtotal: quote.subtotal,
+            deliveryFee: quote.deliveryFee,
             tipAmount,
-            total,
+            total: quote.total,
             currency: 'UGX',
             paymentMethod: 'cash_on_delivery',
             status: 'new',
@@ -1047,17 +1131,19 @@ export const createCashOnDeliveryOrder = onCall({ region, maxInstances: 10 }, as
         transaction.create(idempotencyRef, {
             orderId: orderRef.id,
             payloadHash,
-            subtotal,
-            deliveryFee: merchant.deliveryFee,
-            total,
+            subtotal: quote.subtotal,
+            deliveryFee: quote.deliveryFee,
+            tipAmount,
+            total: quote.total,
             createdAt: FieldValue.serverTimestamp()
         });
         return {
             id: orderRef.id,
             repeated: false,
-            subtotal,
-            deliveryFee: merchant.deliveryFee,
-            total,
+            subtotal: quote.subtotal,
+            deliveryFee: quote.deliveryFee,
+            tipAmount,
+            total: quote.total,
             merchantOwnerUid: merchantPrivate.ownerUid
         };
     });
@@ -1082,6 +1168,7 @@ export const createCashOnDeliveryOrder = onCall({ region, maxInstances: 10 }, as
         repeated: order.repeated,
         subtotal: order.subtotal,
         deliveryFee: order.deliveryFee,
+        tipAmount: order.tipAmount || 0,
         total: order.total
     };
 });
@@ -1096,14 +1183,32 @@ export const listCustomerOrders = onCall({ region, maxInstances: 10 }, async req
     }
 
     const db = getFirestore();
-    const snapshot = await db
-        .collection('orders')
-        .where('customerUid', '==', request.auth.uid)
-        .orderBy('createdAt', 'desc')
-        .limit(50)
-        .get();
+    const orderQueries = [
+        db.collection('orders')
+            .where('customerUid', '==', request.auth.uid)
+            .orderBy('createdAt', 'desc')
+            .limit(50)
+            .get()
+    ];
+    const verifiedPhone = normalizePhoneNumber(request.auth.token.phone_number || '');
+    if (verifiedPhone) {
+        orderQueries.push(
+            db.collection('orders')
+                .where('contactPhoneE164', '==', verifiedPhone)
+                .limit(50)
+                .get()
+        );
+    }
+    const snapshots = await Promise.all(orderQueries);
+    const documentsById = new Map();
+    snapshots.forEach(snapshot => snapshot.docs.forEach(document => documentsById.set(document.id, document)));
+    const orderDocuments = [...documentsById.values()]
+        .sort((left, right) =>
+            (right.data().createdAt?.toMillis?.() || 0) - (left.data().createdAt?.toMillis?.() || 0)
+        )
+        .slice(0, 50);
     return {
-        orders: await Promise.all(snapshot.docs.map(async document => {
+        orders: await Promise.all(orderDocuments.map(async document => {
             const order = document.data();
             const activeDelivery = ['accepted', 'picked-up', 'in-transit'].includes(order.status);
             const riderSnapshot = activeDelivery && typeof order.riderUid === 'string'
@@ -1115,7 +1220,14 @@ export const listCustomerOrders = onCall({ region, maxInstances: 10 }, async req
             return {
                 id: document.id,
                 merchantName: order.merchantName || '',
-                items: Array.isArray(order.items) ? order.items : [],
+                items: Array.isArray(order.items) ? order.items.map(item => ({
+                    name: String(item.name || ''),
+                    quantity: Number.isSafeInteger(item.quantity) ? item.quantity : 0,
+                    addons: Array.isArray(item.addons) ? item.addons.map(addon => ({
+                        name: String(addon.name || ''),
+                        unitPrice: Number.isSafeInteger(addon.unitPrice) ? addon.unitPrice : 0
+                    })) : []
+                })) : [],
                 deliveryAddress: order.deliveryAddress || '',
                 total: order.total,
                 currency: order.currency || 'UGX',

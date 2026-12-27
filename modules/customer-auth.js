@@ -2,6 +2,18 @@ import { firebaseSdkUrl, getFirebaseApp } from './firebase.js';
 import { MAX_IMAGE_UPLOAD_BYTES, prepareImageForUpload } from './image-optimization.js';
 
 let authContextPromise;
+let phoneRecoveryConfirmation;
+let phoneRecoveryVerifier;
+
+function normalizePhoneForAuth(phoneNumber) {
+    if (typeof phoneNumber !== 'string') return '';
+    const value = phoneNumber.trim();
+    let digits = value.replace(/\D/g, '');
+    if (digits.startsWith('00')) digits = digits.slice(2);
+    else if (!value.startsWith('+') && digits.startsWith('0')) digits = `256${digits.slice(1)}`;
+    else if (!value.startsWith('+') && !digits.startsWith('256')) digits = `256${digits}`;
+    return digits.length >= 8 && digits.length <= 15 ? `+${digits}` : '';
+}
 
 async function getAuthContext() {
     if (!authContextPromise) {
@@ -147,19 +159,101 @@ export async function uploadCustomerProfilePhoto(file) {
     return { photoPath, photoURL, size: uploaded.metadata.size };
 }
 
-export async function placeCashOnDeliveryOrder(order) {
+async function ensureCustomerOrderSession() {
     const { auth, authSdk } = await getAuthContext();
     await auth.authStateReady();
     if (!auth.currentUser) await authSdk.signInAnonymously(auth);
+    return { auth, authSdk };
+}
 
-    const [app, functionsSdk] = await Promise.all([
-        getFirebaseApp(),
-        import(`${firebaseSdkUrl}/firebase-functions.js`)
-    ]);
-    const functions = functionsSdk.getFunctions(app, 'africa-south1');
-    const placeOrder = functionsSdk.httpsCallable(functions, 'createCashOnDeliveryOrder');
-    const result = await placeOrder(order);
-    return result.data;
+export async function quoteCashOnDeliveryOrder(order) {
+    await ensureCustomerOrderSession();
+    return callAppFunction('quoteCustomerOrder', order);
+}
+
+export async function placeCashOnDeliveryOrder(order) {
+    await ensureCustomerOrderSession();
+    return callAppFunction('createCashOnDeliveryOrder', order);
+}
+
+function clearPhoneRecoveryVerifier() {
+    phoneRecoveryVerifier?.clear();
+    phoneRecoveryVerifier = null;
+}
+
+function createPhoneRecoveryVerifier(auth, authSdk) {
+    clearPhoneRecoveryVerifier();
+    phoneRecoveryVerifier = new authSdk.RecaptchaVerifier(auth, 'phoneRecoveryRecaptcha', {
+        size: 'invisible'
+    });
+    return phoneRecoveryVerifier;
+}
+
+export async function sendCustomerPhoneRecoveryCode(phoneNumber, linkCurrentAccount = true) {
+    const normalizedPhone = normalizePhoneForAuth(phoneNumber);
+    if (!normalizedPhone) throw new Error('Enter a valid phone number with country code.');
+
+    const { auth, authSdk } = await getAuthContext();
+    await auth.authStateReady();
+    if (linkCurrentAccount && !auth.currentUser) await authSdk.signInAnonymously(auth);
+    const currentUser = auth.currentUser;
+    if (currentUser?.phoneNumber === normalizedPhone) return { alreadyVerified: true };
+    if (linkCurrentAccount && currentUser?.phoneNumber) {
+        throw new Error('This account already has a different verified phone number. Sign out before recovering another account.');
+    }
+
+    let verifier = createPhoneRecoveryVerifier(auth, authSdk);
+    try {
+        phoneRecoveryConfirmation = linkCurrentAccount && currentUser
+            ? await authSdk.linkWithPhoneNumber(currentUser, normalizedPhone, verifier)
+            : await authSdk.signInWithPhoneNumber(auth, normalizedPhone, verifier);
+        return { alreadyVerified: false };
+    } catch (error) {
+        clearPhoneRecoveryVerifier();
+        if (error.code === 'auth/credential-already-in-use' && currentUser?.isAnonymous) {
+            verifier = createPhoneRecoveryVerifier(auth, authSdk);
+            try {
+                phoneRecoveryConfirmation = await authSdk.signInWithPhoneNumber(auth, normalizedPhone, verifier);
+                return { alreadyVerified: false };
+            } catch (fallbackError) {
+                clearPhoneRecoveryVerifier();
+                if (fallbackError.code === 'auth/operation-not-allowed') {
+                    throw new Error('Phone sign-in is disabled. Enable Phone in Firebase Authentication before using order recovery.');
+                }
+                throw fallbackError;
+            }
+        }
+        if (['auth/credential-already-in-use', 'auth/phone-number-already-exists'].includes(error.code)) {
+            throw new Error('This phone number belongs to another account. Sign out, then use phone recovery from the sign-in screen.');
+        }
+        if (error.code === 'auth/operation-not-allowed') {
+            throw new Error('Phone sign-in is disabled. Enable Phone in Firebase Authentication before using order recovery.');
+        }
+        throw error;
+    }
+}
+
+export async function confirmCustomerPhoneRecoveryCode(code) {
+    if (!phoneRecoveryConfirmation) throw new Error('Request a verification code first.');
+    const verificationCode = typeof code === 'string' ? code.trim() : '';
+    if (!/^\d{4,8}$/.test(verificationCode)) throw new Error('Enter the verification code from your SMS.');
+    try {
+        const result = await phoneRecoveryConfirmation.confirm(verificationCode);
+        phoneRecoveryConfirmation = null;
+        clearPhoneRecoveryVerifier();
+        window.dispatchEvent(new Event('ingofood:auth-state-changed'));
+        return { phoneNumber: result.user.phoneNumber };
+    } catch (error) {
+        if (error.code === 'auth/invalid-verification-code') {
+            throw new Error('That verification code is incorrect. Check the SMS and try again.');
+        }
+        throw error;
+    }
+}
+
+export function cancelCustomerPhoneRecovery() {
+    phoneRecoveryConfirmation = null;
+    clearPhoneRecoveryVerifier();
 }
 
 export async function listCustomerOrders() {

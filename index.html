@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta name="application-version" content="1.1.5">
+<meta name="application-version" content="1.1.7">
 <title>INGOFOOD MULEMBE | Fresh Food Delivery</title>
 <meta name="description" content="INGOFOOD MULEMBE brings your favorite local meals to your door, fresh and delivered with care.">
 <meta name="theme-color" content="#168457">
@@ -36,7 +36,7 @@
       <h1 class="splash-title">INGOFOOD <span>MULEMBE</span></h1>
       <p class="splash-description">Your favorite local meals, made fresh and delivered with care.</p>
       <p class="splash-loading-status" role="status" aria-live="polite"><span aria-hidden="true"></span>Checking your session…</p>
-      <p class="splash-version" id="splashAppVersion">Version 1.1.5</p>
+      <p class="splash-version" id="splashAppVersion">Version 1.1.7</p>
     </div>
   </div>
 </div>
@@ -118,6 +118,7 @@
         <span class="google-g" aria-hidden="true">G</span> Continue with Google
       </button>
       <p class="login-signup"><span id="loginSignupPrompt">Don't have an account?</span> <button id="toggleSignupMode" class="login-text-button" type="button">Sign up</button></p>
+      <button id="loginPhoneOrderRecoveryBtn" class="login-text-button" type="button">Recover guest orders with your phone</button>
     </section>
   </div>
 </main>
@@ -330,7 +331,7 @@
         <img class="profile-header-photo" id="catHeaderProfilePhoto" alt="">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.5"></circle><path d="M5 20a7 7 0 0 1 14 0"></path></svg>
       </button>
-      <button class="cat-header-action" id="catNotificationsBtn" type="button" aria-label="Notifications" title="Notifications">
+      <button class="cat-header-action" id="catNotificationsBtn" type="button" aria-label="Enable order status notifications" title="Enable order status notifications">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"></path><path d="M10 21h4"></path></svg>
       </button>
     </div>
@@ -440,7 +441,7 @@
         <img class="profile-header-photo" id="resHeaderProfilePhoto" alt="">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.5"></circle><path d="M5 20a7 7 0 0 1 14 0"></path></svg>
       </button>
-      <button class="res-action-btn" id="resNotificationsBtn" type="button" aria-label="Notifications" title="Notifications">
+      <button class="res-action-btn" id="resNotificationsBtn" type="button" aria-label="Enable order status notifications" title="Enable order status notifications">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"></path><path d="M10 21h4"></path></svg>
       </button>
       <button class="res-action-btn" id="resShareBtn" type="button" aria-label="Share restaurant">↗</button>
@@ -757,16 +758,15 @@
     <p class="dish-desc-full" id="dishDetailDesc"></p>
     <div class="dish-addons" id="dishDetailAddons">
       <h3>Add-ons</h3>
-      <label class="addon-item"><div class="addon-info"><span class="addon-name">Extra Cheese</span><span class="addon-price" data-price="5.00">+ 5.00</span></div><input type="checkbox" class="addon-checkbox"><span class="custom-checkbox"></span></label>
-      <label class="addon-item"><div class="addon-info"><span class="addon-name">Spicy Sauce</span><span class="addon-price" data-price="2.50">+ 2.50</span></div><input type="checkbox" class="addon-checkbox"><span class="custom-checkbox"></span></label>
+      <div id="dishDetailAddonOptions"></div>
     </div>
     <div class="dish-price-large" id="dishDetailPrice"></div>
   </div>
   <div class="dish-footer">
     <div class="quantity-selector-large">
-      <span class="quantity-btn-large minus">-</span>
-      <span class="quantity-value-large">1</span>
-      <span class="quantity-btn-large plus">+</span>
+      <button class="quantity-btn-large minus" type="button" aria-label="Decrease quantity">−</button>
+      <span class="quantity-value-large" aria-live="polite">1</span>
+      <button class="quantity-btn-large plus" type="button" aria-label="Increase quantity">+</button>
     </div>
     <button class="add-to-cart-large-btn">Add to cart</button>
   </div>
@@ -798,7 +798,7 @@
     <!-- Content populated by JS -->
   </div>
   <div class="checkout-footer">
-    <p class="checkout-demo-note">Cash on delivery is supported. Sample menu items cannot be ordered.</p>
+    <p class="checkout-demo-note">Cash on delivery. Review the full price before placing your order. <a href="/customer-terms.html">Terms</a> · <a href="/customer-privacy.html">Privacy</a></p>
     <button class="place-order-btn" id="placeOrderBtn" type="button">Place order</button>
   </div>
 </div>
@@ -843,7 +843,7 @@
     <div id="userPhoneCloseBtn" class="user-phone-close-btn">✖</div>
   </div>
   <div class="user-phone-content">
-    <p>Used for order contact in this demo. Phone verification is not connected yet.</p>
+    <p>This number is used to contact you about delivery. It is not verified.</p>
     <label>Phone Number</label>
     <div class="phone-input-group">
       <input type="text" id="userPhonePrefix" placeholder="+256" value="+256">
@@ -862,6 +862,46 @@
   </div>
   <div class="generic-content" id="favoritesContent">
     <!-- Populated by JS -->
+  </div>
+</div>
+
+<div id="orderConfirmationScreen" class="generic-screen" role="dialog" aria-modal="true" aria-labelledby="orderConfirmationTitle">
+  <div class="generic-header">
+    <span class="generic-title" id="orderConfirmationTitle">Order placed</span>
+  </div>
+  <div class="generic-content order-confirmation-content">
+    <p>Your order has been sent to the restaurant.</p>
+    <div class="order-reference-card">
+      <span>Order reference</span>
+      <strong id="orderConfirmationReference"></strong>
+    </div>
+    <div id="orderConfirmationBreakdown" class="order-confirmation-breakdown"></div>
+    <p>Pay the confirmed amount in cash on delivery.</p>
+    <a id="orderConfirmationSupportLink" class="order-support-link" target="_blank" rel="noopener noreferrer">Contact support with this reference</a>
+    <button id="secureOrderHistoryBtn" type="button" class="order-primary-action">Verify phone to recover orders on another device</button>
+    <button id="viewOrdersAfterOrderBtn" type="button" class="order-secondary-action">View my orders</button>
+    <button id="continueBrowsingBtn" type="button" class="order-secondary-action">Continue browsing</button>
+  </div>
+</div>
+
+<div id="phoneRecoveryScreen" class="generic-screen" role="dialog" aria-modal="true" aria-labelledby="phoneRecoveryTitle">
+  <div class="generic-header">
+    <button class="generic-back-btn" id="phoneRecoveryBackBtn" type="button" aria-label="Back to order confirmation">←</button>
+    <span class="generic-title" id="phoneRecoveryTitle">Recover guest orders</span>
+  </div>
+  <div class="generic-content phone-recovery-content">
+    <p>Verify the same phone number used for your order. Once verified, you can view matching orders on this device or another device. Phone recovery requires Phone sign-in to be enabled in Firebase Authentication; use the order reference and support if verification is not available.</p>
+    <label for="phoneRecoveryNumber">Phone number</label>
+    <input id="phoneRecoveryNumber" type="tel" autocomplete="tel" inputmode="tel" placeholder="+256 7XX XXX XXX">
+    <div id="phoneRecoveryRecaptcha"></div>
+    <button id="sendPhoneRecoveryCodeBtn" type="button" class="order-primary-action">Send verification code</button>
+    <div id="phoneRecoveryCodeSection" hidden>
+      <label for="phoneRecoveryCode">Verification code</label>
+      <input id="phoneRecoveryCode" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="8">
+      <button id="confirmPhoneRecoveryCodeBtn" type="button" class="order-primary-action">Verify phone number</button>
+    </div>
+    <button id="phoneRecoveryViewOrdersBtn" type="button" class="order-secondary-action" hidden>View recovered orders</button>
+    <p id="phoneRecoveryStatus" role="status" aria-live="polite"></p>
   </div>
 </div>
 
@@ -902,9 +942,9 @@
             <div><span class="menu-icon">❤️</span> My Favorites</div>
             <span>></span>
         </div>
-        <div class="profile-menu-item">
-            <div><span class="menu-icon">💳</span> Payment Methods</div>
-            <span>></span>
+        <div class="profile-menu-item profile-menu-information">
+            <span><span class="menu-icon">💵</span> Cash on delivery</span>
+            <span>Mobile money unavailable</span>
         </div>
         <button class="profile-menu-item" type="button" data-auth-sign-out>
             <span><span class="menu-icon">↪</span> Sign out</span>
@@ -913,18 +953,19 @@
     </div>
     <div class="profile-section-title">General</div>
     <div style="background: #fff; border-radius: 12px; overflow: hidden; box-shadow: 0 2px 5px rgba(0,0,0,0.05);">
-        <div class="profile-menu-item">
-            <div><span class="menu-icon">💬</span> Help & Support</div>
-            <span>></span>
-        </div>
-        <div class="profile-menu-item">
-            <div><span class="menu-icon">📜</span> Terms of Service</div>
-            <span>></span>
-        </div>
+        <a class="profile-menu-item profile-menu-link" href="/customer-help.html">
+            <span><span class="menu-icon">💬</span> Help & Support</span><span>›</span>
+        </a>
+        <a class="profile-menu-item profile-menu-link" href="/customer-terms.html">
+            <span><span class="menu-icon">📜</span> Terms of Service</span><span>›</span>
+        </a>
+        <a class="profile-menu-item profile-menu-link" href="/customer-privacy.html">
+            <span><span class="menu-icon">🔒</span> Privacy</span><span>›</span>
+        </a>
     </div>
     
     <div style="margin-top: 25px; text-align: center; color: #999; font-size: 0.9em;">
-        <span id="appVersion">Version 1.1.5</span>
+        <span id="appVersion">Version 1.1.7</span>
     </div>
   </div>
 </div>
@@ -945,14 +986,14 @@
     <label class="payment-option-item">
       <div class="payment-option-info">
         <span class="payment-icon" style="color: #ffcb00;">●</span>
-        <span>MTN Mobile Money <small>Coming soon</small></span>
+        <span>MTN Mobile Money <small>Not configured for launch</small></span>
       </div>
       <input type="radio" name="paymentMethod" value="mtn" data-icon="📱" data-text="MTN Mobile Money" disabled>
     </label>
     <label class="payment-option-item">
       <div class="payment-option-info">
         <span class="payment-icon" style="color: #ed1c24;">●</span>
-        <span>Airtel Money <small>Coming soon</small></span>
+        <span>Airtel Money <small>Not configured for launch</small></span>
       </div>
       <input type="radio" name="paymentMethod" value="airtel" data-icon="📱" data-text="Airtel Money" disabled>
     </label>
@@ -1172,6 +1213,7 @@
   </div>
   <div class="generic-content customer-orders-content">
     <p class="customer-orders-note">Your order status and delivery details will appear here.</p>
+    <button id="customerOrderPhoneRecoveryBtn" type="button" class="order-secondary-action">Verify a phone to recover orders on another device</button>
     <div id="customerOrdersList" class="customer-orders-list" aria-live="polite"></div>
   </div>
 </div>
@@ -1397,7 +1439,7 @@
                 <label>Nearby landmark<input name="landmark" type="text" maxlength="120" required /></label>
                 <label>Delivery fee (UGX)<input name="deliveryFee" type="number" min="0" max="1000000" step="1" required /></label>
                 <label>Minimum order (UGX)<input name="minimumOrder" type="number" min="0" max="10000000" step="1" required /></label>
-                <label class="admin-catalog-menu-field">Menu / catalogue items<textarea name="products" rows="7" required placeholder="Beef pilau | Local meals | 18000 | Spiced rice with beef&#10;Egg rolex | Quick bites | 5000 | Chapati rolled with egg"></textarea><small>One item per line: name | category | price in whole UGX | description. Prices are confirmed by the merchant.</small></label>
+                <label class="admin-catalog-menu-field">Menu / catalogue items<textarea name="products" rows="7" required placeholder="Beef pilau | Local meals | 18000 | Spiced rice with beef | add-ons: extra beef=5000; avocado=2000&#10;Egg rolex | Quick bites | 5000 | Chapati rolled with egg"></textarea><small>One item per line: name | category | price in whole UGX | description. Optional final field: add-ons: name=price; name=price. Confirm all prices with the merchant.</small></label>
               </div>
               <div class="admin-vendor-form-actions">
                 <button class="mini-btn" id="adminBusinessCatalogSubmit" type="submit">Save pending business</button>
