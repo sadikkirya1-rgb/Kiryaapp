@@ -1426,6 +1426,15 @@ function populateSearchPopularShops() {
     container.replaceChildren();
 
     const vendors = getCustomerVendorListings('Food');
+    if (!vendors.length) {
+        const emptyState = document.createElement('p');
+        emptyState.className = 'vendor-location-empty';
+        emptyState.textContent = getSavedDeliveryLocation()
+            ? 'No restaurants are available yet. Businesses will appear here after the admin adds them.'
+            : 'Choose a delivery address to see restaurants serving your area.';
+        container.appendChild(emptyState);
+        return;
+    }
     const shops = vendors.slice(0, 6).map(vendor => ({
         name: vendor.name,
         subtitle: vendor.orderingOpen
@@ -1631,6 +1640,9 @@ async function loadCustomerCatalog() {
       populateSearchPopularShops();
       populateSearchAllItems();
   }
+  if (document.getElementById('favoritesScreen')?.classList.contains('active')) {
+      renderFavorites();
+  }
 }
 
 function createCustomerVendorCard(vendor, index) {
@@ -1695,7 +1707,7 @@ function renderHomeRestaurants() {
         location
             ? customerCatalogError
                 ? 'The live catalog could not be loaded. Check your connection and try again.'
-                : 'No restaurants available yet.'
+                : 'No restaurants are available yet. Businesses will appear here after the admin adds them.'
             : 'Choose a delivery address to see restaurants serving your area.'
     );
 }
@@ -1773,7 +1785,7 @@ function renderCategoryContent(category) {
         customerLocation
             ? customerCatalogError
                 ? 'The live catalog could not be loaded. Check your connection and try again.'
-                : `No registered vendors currently deliver to ${customerLocation.town}. Try another category or update your delivery address.`
+                : 'No businesses are available yet. They will appear here after the admin adds them.'
             : 'Choose a delivery address to see vendors serving your area.'
     );
   }
@@ -1844,6 +1856,8 @@ catBackBtn.addEventListener('click', navigateBack);
 
 /* Restaurant Screen Logic */
 const restaurantScreen = document.getElementById('restaurantScreen');
+document.getElementById('resMenuNav')?.replaceChildren();
+document.getElementById('resMenuContent')?.replaceChildren();
 const resBackBtn = document.getElementById('resBackBtn');
 const resCloseBtn = document.getElementById('resCloseBtn');
 const resShareBtn = document.getElementById('resShareBtn');
@@ -1887,27 +1901,27 @@ if (catNotificationsBtn) catNotificationsBtn.addEventListener('click', enableCus
 function openRestaurant(name, menuData, vendor = null) {
   document.getElementById('resScreenName').textContent = name;
     rememberLastScreen('restaurant', { name });
+
+  const navContainer = document.getElementById('resMenuNav');
+  const contentContainer = document.getElementById('resMenuContent');
+  navContainer.replaceChildren();
+  contentContainer.replaceChildren();
   
-  // Default to Food menu if no menuData provided
-  const menu = menuData || categoryConfig["Food"].menu;
+  const menu = menuData || [];
   const restaurantPhoto = getProductPhotoSource(vendor?.image);
   const coverImage = document.getElementById('resCoverImage');
   const profileImage = document.getElementById('resProfileImage');
   if (coverImage) {
-      coverImage.src = restaurantPhoto;
+      if (restaurantPhoto) coverImage.src = restaurantPhoto;
+      else coverImage.removeAttribute('src');
       coverImage.alt = `${name} cover`;
   }
   if (profileImage) {
-      profileImage.src = restaurantPhoto;
+      if (restaurantPhoto) profileImage.src = restaurantPhoto;
+      else profileImage.removeAttribute('src');
       profileImage.alt = `${name} profile`;
   }
   
-  // Render Menu Nav and Content
-  const navContainer = document.getElementById('resMenuNav');
-  const contentContainer = document.getElementById('resMenuContent');
-  
-  navContainer.innerHTML = '';
-  contentContainer.innerHTML = '';
   const canOrderFromVendor = vendor?.orderingEnabled === true &&
       vendor.orderingOpen === true;
   const orderingNotice = document.createElement('p');
@@ -3362,36 +3376,28 @@ function toggleFavorite(resName, btnElement) {
 
 function renderFavorites() {
     const container = document.getElementById('favoritesContent');
-    container.innerHTML = '';
+    if (!container) return;
+    container.replaceChildren();
     if (favorites.size === 0) {
-        container.innerHTML = '<div style="text-align:center; padding:40px; color:#999;">No favorites added yet. <br>Tap the ♡ on restaurants to save them!</div>';
+        const emptyState = document.createElement('p');
+        emptyState.className = 'vendor-location-empty';
+        emptyState.textContent = 'No favorites saved yet.';
+        container.appendChild(emptyState);
         return;
     }
-    // In a real app, you would fetch full objects. Here we find matches from the existing list logic or recreate basic cards.
-    // For visual consistency, we will clone valid cards from the main list if possible, or recreate dummy cards for the demo.
-    // Since cards are dummy generated:
-    favorites.forEach((resName) => {
-        const card = document.createElement('div');
-        card.className = 'res-card animate-entry';
-        card.innerHTML = `
-          <div class="res-image">
-            🍽️
-            <button class="heart-btn liked">♥</button>
-          </div>
-          <div class="res-name">${resName}</div>
-          <div class="pref-info">
-            <span class="pref-stat"><span>👍</span>(New)</span>
-            <span class="pref-stat"><span style="display:inline-block; transform:scaleX(-1);">🚴‍♂️</span>Free</span>
-            <span class="pref-stat">20-30 Mins</span>
-          </div>
-        `;
-        card.querySelector('.heart-btn').addEventListener('click', (e) => {
-            e.stopPropagation();
-            toggleFavorite(resName, e.target);
-        });
-        card.addEventListener('click', () => openRestaurant(resName, window.currentCategoryConfig?.menu));
-        container.appendChild(card);
-    });
+    const liveFavorites = customerCatalogVendors.filter(vendor => favorites.has(vendor.name));
+    if (!liveFavorites.length) {
+        const emptyState = document.createElement('p');
+        emptyState.className = 'vendor-location-empty';
+        emptyState.textContent = customerCatalogError
+            ? 'The live catalog could not be loaded. Check your connection and try again.'
+            : 'Your saved businesses are not currently available in the live catalog.';
+        container.appendChild(emptyState);
+        return;
+    }
+    liveFavorites.forEach((vendor, index) =>
+        container.appendChild(createCustomerVendorCard(vendor, index))
+    );
 }
 
 if(profileFavoritesBtn) {

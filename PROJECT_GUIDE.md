@@ -15,7 +15,7 @@ Kirya is a Firebase-backed multi-role delivery application:
 | 🏪 **Merchant** | Seller Dashboard | Control ordering availability and process the live order inbox | Production flow |
 | 🛡️ **Admin** | Platform Control | Onboard businesses, provision staff, activate ordering, and dispatch orders | Production flow |
 
-Role-specific entry pages wrap the shared application in `index.html`. Catalogs, orders, merchant availability, staff access, and rider operations use Firebase Authentication and Cloud Functions backed by Firestore. Customer browsing is limited to active real businesses with live catalog items; businesses marked `sampleData` are excluded. Customer checkout prices are quoted and revalidated by the server. Rider location sharing requires device permission and HTTPS (or localhost).
+Role-specific entry pages wrap the shared application in `index.html`. Catalogs, orders, merchant availability, staff access, and rider operations use Firebase Authentication and Cloud Functions backed by Firestore. Customer browsing is limited to active merchants explicitly marked `sampleData: false`; legacy records without that marker and businesses marked as sample data are excluded. Customer checkout prices are quoted and revalidated by the server. Rider location sharing requires device permission and HTTPS (or localhost).
 
 ---
 

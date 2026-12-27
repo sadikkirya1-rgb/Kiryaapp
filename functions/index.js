@@ -14,6 +14,7 @@ import {
     normalizePhoneNumber,
     priceOrderLines
 } from './order-pricing.js';
+import { isCustomerCatalogMerchant } from './merchant-catalog.js';
 import { canTransitionOrderStatus } from './order-workflow.js';
 
 if (getApps().length === 0) initializeApp();
@@ -489,10 +490,7 @@ export const listCustomerCatalog = onCall({ region, maxInstances: 5 }, async () 
         .limit(50)
         .get();
     const vendors = await Promise.all(merchantsSnapshot.docs
-        .filter(document => {
-            const merchant = document.data();
-            return merchant.status === 'active' && merchant.sampleData !== true;
-        })
+        .filter(document => isCustomerCatalogMerchant(document.data()))
         .map(async document => {
             const merchant = document.data();
             const [privateSnapshot, productsSnapshot] = await Promise.all([
