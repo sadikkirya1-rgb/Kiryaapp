@@ -3613,6 +3613,7 @@ async function loadAndRenderCustomerProfile(user) {
 function openRider() {
     const screen = document.getElementById('riderScreen');
     screen.classList.add('rider-live-mode', 'active');
+    document.body.classList.add('rider-portal-active');
     initializeRiderOperationalWorkspace();
     rememberLastScreen('rider');
 }
@@ -3621,9 +3622,31 @@ const riderOperationalState = {
     initialized: false,
     online: false,
     loading: false,
+    orders: [],
     locationWatchId: null,
     lastLocationUploadAt: 0
 };
+
+function setRiderOperationalTab(tab) {
+    const views = {
+        active: document.getElementById('riderActivePortalView'),
+        tasks: document.getElementById('riderTasksPortalView'),
+        wallet: document.getElementById('riderWalletPortalView'),
+        profile: document.getElementById('riderProfilePortalView')
+    };
+    if (!views[tab]) return;
+    Object.entries(views).forEach(([name, view]) => {
+        view.hidden = name !== tab;
+    });
+    document.querySelectorAll('#riderPortalNavigation [data-rider-portal-tab]').forEach(button => {
+        const active = button.dataset.riderPortalTab === tab;
+        button.classList.toggle('active', active);
+        if (active) button.setAttribute('aria-current', 'page');
+        else button.removeAttribute('aria-current');
+    });
+    if (tab === 'tasks') renderRiderOperationalTasks(riderOperationalState.orders);
+    if (tab === 'active') void refreshRiderOperationalWorkspace();
+}
 
 function initializeRiderOperationalWorkspace() {
     const toggle = document.getElementById('riderOperationalAvailabilityToggle');
@@ -3636,6 +3659,10 @@ function initializeRiderOperationalWorkspace() {
         toggle.addEventListener('click', toggleRiderOperationalAvailability);
         refresh.addEventListener('click', refreshRiderOperationalWorkspace);
         list.addEventListener('click', handleRiderOperationalOrderAction);
+        document.getElementById('riderPortalNavigation')?.addEventListener('click', event => {
+            const button = event.target.closest('[data-rider-portal-tab]');
+            if (button) setRiderOperationalTab(button.dataset.riderPortalTab);
+        });
         document.addEventListener('visibilitychange', () => {
             if (document.visibilityState === 'hidden') {
                 stopRiderOperationalLocationTracking();
@@ -3770,6 +3797,7 @@ async function refreshRiderOperationalWorkspace() {
             getRiderOperationalStatus(),
             listRiderOperationalOrders()
         ]);
+        riderOperationalState.orders = orders;
         riderOperationalState.online = riderStatus.availability === 'online';
         updateRiderOperationalAvailabilityButton();
         if (riderOperationalState.online) {
@@ -3782,6 +3810,9 @@ async function refreshRiderOperationalWorkspace() {
                 : 'Go online to share your device location and receive assigned offers.';
         }
         renderRiderOperationalOrders(orders);
+        if (!document.getElementById('riderTasksPortalView')?.hidden) {
+            renderRiderOperationalTasks(orders);
+        }
     } catch (error) {
         console.error('Unable to refresh rider operations.', error);
         status.textContent = error.message || 'Rider operations could not be refreshed.';
@@ -3802,6 +3833,7 @@ function renderRiderOperationalOrders(orders) {
     const statusLabels = {
         offered: 'New offer',
         accepted: 'Accepted',
+        arrived: 'Arrived at store',
         'picked-up': 'Picked up',
         'in-transit': 'On the way',
         delivered: 'Delivered',
@@ -3818,11 +3850,14 @@ function renderRiderOperationalOrders(orders) {
         const phone = String(order.contactPhone || '').replace(/[^\d+]/g, '');
         const contactLink = phone ? `<a href="tel:${escapeMerchantText(phone)}">Call customer</a>` : '';
         const expired = order.status === 'offered' &&
+            !order.adminForcedAssignment &&
             (!order.riderOfferExpiresAt || Date.parse(order.riderOfferExpiresAt) <= Date.now());
         const actions = order.status === 'offered' && !expired
             ? `<button class="rider-operational-action" type="button" data-rider-live-action="accept" data-order-id="${escapeMerchantText(order.id)}">Accept offer</button><button class="rider-operational-action secondary" type="button" data-rider-live-action="decline" data-order-id="${escapeMerchantText(order.id)}">Decline</button>`
             : order.status === 'accepted'
-                ? `<button class="rider-operational-action" type="button" data-rider-live-action="picked-up" data-order-id="${escapeMerchantText(order.id)}">Confirm pickup</button>`
+                ? `<button class="rider-operational-action" type="button" data-rider-live-action="arrived" data-order-id="${escapeMerchantText(order.id)}">Arrived at store</button>`
+                : order.status === 'arrived'
+                    ? `<button class="rider-operational-action" type="button" data-rider-live-action="picked-up" data-order-id="${escapeMerchantText(order.id)}">Confirm pickup</button>`
                 : order.status === 'picked-up'
                     ? `<button class="rider-operational-action" type="button" data-rider-live-action="in-transit" data-order-id="${escapeMerchantText(order.id)}">Start delivery</button>`
                     : order.status === 'in-transit'
@@ -3843,6 +3878,24 @@ function renderRiderOperationalOrders(orders) {
           <div class="rider-operational-actions">${actions}</div>
         </article>`;
     }).join('')}</div>`;
+}
+
+function renderRiderOperationalTasks(orders) {
+    const list = document.getElementById('riderOperationalTasksList');
+    if (!list) return;
+    const history = orders.filter(order => ['delivered', 'cancelled'].includes(order.status));
+    if (!history.length) {
+        list.innerHTML = '<p class="rider-portal-empty">No completed or cancelled tasks are available in your server history.</p>';
+        return;
+    }
+    list.innerHTML = `<div class="rider-operational-order-list">${history.map(order => `
+      <article class="rider-operational-order-card">
+        <div class="rider-operational-order-heading"><strong>${escapeMerchantText(order.id)} · ${escapeMerchantText(order.merchantName || 'Business')}</strong><span>${escapeMerchantText(order.status)}</span></div>
+        <p>${formatOrderItems(order.items)}</p>
+        <p><strong>Pickup:</strong> ${escapeMerchantText(order.merchantAddress || 'Not recorded')}</p>
+        <p><strong>Drop-off:</strong> ${escapeMerchantText(order.deliveryAddress || 'Not recorded')}</p>
+        <p>${order.createdAt ? `Created ${escapeMerchantText(new Date(order.createdAt).toLocaleString())}` : 'Order date unavailable'}</p>
+      </article>`).join('')}</div>`;
 }
 
 async function handleRiderOperationalOrderAction(event) {
@@ -4007,7 +4060,9 @@ document.getElementById('customerOrdersBack')?.addEventListener('click', () => {
 
 function openAdmin() {
     document.getElementById('adminScreen').classList.add('active');
+    document.body.classList.add('admin-portal-active');
     rememberLastScreen('admin');
+    bindAdminOrderManagement();
     bindAdminLiveOperations();
     bindAdminBusinessCatalogManagement();
     bindAdminStaffAccountProvisioning();
@@ -4074,7 +4129,10 @@ async function refreshAdminLiveOperations() {
             listAdminOperationalOrders(),
             listAdminOperationalRiders()
         ]);
+        adminOperationalOrders = orders;
+        adminOperationalRiders = riders;
         renderAdminLiveOperations(orders, riders);
+        renderAdminOrderTable();
         const onlineCount = riders.filter(rider =>
             rider.status === 'active' && rider.availability === 'online' && !rider.activeOrderId
         ).length;
@@ -4092,6 +4150,16 @@ async function refreshAdminLiveOperations() {
 function renderAdminLiveOperations(orders, riders) {
     const list = document.getElementById('adminLiveOperationsList');
     if (!list) return;
+    const activeOrderCount = orders.filter(order =>
+        ['new', 'preparing', 'ready', 'offered', 'accepted', 'picked-up', 'in-transit'].includes(order.status)
+    ).length;
+    const ordersBadge = document.getElementById('adminMobileOrdersBadge');
+    if (ordersBadge) {
+        ordersBadge.textContent = String(activeOrderCount);
+        ordersBadge.hidden = activeOrderCount === 0;
+    }
+    const sidebarOrdersBadge = document.querySelector('.admin-nav-item[data-section="orders"] .admin-nav-badge');
+    if (sidebarOrdersBadge) sidebarOrdersBadge.textContent = String(activeOrderCount);
     const eligibleRiders = riders.filter(rider =>
         rider.status === 'active' && rider.availability === 'online' && !rider.activeOrderId
     );
@@ -4102,9 +4170,12 @@ function renderAdminLiveOperations(orders, riders) {
 
     list.innerHTML = orders.map(order => {
         const offerExpired = order.status === 'offered' &&
+            !order.adminForcedAssignment &&
             (!order.riderOfferExpiresAt || Date.parse(order.riderOfferExpiresAt) <= Date.now());
         const canDispatch = order.status === 'ready' || offerExpired;
         const items = formatOrderItems(order.items);
+        const needsAdminAction = order.managementMode === 'admin_managed' ||
+            (order.status === 'new' && order.createdAt && Date.now() - Date.parse(order.createdAt) > 120000);
         const riderControls = canDispatch
             ? `<div class="admin-live-dispatch-controls">
                 <select data-admin-rider-select="${escapeMerchantText(order.id)}" aria-label="Select rider for order ${escapeMerchantText(order.id)}">
@@ -4114,22 +4185,265 @@ function renderAdminLiveOperations(orders, riders) {
                 <button class="mini-btn" type="button" data-admin-dispatch-order="${escapeMerchantText(order.id)}" ${eligibleRiders.length ? '' : 'disabled'}>Send rider offer</button>
               </div>`
             : order.status === 'offered'
-                ? `<p>Rider offer expires ${escapeMerchantText(new Date(order.riderOfferExpiresAt).toLocaleTimeString())}.</p>`
+                ? order.adminForcedAssignment
+                    ? '<p>Standby rider assigned by admin; waiting for rider response.</p>'
+                    : `<p>Rider offer expires ${escapeMerchantText(new Date(order.riderOfferExpiresAt).toLocaleTimeString())}.</p>`
                 : '';
         return `<article class="admin-live-order-card">
           <div class="admin-live-order-heading"><strong>${escapeMerchantText(order.id)} · ${escapeMerchantText(order.merchantName || 'Business')}</strong><span>${escapeMerchantText(order.status)}</span></div>
+          ${needsAdminAction ? '<span class="admin-action-needed-badge">Admin action needed</span>' : ''}
           <p>${escapeMerchantText(order.customerName || 'Customer')} · ${escapeMerchantText(order.contactPhone || 'No contact number')}</p>
           <p>${items}</p>
           <p><strong>${formatMerchantCurrency(order.total)}</strong> · ${escapeMerchantText(order.paymentMethod || 'Payment method pending')}</p>
           <p>${escapeMerchantText(order.deliveryAddress || 'Delivery address missing')}</p>
           ${order.status === 'offered' && order.riderUid ? `<p>Assigned rider account: ${escapeMerchantText(order.riderUid)}</p>` : ''}
           ${riderControls}
+          <button class="mini-btn" type="button" data-admin-view-order="${escapeMerchantText(order.id)}">View &amp; override</button>
         </article>`;
     }).join('');
+    updateAdminOrdersBadge(activeOrderCount);
+}
+
+function updateAdminOrdersBadge(count) {
+    const badge = document.getElementById('adminMobileOrdersBadge');
+    if (badge) {
+        badge.textContent = String(count);
+        badge.hidden = count === 0;
+    }
+    const sidebarBadge = document.querySelector('.admin-nav-item[data-section="orders"] .admin-nav-badge');
+    if (sidebarBadge) sidebarBadge.textContent = String(count);
+}
+
+function renderAdminOrderTable() {
+    const body = document.getElementById('adminOrderTableBody');
+    if (!body) return;
+    const query = (document.getElementById('adminOrderSearch')?.value || '').trim().toLocaleLowerCase();
+    const status = document.getElementById('adminOrderFilter')?.value || 'all';
+    const payment = document.getElementById('adminOrderPaymentFilter')?.value || 'all';
+    const orders = [...adminOperationalOrders].filter(order =>
+        (status === 'all' || order.status === status) &&
+        (payment === 'all' || order.paymentMethod === payment) &&
+        `${order.id} ${order.customerName} ${order.merchantName} ${order.riderUid} ${order.deliveryAddress}`
+            .toLocaleLowerCase().includes(query)
+    );
+    const count = document.getElementById('adminOrderCount');
+    if (count) count.textContent = `${orders.length} ${orders.length === 1 ? 'order' : 'orders'}`;
+    body.innerHTML = orders.length ? orders.map(order => {
+        const rider = adminOperationalRiders.find(item => item.uid === order.riderUid);
+        const createdAt = order.createdAt ? new Date(order.createdAt).toLocaleString('en-UG') : '—';
+        return `<tr>
+          <td><strong>${escapeMerchantText(order.id)}</strong></td>
+          <td>${escapeMerchantText(order.customerName || 'Customer')}<small class="admin-table-area">${escapeMerchantText(order.contactPhone || '')}</small></td>
+          <td>${escapeMerchantText(order.merchantName || 'Business')}<small class="admin-table-area">${escapeMerchantText(order.managementMode === 'admin_managed' ? 'Admin-managed' : 'Self-serve')}</small></td>
+          <td>${escapeMerchantText(rider?.name || (order.riderUid ? 'Assigned' : 'Unassigned'))}</td>
+          <td>${formatOrderItems(order.items)}</td>
+          <td>${formatMerchantCurrency(order.total)}</td>
+          <td>${escapeMerchantText(order.paymentMethod || '—')}</td>
+          <td><span class="status-badge ${order.status === 'delivered' ? 'success' : ['cancelled', 'failed'].includes(order.status) ? 'danger' : 'pending'}">${escapeMerchantText(order.status)}</span></td>
+          <td>${escapeMerchantText(createdAt)}</td>
+          <td class="admin-vendor-actions"><button class="mini-btn" type="button" data-admin-view-order="${escapeMerchantText(order.id)}">View &amp; override</button></td>
+        </tr>`;
+    }).join('') : '<tr><td colspan="10" class="empty-state">No live orders match these filters.</td></tr>';
+}
+
+function getOrderWhatsAppUrl(phone, order, recipient) {
+    let number = String(phone || '').replace(/\D/g, '');
+    if (number.startsWith('00')) number = number.slice(2);
+    if (number.startsWith('0')) number = `256${number.slice(1)}`;
+    if (number.length < 9) return '';
+    const items = (Array.isArray(order.items) ? order.items : []).map(item => {
+        const addons = Array.isArray(item.addons) && item.addons.length
+            ? ` (${item.addons.map(addon => addon.name).join(', ')})`
+            : '';
+        return `${item.quantity} x ${item.name}${addons}`;
+    }).join('\n');
+    const map = `https://maps.google.com/?q=${encodeURIComponent(order.deliveryAddress || '')}`;
+    const text = [
+        `Order ${order.id} · ${recipient}`,
+        `Store: ${order.merchantName || 'Business'}`,
+        items,
+        `Drop-off: ${order.deliveryAddress || 'Address unavailable'}`,
+        `Map: ${map}`,
+        `Cash on delivery: ${formatMerchantCurrency(order.total)}`
+    ].filter(Boolean).join('\n');
+    return `https://wa.me/${number}?text=${encodeURIComponent(text)}`;
+}
+
+function getAdminOrderOverrideActions(order) {
+    const availableActions = {
+        new: [['accept', 'Accept order for store'], ['cancelled', 'Cancel order']],
+        preparing: [['ready', 'Mark ready for pickup'], ['cancelled', 'Cancel order']],
+        ready: [['cancelled', 'Cancel order']],
+        offered: [['cancelled', 'Cancel order']],
+        accepted: [['arrived', 'Mark arrived at store']],
+        arrived: [['picked-up', 'Mark picked up']],
+        'picked-up': [['in-transit', 'Start delivery']],
+        'in-transit': [['delivered', 'Mark delivered']]
+    };
+    return availableActions[order.status] || [];
+}
+
+async function openAdminOrderDetail(orderId) {
+    const order = adminOperationalOrders.find(item => item.id === orderId);
+    const dialog = document.getElementById('adminOrderDetailDialog');
+    const content = document.getElementById('adminOrderDetailContent');
+    const timeline = document.getElementById('adminOrderActionTimeline');
+    if (!order || !dialog || !content || !timeline) return;
+    currentAdminOrder = order;
+    const rider = adminOperationalRiders.find(item => item.uid === order.riderUid);
+    const isCodDelivery = order.paymentMethod === 'cash_on_delivery' && order.status === 'in-transit';
+    const adminActions = getAdminOrderOverrideActions(order).map(([action, label]) => {
+        const codAmount = action === 'delivered' && isCodDelivery ? ` data-cod-amount="${Number(order.total)}"` : '';
+        const actionLabel = codAmount ? `Mark delivered &amp; log ${formatMerchantCurrency(order.total)} COD` : label;
+        return `<button class="mini-btn" type="button" data-admin-order-action="${action}"${codAmount}>${actionLabel}</button>`;
+    }).join('');
+    const availableRiders = adminOperationalRiders.filter(item =>
+        item.status === 'active' && !item.activeOrderId
+    );
+    const dispatchControls = ['ready', 'offered'].includes(order.status)
+        ? `<div class="admin-order-force-assign">
+            <label for="adminForceRiderSelect">Assign a rider, including standby riders</label>
+            <select id="adminForceRiderSelect"><option value="">Choose rider</option>${availableRiders.map(item =>
+                `<option value="${escapeMerchantText(item.uid)}">${escapeMerchantText(item.name || item.uid)} · ${escapeMerchantText(item.availability || 'offline')}</option>`
+            ).join('')}</select>
+            <button class="mini-btn" type="button" data-admin-force-assign="${escapeMerchantText(order.id)}">Force-assign rider</button>
+          </div>`
+        : '';
+    const customerWhatsApp = getOrderWhatsAppUrl(order.contactPhone, order, 'Customer');
+    const riderWhatsApp = getOrderWhatsAppUrl(rider?.phoneNumber, order, 'Rider');
+    const storeWhatsApp = getOrderWhatsAppUrl(order.merchantPhone, order, 'Store');
+    const itemSummary = formatOrderItems(order.items);
+    content.innerHTML = `
+      <div class="admin-order-detail-grid">
+        <p><strong>Status</strong><span>${escapeMerchantText(order.status)}</span></p>
+        <p><strong>Customer</strong><span>${escapeMerchantText(order.customerName || 'Customer')} · ${escapeMerchantText(order.contactPhone || 'No phone')}</span></p>
+        <p><strong>Store</strong><span>${escapeMerchantText(order.merchantName || 'Business')} · ${escapeMerchantText(order.managementMode || 'self_serve')}</span></p>
+        <p><strong>Rider</strong><span>${escapeMerchantText(rider?.name || 'Unassigned')}</span></p>
+        <p><strong>Items</strong><span>${itemSummary || 'No order items recorded'}</span></p>
+        <p><strong>Drop-off</strong><span>${escapeMerchantText(order.deliveryAddress || 'Address unavailable')}</span></p>
+        <p><strong>Payment</strong><span>${escapeMerchantText(order.paymentMethod || '—')}</span></p>
+        <p><strong>Total</strong><span>${formatMerchantCurrency(order.total)}</span></p>
+      </div>
+      <div class="admin-order-override-actions">${adminActions}
+        ${customerWhatsApp ? `<a class="mini-btn admin-order-whatsapp" href="${escapeMerchantText(customerWhatsApp)}" target="_blank" rel="noopener noreferrer">WhatsApp customer</a>` : ''}
+        ${storeWhatsApp ? `<a class="mini-btn admin-order-whatsapp" href="${escapeMerchantText(storeWhatsApp)}" target="_blank" rel="noopener noreferrer">Send order to store</a>` : '<span class="admin-order-contact-missing">Store WhatsApp not available</span>'}
+        ${riderWhatsApp ? `<a class="mini-btn admin-order-whatsapp" href="${escapeMerchantText(riderWhatsApp)}" target="_blank" rel="noopener noreferrer">Send job to rider</a>` : ''}
+      </div>
+      ${dispatchControls}`;
+    document.getElementById('adminOrderDetailTitle').textContent = `Order ${order.id}`;
+    timeline.innerHTML = '<p class="empty-state">Loading audit history…</p>';
+    dialog.showModal();
+    try {
+        const { listAdminOrderActionLogs } = await import('./modules/customer-auth.js');
+        const actions = await listAdminOrderActionLogs(orderId);
+        timeline.innerHTML = actions.length ? actions.map(entry => `
+          <article class="admin-order-audit-entry">
+            <strong>${escapeMerchantText(entry.action.replaceAll('_', ' '))}</strong>
+            <span>${escapeMerchantText(entry.fromStatus)} → ${escapeMerchantText(entry.toStatus)}</span>
+            <small>${escapeMerchantText(entry.actorName)} · ${escapeMerchantText(entry.performedByRole)} · ${entry.timestamp ? escapeMerchantText(new Date(entry.timestamp).toLocaleString('en-UG')) : 'Timestamp pending'}</small>
+            ${entry.reason ? `<p>${escapeMerchantText(entry.reason)}</p>` : ''}
+            ${Number.isSafeInteger(entry.cashAmount) ? `<p>Cash logged: ${formatMerchantCurrency(entry.cashAmount)}</p>` : ''}
+          </article>`).join('') : '<p class="empty-state">No recorded order actions yet.</p>';
+    } catch (error) {
+        console.error('Unable to load the order audit history.', error);
+        timeline.innerHTML = `<p class="empty-state">${escapeMerchantText(error.message || 'Order history could not be loaded.')}</p>`;
+    }
+}
+
+async function handleAdminOrderAction(button) {
+    if (!currentAdminOrder) return;
+    const action = button.dataset.adminOrderAction;
+    if (action === 'cancelled') {
+        const reason = window.prompt('Reason for cancelling this order?')?.trim() || '';
+        if (reason.length < 3) {
+            showToast('Enter a short cancellation reason.');
+            return;
+        }
+        button.disabled = true;
+        try {
+            const { adminOverrideOrder } = await import('./modules/customer-auth.js');
+            await adminOverrideOrder(currentAdminOrder.id, action, { reason });
+            showToast('Order cancelled and recorded in the audit history.');
+            await refreshAdminLiveOperations();
+            await openAdminOrderDetail(currentAdminOrder.id);
+        } catch (error) {
+            console.error('Unable to apply the admin order override.', error);
+            showToast(error.message || 'The order could not be updated.');
+            button.disabled = false;
+        }
+        return;
+    }
+    if (action === 'delivered' && !window.confirm('Confirm the delivery was completed? The COD amount will be recorded as an administrator attestation.')) return;
+    button.disabled = true;
+    try {
+        const { adminOverrideOrder } = await import('./modules/customer-auth.js');
+        const details = button.dataset.codAmount ? { cashAmount: Number(button.dataset.codAmount) } : {};
+        await adminOverrideOrder(currentAdminOrder.id, action, details);
+        showToast('Order status updated and recorded in the audit history.');
+        await refreshAdminLiveOperations();
+        await openAdminOrderDetail(currentAdminOrder.id);
+    } catch (error) {
+        console.error('Unable to apply the admin order override.', error);
+        showToast(error.message || 'The order could not be updated.');
+        button.disabled = false;
+    }
+}
+
+function bindAdminOrderManagement() {
+    const table = document.getElementById('adminOrderTableBody');
+    const dialog = document.getElementById('adminOrderDetailDialog');
+    if (table && table.dataset.bound !== 'true') {
+        table.dataset.bound = 'true';
+        ['adminOrderSearch', 'adminOrderFilter', 'adminOrderPaymentFilter'].forEach(id => {
+            const control = document.getElementById(id);
+            control?.addEventListener(id === 'adminOrderSearch' ? 'input' : 'change', renderAdminOrderTable);
+        });
+        table.addEventListener('click', event => {
+            const button = event.target.closest('[data-admin-view-order]');
+            if (button) void openAdminOrderDetail(button.dataset.adminViewOrder);
+        });
+    }
+    if (!dialog || dialog.dataset.bound === 'true') return;
+    dialog.dataset.bound = 'true';
+    dialog.addEventListener('click', async event => {
+        if (event.target.closest('[data-admin-order-close]')) {
+            dialog.close();
+            return;
+        }
+        const actionButton = event.target.closest('[data-admin-order-action]');
+        if (actionButton) {
+            await handleAdminOrderAction(actionButton);
+            return;
+        }
+        const assignButton = event.target.closest('[data-admin-force-assign]');
+        if (!assignButton || !currentAdminOrder) return;
+        const riderUid = dialog.querySelector('#adminForceRiderSelect')?.value;
+        if (!riderUid) {
+            showToast('Choose a rider before assigning this order.');
+            return;
+        }
+        assignButton.disabled = true;
+        try {
+            const { dispatchOrderToRider } = await import('./modules/customer-auth.js');
+            await dispatchOrderToRider(currentAdminOrder.id, riderUid, { allowOffline: true });
+            showToast('The rider assignment was recorded.');
+            await refreshAdminLiveOperations();
+            await openAdminOrderDetail(currentAdminOrder.id);
+        } catch (error) {
+            console.error('Unable to force-assign the order.', error);
+            showToast(error.message || 'The rider could not be assigned.');
+            assignButton.disabled = false;
+        }
+    });
+    document.getElementById('adminLiveOperationsList')?.addEventListener('click', event => {
+        const button = event.target.closest('[data-admin-view-order]');
+        if (button) void openAdminOrderDetail(button.dataset.adminViewOrder);
+    });
 }
 
 document.getElementById('adminBackBtn')?.addEventListener('click', () => {
     document.getElementById('adminScreen').classList.remove('active');
+    document.body.classList.remove('admin-portal-active');
     if (getSavedDeliveryLocation()) {
         showDeliveryHome();
         rememberLastScreen('newHome');
@@ -4165,6 +4479,9 @@ const adminDashboardData = [];
 let adminVendors = [];
 let adminUsers = [];
 let adminVendorProducts = [];
+let adminOperationalOrders = [];
+let adminOperationalRiders = [];
+let currentAdminOrder = null;
 const adminVendorProductsStorageKey = 'kiryaAdminVendorProducts';
 let adminRiderRecordCount = 0;
 let adminPayoutRecordCount = 0;
@@ -4235,9 +4552,15 @@ const adminLocationSectionConfig = [
 ];
 
 const adminNavConfig = [
-    { section: 'overview', icon: '◉', label: 'Overview', count: () => null },
+    { section: 'overview', icon: '◉', label: 'Dashboard', count: () => null },
+    { section: 'orders', icon: '▤', label: 'Orders', count: () => null },
+    { section: 'merchants', icon: '🏪', label: 'Stores', count: () => adminVendors.length },
+    { section: 'riders', icon: '🛵', label: 'Riders', count: () => adminRiderRecordCount },
+    { section: 'products', icon: '☷', label: 'Menu & Catalog', count: () => getAdminVendorProducts().length },
     { section: 'users', icon: '👥', label: 'Staff accounts', count: () => null },
-    { section: 'merchants', icon: '🏪', label: 'Businesses', count: () => adminVendors.length },
+    { section: 'deliveries', icon: '🚚', label: 'Deliveries', count: () => null },
+    { section: 'payouts', icon: '＄', label: 'Finance & payouts', count: () => null },
+    { section: 'settings', icon: '⚙', label: 'Settings', count: () => null },
     { section: 'categories', icon: '🏷️', label: 'Categories', count: () => adminCategories.filter(category => category.active).length },
     ...adminLocationSectionConfig.map(({ type, section, icon, label }) => ({
         section,
@@ -4255,6 +4578,39 @@ function escapeHtml(value) {
         .replace(/\"/g, '&quot;')
         .replace(/'/g, '&#039;');
 }
+
+function labelResponsiveTable(table) {
+    const headerCells = Array.from(table.tHead?.rows[0]?.cells || []);
+    if (!headerCells.length) return;
+    table.querySelectorAll('tbody tr').forEach(row => {
+        Array.from(row.cells).forEach((cell, index) => {
+            if (cell.colSpan > 1) return;
+            const label = headerCells[index]?.textContent.trim();
+            if (label) cell.dataset.label = label;
+        });
+    });
+}
+
+function observeResponsiveTables() {
+    const selector = '.admin-table, .merchant-record-table';
+    document.querySelectorAll(selector).forEach(labelResponsiveTable);
+    const observer = new MutationObserver(records => {
+        const tables = new Set();
+        records.forEach(record => {
+            const table = record.target.closest?.(selector);
+            if (table) tables.add(table);
+            record.addedNodes.forEach(node => {
+                if (!(node instanceof Element)) return;
+                if (node.matches(selector)) tables.add(node);
+                node.querySelectorAll(selector).forEach(nestedTable => tables.add(nestedTable));
+            });
+        });
+        tables.forEach(labelResponsiveTable);
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+}
+
+observeResponsiveTables();
 
 function getStatusClass(status) {
     if (status === 'Cleared' || status === 'Verified' || status === 'Active') return 'success';
@@ -4301,144 +4657,6 @@ function renderAdminTable() {
             <td><span class="status-badge ${getStatusClass(row.status)}">${escapeHtml(row.status)}</span></td>
         </tr>
     `).join('');
-}
-
-function renderAdminOrders() {
-    const tableBody = document.getElementById('adminOrderTableBody');
-    const count = document.getElementById('adminOrderCount');
-    if (!tableBody || !count) return;
-    const active = merchantActiveOrders.map(order => ({ ...order, adminActive: true }));
-    const past = dummyPastOrders.map(order => ({ ...order, adminActive: false }));
-    const allOrders = [...active, ...past];
-    const search = (document.getElementById('adminOrderSearch')?.value || '').trim().toLocaleLowerCase();
-    const statusFilter = document.getElementById('adminOrderFilter')?.value || 'all';
-    const orders = allOrders.filter(order =>
-        (statusFilter === 'all' || order.status === statusFilter) &&
-        `${order.id} ${order.customer} ${order.merchant || ''} ${order.items} ${order.total}`
-            .toLocaleLowerCase().includes(search)
-    );
-    count.textContent = `${orders.length} ${orders.length === 1 ? 'order' : 'orders'}`;
-    adminOrderRecordCount = allOrders.length;
-    const navCount = document.querySelector('.admin-nav-item[data-section="orders"] .admin-nav-badge');
-    if (navCount) navCount.textContent = String(allOrders.length);
-    tableBody.innerHTML = orders.length ? orders.map(order => {
-        const status = order.adminActive
-            ? ({ new: 'New', preparing: 'Preparing', ready: 'Ready' }[order.status] || order.status)
-            : order.status;
-        const statusClass = ({ New: 'pending', Preparing: 'pending', Ready: 'pending', Delivered: 'success', Cancelled: 'danger' })[status] || 'pending';
-        return `<tr>
-            <td><strong>${escapeHtml(order.id)}</strong>${order.demoSample ? '<small class="admin-table-area">Sample order</small>' : ''}</td>
-            <td>${escapeHtml(order.customer || '—')}${order.area ? `<small class="admin-table-area">${escapeHtml(order.area)}</small>` : ''}</td>
-            <td>${escapeHtml(order.items || '—')}${order.merchant ? `<small class="admin-table-area">${escapeHtml(order.merchant)}</small>` : ''}</td>
-            <td>${escapeHtml(order.total || '—')}</td>
-            <td><span class="status-badge ${statusClass}">${escapeHtml(status)}</span></td>
-            <td class="admin-vendor-actions">
-                <select aria-label="Set status for order ${escapeHtml(order.id)}" data-order-status="${escapeHtml(order.id)}">
-                    ${['new', 'preparing', 'ready', 'Delivered', 'Cancelled'].map(value => {
-                        const label = ({ new: 'New', preparing: 'Preparing', ready: 'Ready' })[value] || value;
-                        return `<option value="${value}" ${status === label ? 'selected' : ''}>${label}</option>`;
-                    }).join('')}
-                </select>
-                <button class="mini-btn" type="button" data-order-save="${escapeHtml(order.id)}">Save</button>
-            </td>
-        </tr>`;
-    }).join('') : '<tr><td colspan="6" class="empty-state">No orders match this search.</td></tr>';
-}
-
-function bindAdminOrderManagement() {
-    const tableBody = document.getElementById('adminOrderTableBody');
-    if (!tableBody || tableBody.dataset.bound === 'true') return;
-    tableBody.dataset.bound = 'true';
-    document.getElementById('adminOrderSearch').addEventListener('input', renderAdminOrders);
-    document.getElementById('adminOrderFilter').addEventListener('change', renderAdminOrders);
-    tableBody.addEventListener('click', event => {
-        const button = event.target.closest('[data-order-save]');
-        if (!button) return;
-        const id = button.dataset.orderSave;
-        const selectedStatus = tableBody.querySelector(`[data-order-status="${CSS.escape(id)}"]`)?.value;
-        if (!selectedStatus) return;
-        const activeOrder = merchantActiveOrders.find(order => order.id === id);
-        const pastOrder = dummyPastOrders.find(order => order.id === id);
-        if (!activeOrder && !pastOrder) return;
-        const activeDelivery = merchantDeliveries.find(delivery =>
-            delivery.order === id && merchantActiveDeliveryStatuses.includes(delivery.status)
-        );
-        if (activeOrder && activeDelivery && ['Delivered', 'Cancelled'].includes(selectedStatus)) {
-            showToast('Update or resolve the active delivery before completing or cancelling this order.');
-            return;
-        }
-
-        if (activeOrder && ['Delivered', 'Cancelled'].includes(selectedStatus)) {
-            const reason = selectedStatus === 'Cancelled'
-                ? prompt(`Reason for cancelling order ${id}:`)?.trim()
-                : '';
-            if (selectedStatus === 'Cancelled' && !reason) {
-                showToast('A reason is required to cancel an order.');
-                return;
-            }
-            const nextActive = merchantActiveOrders.filter(order => order.id !== id);
-            const nextPast = [{
-                ...activeOrder,
-                status: selectedStatus,
-                date: `Today, ${activeOrder.received}`,
-                statusColor: selectedStatus === 'Delivered' ? '#019E81' : '#ff4757',
-                statusHistory: [...(activeOrder.statusHistory || []), {
-                    status: selectedStatus.toLowerCase(),
-                    at: new Date().toISOString(),
-                    actor: 'Platform admin',
-                    ...(reason ? { reason } : {})
-                }],
-                ...(reason ? { cancellationReason: reason } : {})
-            }, ...dummyPastOrders];
-            if (!saveMerchantCollections({
-                kiryaMerchantActiveOrders: nextActive,
-                kiryaMerchantPastOrders: nextPast
-            })) return;
-            merchantActiveOrders = nextActive;
-            dummyPastOrders = nextPast;
-        } else if (activeOrder) {
-            const nextActive = merchantActiveOrders.map(order => order.id === id ? {
-                ...order,
-                status: selectedStatus,
-                statusHistory: [...(order.statusHistory || []), {
-                    status: selectedStatus,
-                    at: new Date().toISOString(),
-                    actor: 'Platform admin'
-                }]
-            } : order);
-            if (!saveMerchantCollection('kiryaMerchantActiveOrders', nextActive)) return;
-            merchantActiveOrders = nextActive;
-        } else if (pastOrder && ['Delivered', 'Cancelled'].includes(selectedStatus)) {
-            const nextPast = dummyPastOrders.map(order => order.id === id ? { ...order, status: selectedStatus } : order);
-            if (!saveMerchantCollection('kiryaMerchantPastOrders', nextPast)) return;
-            dummyPastOrders = nextPast;
-        } else if (pastOrder) {
-            const nextActive = [...merchantActiveOrders, {
-                ...pastOrder,
-                status: selectedStatus,
-                received: pastOrder.date || 'Restored by admin',
-                statusHistory: [...(pastOrder.statusHistory || []), {
-                    status: selectedStatus,
-                    at: new Date().toISOString(),
-                    actor: 'Platform admin'
-                }]
-            }];
-            const nextPast = dummyPastOrders.filter(order => order.id !== id);
-            if (!saveMerchantCollections({
-                kiryaMerchantActiveOrders: nextActive,
-                kiryaMerchantPastOrders: nextPast
-            })) return;
-            merchantActiveOrders = nextActive;
-            dummyPastOrders = nextPast;
-        }
-        renderAdminOrders();
-        renderMerchantActiveOrders();
-        renderMerchantOrders();
-        renderCustomerOrders();
-        updateMerchantOrderMetrics();
-        showToast(`Order ${id} updated.`);
-    });
-    renderAdminOrders();
 }
 
 function renderAdminDeliveries() {
@@ -4536,7 +4754,7 @@ function bindAdminDeliveryManagement() {
             if (collections.kiryaMerchantPastOrders) dummyPastOrders = collections.kiryaMerchantPastOrders;
             renderAdminDeliveries();
             renderAdminMarketplacePayouts();
-            renderAdminOrders();
+            renderAdminOrderTable();
             renderAdminMarketplaceRequests();
             renderAdminMarketplaceAudit();
             renderMerchantMarketplaceNotifications();
@@ -5611,6 +5829,7 @@ function bindAdminBusinessCatalogManagement() {
             const { saveMerchantCatalog } = await import('./modules/customer-auth.js');
             const result = await saveMerchantCatalog({
                 name: String(fields.get('name') || '').trim(),
+                phone: String(fields.get('phone') || '').trim(),
                 category: String(fields.get('category') || ''),
                 address: String(fields.get('address') || '').trim(),
                 landmark: String(fields.get('landmark') || '').trim(),
@@ -5684,6 +5903,7 @@ function bindAdminDashboard() {
 }
 
 function openShopPortal() {
+    document.body.classList.add('merchant-portal-active');
     navigateMerchantView('dashboard');
     bindMerchantOrderingAvailability();
     bindMerchantLiveOrderInbox();
@@ -5794,6 +6014,14 @@ async function refreshMerchantLiveOrders() {
     try {
         const { listMerchantOrders } = await import('./modules/customer-auth.js');
         const orders = await listMerchantOrders();
+        const activeOrderCount = orders.filter(order => ['new', 'preparing', 'ready'].includes(order.status)).length;
+        const activeOrdersBadge = document.getElementById('merchantMobileOrdersBadge');
+        if (activeOrdersBadge) {
+            activeOrdersBadge.textContent = String(activeOrderCount);
+            activeOrdersBadge.hidden = activeOrderCount === 0;
+        }
+        const sidebarOrdersCount = document.getElementById('merchantActiveOrdersNavCount');
+        if (sidebarOrdersCount) sidebarOrdersCount.textContent = String(activeOrderCount);
         if (!orders.length) {
             list.textContent = 'No live orders are assigned to this business.';
             return;
@@ -5840,49 +6068,118 @@ function renderAdminNav() {
             ${count() === null ? '' : `<span class="admin-nav-badge">${count()}</span>`}
         </button>
     `).join('');
+    const moreNav = document.getElementById('adminMobileMoreNav');
+    if (moreNav) {
+        const primarySections = new Set(['overview', 'orders', 'merchants', 'riders']);
+        moreNav.innerHTML = adminNavConfig.filter(item => !primarySections.has(item.section)).map(({ section, label, icon }) => `
+          <button class="admin-nav-item" data-section="${section}" type="button">
+            <span class="admin-nav-label"><span class="admin-nav-icon">${icon}</span>${label}</span>
+          </button>`).join('');
+    }
 
     bindAdminSectionNavigation();
 }
 
+function closeAdminMobileMore() {
+    const sheet = document.getElementById('adminMobileMoreSheet');
+    const backdrop = document.getElementById('adminMobileMoreBackdrop');
+    const toggle = document.getElementById('adminMobileMoreToggle');
+    if (!sheet || !backdrop || !toggle) return;
+    sheet.hidden = true;
+    backdrop.hidden = true;
+    toggle.setAttribute('aria-expanded', 'false');
+}
+
+function openAdminMobileMore() {
+    const sheet = document.getElementById('adminMobileMoreSheet');
+    const backdrop = document.getElementById('adminMobileMoreBackdrop');
+    const toggle = document.getElementById('adminMobileMoreToggle');
+    if (!sheet || !backdrop || !toggle) return;
+    sheet.hidden = false;
+    backdrop.hidden = false;
+    toggle.setAttribute('aria-expanded', 'true');
+    sheet.querySelector('[data-section]')?.focus();
+}
+
+function activateAdminSection(sectionName) {
+    if (!adminNavConfig.some(item => item.section === sectionName)) return;
+    rememberLastScreen('admin', { section: sectionName });
+    document.querySelectorAll('.admin-section').forEach(section => {
+        section.classList.toggle('active', section.dataset.section === sectionName);
+    });
+    document.querySelectorAll('#adminSidebarNav [data-section], #adminMobileMoreNav [data-section]').forEach(item => {
+        item.classList.toggle('active', item.dataset.section === sectionName);
+    });
+    document.querySelectorAll('#adminMobileBottomNav [data-admin-mobile-section]').forEach(item => {
+        const active = item.dataset.adminMobileSection === sectionName;
+        item.classList.toggle('active', active);
+        if (active) item.setAttribute('aria-current', 'page');
+        else item.removeAttribute('aria-current');
+    });
+    const moreToggle = document.getElementById('adminMobileMoreToggle');
+    const isPrimary = ['overview', 'orders', 'merchants', 'riders'].includes(sectionName);
+    moreToggle?.classList.toggle('active', !isPrimary);
+    closeAdminMobileMore();
+
+    if (sectionName === 'merchants') {
+        bindAdminVendorManagement();
+        renderAdminVendors();
+    }
+    if (sectionName === 'orders' || sectionName === 'overview') void refreshAdminLiveOperations();
+    if (sectionName === 'riders') {
+        bindAdminRiderManagement();
+        renderAdminRiderReview();
+    }
+    if (sectionName === 'products') renderAdminProducts();
+    if (sectionName === 'deliveries') renderAdminDeliveries();
+    if (sectionName.startsWith('location')) {
+        loadAdminDeliveryLocationDirectory().catch(error => {
+            console.error('Unable to load the admin delivery location directory.', error);
+            showToast(error.message || 'Delivery locations could not be loaded.');
+        });
+    }
+    if (sectionName === 'categories') {
+        loadAdminCategoryDirectory().catch(error => {
+            console.error('Unable to load admin categories.', error);
+            showToast(error.message || 'Categories could not be loaded.');
+        });
+    }
+}
+
 function bindAdminSectionNavigation() {
-    const navItems = document.querySelectorAll('.admin-nav-item');
-    const sections = document.querySelectorAll('.admin-section');
+    const sidebar = document.getElementById('adminSidebarNav');
+    const moreNav = document.getElementById('adminMobileMoreNav');
+    const mobileNav = document.getElementById('adminMobileBottomNav');
+    if (!sidebar) return;
 
-    if (!navItems.length || !sections.length) return;
+    const bindSectionRoot = root => {
+        if (!root || root.dataset.bound === 'true') return;
+        root.dataset.bound = 'true';
+        root.addEventListener('click', event => {
+            const sectionButton = event.target.closest('[data-section], [data-admin-mobile-section]');
+            const sectionName = sectionButton?.dataset.section || sectionButton?.dataset.adminMobileSection;
+            if (sectionName) activateAdminSection(sectionName);
+        });
+    };
+    bindSectionRoot(sidebar);
+    bindSectionRoot(moreNav);
+    bindSectionRoot(mobileNav);
 
-    navItems.forEach((item) => {
-        item.addEventListener('click', () => {
-            const sectionName = item.dataset.section;
-            rememberLastScreen('admin', { section: sectionName });
-            navItems.forEach((nav) => nav.classList.toggle('active', nav === item));
-            sections.forEach((section) => {
-                section.classList.toggle('active', section.dataset.section === sectionName);
-            });
-            const adminShell = document.querySelector('.admin-shell');
-            if (adminShell && window.innerWidth <= 820) {
-                adminShell.classList.remove('sidebar-open');
-                const backdrop = document.getElementById('adminSidebarBackdrop');
-                if (backdrop) backdrop.classList.remove('active');
-                document.getElementById('adminMobileNavToggle')?.setAttribute('aria-expanded', 'false');
-            }
-            if (sectionName === 'merchants') {
-                bindAdminVendorManagement();
-                renderAdminVendors();
-            }
-            if (sectionName.startsWith('location')) {
-                loadAdminDeliveryLocationDirectory().catch(error => {
-                    console.error('Unable to load the admin delivery location directory.', error);
-                    showToast(error.message || 'Delivery locations could not be loaded.');
-                });
-            }
-            if (sectionName === 'categories') {
-                loadAdminCategoryDirectory().catch(error => {
-                    console.error('Unable to load admin categories.', error);
-                    showToast(error.message || 'Categories could not be loaded.');
-                });
+    const toggle = document.getElementById('adminMobileMoreToggle');
+    const backdrop = document.getElementById('adminMobileMoreBackdrop');
+    const sheet = document.getElementById('adminMobileMoreSheet');
+    if (toggle && toggle.dataset.bound !== 'true') {
+        toggle.dataset.bound = 'true';
+        toggle.addEventListener('click', openAdminMobileMore);
+        document.querySelector('[data-admin-more-close]')?.addEventListener('click', closeAdminMobileMore);
+        backdrop?.addEventListener('click', closeAdminMobileMore);
+        document.addEventListener('keydown', event => {
+            if (event.key === 'Escape' && sheet && !sheet.hidden) {
+                closeAdminMobileMore();
+                toggle.focus();
             }
         });
-    });
+    }
 }
 
 function setupAdminMobileSidebar() {
@@ -8590,9 +8887,15 @@ const merchantSidebarBackdrop = document.getElementById('merchantSidebarBackdrop
 const merchantSidebar = document.getElementById('merchantSidebar');
 const merchantSidebarClose = document.getElementById('merchantSidebarClose');
 const merchantSidebarNav = document.querySelector('.merchant-side-nav');
+const merchantMobileBottomNav = document.getElementById('merchantMobileBottomNav');
+const merchantMobileMoreSheet = document.getElementById('merchantMobileMoreSheet');
+const merchantMobileMoreBackdrop = document.getElementById('merchantMobileMoreBackdrop');
+const merchantMobileMoreToggle = document.getElementById('merchantMobileMoreToggle');
 const merchantStoreToggleBtn = document.getElementById('merchantStoreToggleBtn');
 const merchantStoreStatusIndicator = document.getElementById('merchantStoreStatusIndicator');
 const merchantKioskScreen = document.getElementById('merchantKioskScreen');
+const merchantEarningsScreen = document.getElementById('merchantEarningsScreen');
+const merchantReviewsScreen = document.getElementById('merchantReviewsScreen');
 const merchantKioskCartJump = document.getElementById('merchantKioskCartJump');
 let merchantStoreIsOpen = false;
 
@@ -8769,18 +9072,25 @@ document.getElementById('merchantPickupAddress').addEventListener('input', () =>
 });
 
 function setMerchantNavView(view) {
-    document.querySelectorAll('#merchantSidebar [data-merchant-view]').forEach(button => {
+    document.querySelectorAll('[data-merchant-view]').forEach(button => {
         const isActive = button.dataset.merchantView === view;
         button.classList.toggle('active', isActive);
         if (isActive) button.setAttribute('aria-current', 'page');
         else button.removeAttribute('aria-current');
     });
+    const isInMore = ['profile', 'reviews'].includes(view);
+    merchantMobileMoreToggle?.classList.toggle('active', isInMore);
+    if (isInMore) merchantMobileMoreToggle?.setAttribute('aria-current', 'page');
+    else merchantMobileMoreToggle?.removeAttribute('aria-current');
 }
 
 function setMerchantNavOpen(isOpen) {
-    document.body.classList.toggle('merchant-nav-open', isOpen);
-    merchantSidebar?.setAttribute('aria-hidden', String(!isOpen));
-    if (merchantSidebar) merchantSidebar.inert = !isOpen;
+    const desktopPersistent = window.innerWidth >= 1024 &&
+        document.body.classList.contains('merchant-portal-active');
+    const navigationVisible = desktopPersistent || isOpen;
+    document.body.classList.toggle('merchant-nav-open', isOpen && !desktopPersistent);
+    merchantSidebar?.setAttribute('aria-hidden', String(!navigationVisible));
+    if (merchantSidebar) merchantSidebar.inert = !navigationVisible;
     merchantHeaderNavToggles.forEach(toggle => {
         toggle.setAttribute('aria-expanded', String(isOpen));
         toggle.setAttribute('aria-label', isOpen ? 'Close merchant navigation' : 'Open merchant navigation');
@@ -8795,16 +9105,20 @@ function toggleMerchantHeaderNavigation() {
 
 function closeMerchantNavAndReturnFocus() {
     setMerchantNavOpen(false);
-    document.querySelector('.generic-screen.active [data-merchant-nav-toggle]')?.focus();
+    if (window.innerWidth < 1024) {
+        document.querySelector('.generic-screen.active [data-merchant-nav-toggle]')?.focus();
+    }
 }
 
 function navigateMerchantView(view) {
+    document.body.classList.add('merchant-portal-active');
     setMerchantNavView(view);
     rememberLastScreen('merchant', { view });
     const merchantScreens = [
         merchantPortalScreen, merchantProfileScreen, merchantActiveOrdersScreen, merchantOrdersScreen,
         merchantMenuScreen, merchantEditItemScreen, merchantKioskScreen,
-        merchantDeliveryScreen, merchantAssignedRidersScreen, merchantCustomersScreen
+        merchantDeliveryScreen, merchantAssignedRidersScreen, merchantCustomersScreen,
+        merchantEarningsScreen, merchantReviewsScreen
     ];
     merchantScreens.forEach(screen => screen?.classList.remove('active'));
 
@@ -8836,9 +9150,56 @@ function navigateMerchantView(view) {
     } else if (view === 'customers') {
         renderMerchantCustomers();
         merchantCustomersScreen?.classList.add('active');
+    } else if (view === 'earnings') {
+        merchantEarningsScreen?.classList.add('active');
+        void refreshMerchantEarnings();
+    } else if (view === 'reviews') {
+        merchantReviewsScreen?.classList.add('active');
     }
     setMerchantNavOpen(false);
-    document.querySelector('.generic-screen.active [data-merchant-nav-toggle]')?.focus();
+    closeMerchantMobileMore();
+    if (window.innerWidth < 1024) {
+        document.querySelector('.generic-screen.active [data-merchant-nav-toggle]')?.focus();
+    }
+}
+
+async function refreshMerchantEarnings() {
+    const status = document.getElementById('merchantEarningsStatus');
+    const total = document.getElementById('merchantCompletedSales');
+    const refresh = document.getElementById('merchantEarningsRefresh');
+    if (!status || !total) return;
+    if (refresh) refresh.disabled = true;
+    status.textContent = 'Loading completed orders from Firebase…';
+    try {
+        const { listMerchantOrders } = await import('./modules/customer-auth.js');
+        const orders = await listMerchantOrders();
+        const completed = orders.filter(order => order.status === 'delivered');
+        const completedValue = completed.reduce((sum, order) =>
+            sum + (Number.isSafeInteger(order.total) ? order.total : 0), 0
+        );
+        total.textContent = formatMerchantCurrency(completedValue);
+        status.textContent = `${completed.length} completed order${completed.length === 1 ? '' : 's'} in the latest server records.`;
+    } catch (error) {
+        console.error('Unable to load merchant completed-order sales.', error);
+        total.textContent = 'UGX —';
+        status.textContent = error.message || 'Completed-order sales could not be loaded.';
+    } finally {
+        if (refresh) refresh.disabled = false;
+    }
+}
+
+function closeMerchantMobileMore() {
+    if (merchantMobileMoreSheet) merchantMobileMoreSheet.hidden = true;
+    if (merchantMobileMoreBackdrop) merchantMobileMoreBackdrop.hidden = true;
+    merchantMobileMoreToggle?.setAttribute('aria-expanded', 'false');
+}
+
+function openMerchantMobileMore() {
+    if (!merchantMobileMoreSheet || !merchantMobileMoreBackdrop) return;
+    merchantMobileMoreSheet.hidden = false;
+    merchantMobileMoreBackdrop.hidden = false;
+    merchantMobileMoreToggle?.setAttribute('aria-expanded', 'true');
+    merchantMobileMoreSheet.querySelector('[data-merchant-view]')?.focus();
 }
 
 merchantHeaderNavToggles.forEach(toggle => toggle.addEventListener('click', toggleMerchantHeaderNavigation));
@@ -8849,6 +9210,7 @@ document.querySelectorAll('[data-merchant-back]').forEach(button => button.addEv
             merchantMenuScreen, merchantEditItemScreen, merchantKioskScreen, merchantDeliveryScreen,
             merchantAssignedRidersScreen, merchantCustomersScreen
         ].forEach(screen => screen?.classList.remove('active'));
+        document.body.classList.remove('merchant-portal-active');
         setMerchantNavOpen(false);
         if (getSavedDeliveryLocation()) {
             showDeliveryHome();
@@ -8870,6 +9232,25 @@ merchantSidebarClose?.addEventListener('click', closeMerchantNavAndReturnFocus);
 merchantSidebarNav?.addEventListener('click', event => {
     const button = event.target.closest('[data-merchant-view]');
     if (button) navigateMerchantView(button.dataset.merchantView);
+});
+merchantMobileBottomNav?.addEventListener('click', event => {
+    const button = event.target.closest('[data-merchant-view]');
+    if (button) navigateMerchantView(button.dataset.merchantView);
+});
+merchantMobileMoreSheet?.addEventListener('click', event => {
+    const button = event.target.closest('[data-merchant-view]');
+    if (button) navigateMerchantView(button.dataset.merchantView);
+});
+merchantMobileMoreToggle?.addEventListener('click', openMerchantMobileMore);
+merchantMobileMoreBackdrop?.addEventListener('click', closeMerchantMobileMore);
+document.querySelector('[data-merchant-more-close]')?.addEventListener('click', closeMerchantMobileMore);
+document.getElementById('merchantEarningsRefresh')?.addEventListener('click', () => {
+    void refreshMerchantEarnings();
+});
+document.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || !merchantMobileMoreSheet || merchantMobileMoreSheet.hidden) return;
+    closeMerchantMobileMore();
+    merchantMobileMoreToggle?.focus();
 });
 merchantKioskCartJump?.addEventListener('click', () => {
     document.getElementById('merchantKioskCartPanel')?.scrollIntoView({ block: 'start' });

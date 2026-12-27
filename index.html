@@ -923,18 +923,40 @@
       </div>
       <button class="mini-btn" type="button" data-auth-sign-out>Sign out</button>
     </header>
-    <div class="rider-operational-availability">
-      <div><strong id="riderOperationalAvailability">Offline</strong><p id="riderOperationalLocationStatus" role="status" aria-live="polite">Go online to share your device location and receive assigned offers.</p></div>
-      <button id="riderOperationalAvailabilityToggle" type="button" aria-pressed="false">Go online</button>
-    </div>
-    <section class="rider-operational-orders" aria-labelledby="riderOperationalOrdersHeading">
-      <div class="rider-operational-orders-heading">
-        <div><span>SERVER-BACKED WORK QUEUE</span><h2 id="riderOperationalOrdersHeading">Your deliveries</h2></div>
-        <button id="riderOperationalRefresh" class="mini-btn" type="button">Refresh</button>
+    <nav class="rider-portal-navigation" id="riderPortalNavigation" aria-label="Rider navigation">
+      <button type="button" data-rider-portal-tab="active" class="active" aria-current="page"><span aria-hidden="true">⌂</span>Active</button>
+      <button type="button" data-rider-portal-tab="tasks"><span aria-hidden="true">▣</span>Tasks</button>
+      <button type="button" data-rider-portal-tab="wallet"><span aria-hidden="true">＄</span>Wallet</button>
+      <button type="button" data-rider-portal-tab="profile"><span aria-hidden="true">●</span>Profile</button>
+    </nav>
+    <section id="riderActivePortalView" class="rider-portal-view" aria-labelledby="riderOperationalOrdersHeading">
+      <div class="rider-operational-availability">
+        <div><strong id="riderOperationalAvailability">Offline</strong><p id="riderOperationalLocationStatus" role="status" aria-live="polite">Go online to share your device location and receive assigned offers.</p></div>
+        <button id="riderOperationalAvailabilityToggle" type="button" aria-pressed="false">Go online</button>
       </div>
-      <div id="riderOperationalOrdersList" aria-live="polite">Loading assigned deliveries…</div>
+      <section class="rider-operational-orders" aria-labelledby="riderOperationalOrdersHeading">
+        <div class="rider-operational-orders-heading">
+          <div><span>SERVER-BACKED WORK QUEUE</span><h2 id="riderOperationalOrdersHeading">Your deliveries</h2></div>
+          <button id="riderOperationalRefresh" class="mini-btn" type="button">Refresh</button>
+        </div>
+        <div id="riderOperationalOrdersList" aria-live="polite">Loading assigned deliveries…</div>
+      </section>
+      <p class="rider-operational-note">Keep device location enabled while online; location sharing stops when you go offline.</p>
     </section>
-    <p class="rider-operational-note">Delivery pay and payouts are not shown until the platform’s rider compensation policy is configured. Keep device location enabled while online; location sharing stops when you go offline.</p>
+    <section id="riderTasksPortalView" class="rider-portal-view" aria-labelledby="riderTasksHeading" hidden>
+      <div class="rider-operational-orders-heading"><div><span>SERVER-BACKED WORK QUEUE</span><h2 id="riderTasksHeading">Task history</h2></div></div>
+      <div id="riderOperationalTasksList" aria-live="polite"></div>
+    </section>
+    <section id="riderWalletPortalView" class="rider-portal-view" aria-labelledby="riderWalletHeading" hidden>
+      <span class="rider-portal-kicker">EARNINGS &amp; CASH</span>
+      <h2 id="riderWalletHeading">Wallet</h2>
+      <p class="rider-portal-empty">Rider payout and cash-float policies are not configured yet. No wallet balance or payout amount is available.</p>
+    </section>
+    <section id="riderProfilePortalView" class="rider-portal-view" aria-labelledby="riderProfileHeading" hidden>
+      <span class="rider-portal-kicker">RIDER ACCOUNT</span>
+      <h2 id="riderProfileHeading">Profile &amp; verification</h2>
+      <p class="rider-portal-empty">Contact dispatch to submit or update your identity and riding documents. Approval details will appear here when your rider profile is configured.</p>
+    </section>
   </section>
 
   <div id="riderMap" class="rider-map-container"></div>
@@ -1289,6 +1311,7 @@
               <p class="admin-vendor-description">New catalog records stay pending and cannot accept orders until a merchant account is linked and an administrator activates ordering. Do not enter sample or unconfirmed business details.</p>
               <div class="admin-vendor-form-grid">
                 <label>Business name<input name="name" type="text" maxlength="120" required /></label>
+                <label>Business WhatsApp phone<input name="phone" type="tel" maxlength="32" autocomplete="tel" /></label>
                 <label>Business category<select name="category" required><option value="Restaurant">Restaurant</option><option value="Grocery">Grocery</option><option value="Retail">Retail</option><option value="Pharmacy">Pharmacy</option></select></label>
                 <label>Mbale street / area address<input name="address" type="text" minlength="8" maxlength="300" required /></label>
                 <label>Nearby landmark<input name="landmark" type="text" maxlength="120" required /></label>
@@ -1538,22 +1561,29 @@
         <div class="admin-section" data-section="orders">
           <div class="dashboard-card">
             <div class="section-header">
-              <div><h3>Order management</h3><p class="admin-vendor-description">Review and update active and completed app orders.</p></div>
+              <div><h3>Live order management</h3><p class="admin-vendor-description">Server-backed order states, rider assignment, WhatsApp dispatch, and append-only action history.</p></div>
               <span class="tiny-pill" id="adminOrderCount">0 orders</span>
             </div>
             <div class="admin-vendor-controls admin-record-controls">
               <label class="merchant-visually-hidden" for="adminOrderSearch">Search orders</label>
               <input id="adminOrderSearch" type="search" placeholder="Search order, customer, or vendor" />
               <label class="merchant-visually-hidden" for="adminOrderFilter">Filter orders by status</label>
-              <select id="adminOrderFilter"><option value="all">All statuses</option><option value="new">New</option><option value="preparing">Preparing</option><option value="ready">Ready</option><option value="Delivered">Delivered</option><option value="Cancelled">Cancelled</option></select>
+              <select id="adminOrderFilter"><option value="all">All statuses</option><option value="new">New</option><option value="preparing">Preparing</option><option value="ready">Ready</option><option value="offered">Offered</option><option value="accepted">Accepted</option><option value="arrived">Arrived</option><option value="picked-up">Picked up</option><option value="in-transit">Out for delivery</option><option value="delivered">Completed</option><option value="cancelled">Cancelled</option></select>
+              <label class="merchant-visually-hidden" for="adminOrderPaymentFilter">Filter payment type</label>
+              <select id="adminOrderPaymentFilter"><option value="all">All payments</option><option value="cash_on_delivery">Cash on delivery</option></select>
             </div>
             <div class="table-wrap admin-vendor-table-wrap">
               <table class="admin-table admin-vendor-table">
-                <thead><tr><th>Order</th><th>Customer</th><th>Items</th><th>Total</th><th>Status</th><th>Actions</th></tr></thead>
+                <thead><tr><th>Order</th><th>Customer</th><th>Store</th><th>Rider</th><th>Items</th><th>Total (UGX)</th><th>Payment</th><th>Status</th><th>Created</th><th>Actions</th></tr></thead>
                 <tbody id="adminOrderTableBody" aria-live="polite"></tbody>
               </table>
             </div>
           </div>
+          <dialog class="admin-order-detail-dialog" id="adminOrderDetailDialog" aria-labelledby="adminOrderDetailTitle">
+            <div class="admin-order-detail-heading"><div><span>ORDER CONTROL</span><h2 id="adminOrderDetailTitle">Order details</h2></div><button type="button" data-admin-order-close aria-label="Close order details">×</button></div>
+            <div id="adminOrderDetailContent"></div>
+            <section class="admin-order-audit-section"><h3>Action history</h3><div id="adminOrderActionTimeline" aria-live="polite"></div></section>
+          </dialog>
         </div>
 
         <div class="admin-section" data-section="deliveries">
@@ -1619,6 +1649,19 @@
         </div>
       </div>
     </main>
+    <nav class="role-mobile-bottom-nav admin-mobile-bottom-nav" id="adminMobileBottomNav" aria-label="Admin primary navigation">
+      <button type="button" data-admin-mobile-section="overview" aria-current="page"><span aria-hidden="true">◉</span><span>Dashboard</span></button>
+      <button type="button" data-admin-mobile-section="orders"><span aria-hidden="true">▤</span><span>Orders</span><b id="adminMobileOrdersBadge" hidden>0</b></button>
+      <button type="button" data-admin-mobile-section="merchants"><span aria-hidden="true">🏪</span><span>Stores</span></button>
+      <button type="button" data-admin-mobile-section="riders"><span aria-hidden="true">🛵</span><span>Riders</span></button>
+      <button type="button" id="adminMobileMoreToggle" aria-haspopup="dialog" aria-expanded="false"><span aria-hidden="true">•••</span><span>More</span></button>
+    </nav>
+    <div class="role-mobile-sheet-backdrop" id="adminMobileMoreBackdrop" hidden></div>
+    <section class="role-mobile-more-sheet" id="adminMobileMoreSheet" role="dialog" aria-modal="true" aria-labelledby="adminMobileMoreHeading" hidden>
+      <div class="role-mobile-sheet-handle" aria-hidden="true"></div>
+      <div class="role-mobile-sheet-heading"><h2 id="adminMobileMoreHeading">Admin sections</h2><button type="button" data-admin-more-close aria-label="Close admin sections">×</button></div>
+      <nav id="adminMobileMoreNav" aria-label="More admin sections"></nav>
+    </section>
   </div>
 </div>
 
@@ -1725,6 +1768,22 @@
     <button class="merchant-store-toggle" id="merchantStoreToggleBtn" type="button" aria-label="Close store"><span class="merchant-nav-icon" aria-hidden="true">◉</span><span class="merchant-side-label">Close store</span></button>
   </div>
 </aside>
+<nav class="role-mobile-bottom-nav merchant-mobile-bottom-nav" id="merchantMobileBottomNav" aria-label="Merchant primary navigation">
+  <button type="button" data-merchant-view="active-orders"><span aria-hidden="true">▤</span><span>Live Orders</span><b id="merchantMobileOrdersBadge" hidden>0</b></button>
+  <button type="button" data-merchant-view="menu"><span aria-hidden="true">☷</span><span>Menu</span></button>
+  <button type="button" data-merchant-view="orders"><span aria-hidden="true">↻</span><span>History</span></button>
+  <button type="button" data-merchant-view="earnings"><span aria-hidden="true">＄</span><span>Earnings</span></button>
+  <button type="button" id="merchantMobileMoreToggle" aria-haspopup="dialog" aria-expanded="false"><span aria-hidden="true">•••</span><span>More</span></button>
+</nav>
+<div class="role-mobile-sheet-backdrop" id="merchantMobileMoreBackdrop" hidden></div>
+<section class="role-mobile-more-sheet" id="merchantMobileMoreSheet" role="dialog" aria-modal="true" aria-labelledby="merchantMobileMoreHeading" hidden>
+  <div class="role-mobile-sheet-handle" aria-hidden="true"></div>
+  <div class="role-mobile-sheet-heading"><h2 id="merchantMobileMoreHeading">Merchant sections</h2><button type="button" data-merchant-more-close aria-label="Close merchant sections">×</button></div>
+  <nav aria-label="More merchant sections">
+    <button type="button" data-merchant-view="profile"><span aria-hidden="true">🏪</span>Store &amp; hours</button>
+    <button type="button" data-merchant-view="reviews"><span aria-hidden="true">☆</span>Reviews &amp; offers</button>
+  </nav>
+</section>
 
 <div id="merchantProfileScreen" class="generic-screen">
   <div class="generic-header">
@@ -1949,6 +2008,38 @@
       </div>
       <div class="merchant-record-table-wrap"><table class="merchant-record-table"><thead><tr><th>Customer</th><th>Phone</th><th>Email</th><th>Address</th><th>Orders</th><th>Last order</th><th>Order history</th><th>Actions</th></tr></thead><tbody id="merchantCustomerRows"></tbody></table></div>
       <div class="merchant-record-pagination"><span id="merchantCustomerPageInfo" aria-live="polite"></span><div><button class="merchant-button-secondary" id="merchantCustomerPrev" type="button">Previous</button><button class="merchant-button-secondary" id="merchantCustomerNext" type="button">Next</button></div></div>
+    </section>
+  </div>
+</div>
+
+<div id="merchantEarningsScreen" class="generic-screen">
+  <div class="generic-header">
+    <button class="merchant-back-button" type="button" data-merchant-back aria-label="Back to vendor dashboard">←</button>
+    <div class="generic-title">Earnings &amp; payouts</div>
+  </div>
+  <div class="generic-content">
+    <section class="merchant-record-panel">
+      <div class="merchant-section-heading"><h2>Completed-order sales</h2><button class="mini-btn" id="merchantEarningsRefresh" type="button">Refresh</button></div>
+      <p id="merchantEarningsStatus" role="status" aria-live="polite">Loading completed orders…</p>
+      <strong id="merchantCompletedSales" class="merchant-earnings-total">UGX —</strong>
+      <p class="merchant-vendor-prototype-note">This is gross completed-order value, not a payout statement. Mobile Money or bank payouts are unavailable until the platform payout provider and commission policy are configured.</p>
+    </section>
+  </div>
+</div>
+
+<div id="merchantReviewsScreen" class="generic-screen">
+  <div class="generic-header">
+    <button class="merchant-back-button" type="button" data-merchant-back aria-label="Back to vendor dashboard">←</button>
+    <div class="generic-title">Reviews &amp; offers</div>
+  </div>
+  <div class="generic-content">
+    <section class="merchant-record-panel">
+      <div class="merchant-section-heading"><h2>Customer reviews</h2></div>
+      <p class="merchant-portal-empty">No cloud-backed customer reviews are available for this business yet.</p>
+    </section>
+    <section class="merchant-record-panel">
+      <div class="merchant-section-heading"><h2>Store offers</h2></div>
+      <p class="merchant-portal-empty">Offer creation is unavailable until promotion rules and payment handling are configured.</p>
     </section>
   </div>
 </div>

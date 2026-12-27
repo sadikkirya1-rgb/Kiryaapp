@@ -425,14 +425,28 @@ export async function listAdminOperationalOrders() {
     return result.orders;
 }
 
+export async function listAdminOrderActionLogs(orderId) {
+    const result = await callAppFunction('listAdminOrderActionLogs', { orderId });
+    if (!Array.isArray(result?.actions)) throw new Error('The order audit response is invalid.');
+    return result.actions;
+}
+
+export async function adminOverrideOrder(orderId, action, details = {}) {
+    return callAppFunction('adminOverrideOrder', { orderId, action, ...details });
+}
+
 export async function listAdminOperationalRiders() {
     const result = await callAppFunction('listAdminOperationalRiders');
     if (!Array.isArray(result?.riders)) throw new Error('The active rider response is invalid.');
     return result.riders;
 }
 
-export async function dispatchOrderToRider(orderId, riderUid) {
-    return callAppFunction('dispatchOrderToRider', { orderId, riderUid });
+export async function dispatchOrderToRider(orderId, riderUid, options = {}) {
+    return callAppFunction('dispatchOrderToRider', {
+        orderId,
+        riderUid,
+        ...(options.allowOffline === true ? { allowOffline: true } : {})
+    });
 }
 
 export async function listRiderOperationalOrders() {
