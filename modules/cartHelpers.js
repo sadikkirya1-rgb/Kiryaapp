@@ -2,6 +2,18 @@ export function formatCurrency(value) {
   return `UGX ${Number(value || 0).toFixed(2)}`;
 }
 
+export function getCartItemUnitPrice(item) {
+  const basePrice = Number(item.basePrice || 0);
+  const addonPrice = Array.isArray(item.addons)
+    ? item.addons.reduce((sum, addon) => sum + Number(addon.price || 0), 0)
+    : 0;
+  return basePrice + addonPrice;
+}
+
+export function getCartItemTotal(item) {
+  return getCartItemUnitPrice(item) * Number(item.quantity || 1);
+}
+
 export function computeCartSummary(cart) {
   const summary = {
     itemCount: 0,
@@ -10,13 +22,7 @@ export function computeCartSummary(cart) {
   };
 
   cart.forEach((item) => {
-    let itemPrice = Number(item.basePrice || 0);
-    if (Array.isArray(item.addons)) {
-      item.addons.forEach((addon) => {
-        itemPrice += Number(addon.price || 0);
-      });
-    }
-    const lineTotal = itemPrice * Number(item.quantity || 1);
+    const lineTotal = getCartItemTotal(item);
     summary.itemCount += Number(item.quantity || 1);
     summary.subtotal += lineTotal;
   });

@@ -1,7 +1,11 @@
 
 import { appState, ui } from './modules/state.js';
 import { updateAddressSummary } from './modules/mapHelpers.js';
-import { computeCartSummary, formatCurrency } from './modules/cartHelpers.js';
+import {
+    computeCartSummary,
+    formatCurrency,
+    getCartItemTotal
+} from './modules/cartHelpers.js';
 import { initializeFirebase } from './modules/firebase.js';
 import { MAX_IMAGE_UPLOAD_BYTES, prepareImageForUpload } from './modules/image-optimization.js';
 import { ugandaDeliveryLocationOptions, ugandaRegionalOffers, ugandaRegionalCustomers, ugandaRegionalRiders, ugandaRegionalMerchants, ugandaMbaleDemoVendors, ugandaRegionalTransactions, ugandaCategoryOffers, ugandaCategoryMerchants, ugandaCategoryTransactions } from './modules/ugandaDemoData.js';
@@ -1920,7 +1924,7 @@ function getDemoVendorMenu(vendor) {
     groups.get(product.category).push({
       title: product.name,
       desc: product.description,
-      price: `UGX ${Number(product.price).toLocaleString('en-UG')}`,
+      price: Number(product.price),
       image: product.image
     });
   });
@@ -2425,14 +2429,24 @@ function updateDishDetailTotal() {
     const quantityEl = dishDetailScreen.querySelector('.quantity-value-large');
     const addToCartBtn = dishDetailScreen.querySelector('.add-to-cart-large-btn');
 
-    const basePrice = Number(priceEl.dataset.price || priceEl.textContent);
+    const rawBasePrice = priceEl.dataset.price.trim();
+    if (!rawBasePrice) return;
+    const basePrice = Number(rawBasePrice);
     const quantity = parseInt(quantityEl.textContent, 10);
 
-    if (!isNaN(basePrice) && !isNaN(quantity)) {
-        if (dishDetailScreen.dataset.orderable === 'true') {
-            addToCartBtn.textContent = `Add to cart`;
-        }
-    }
+    if (!Number.isFinite(basePrice) || !Number.isSafeInteger(quantity) || quantity < 1) return;
+
+    const addons = [...dishDetailScreen.querySelectorAll('.addon-checkbox:checked')].map(checkbox => {
+        const addon = checkbox.closest('.addon-item');
+        return {
+            name: addon.querySelector('.addon-name').textContent,
+            price: Number(addon.querySelector('.addon-price').dataset.price)
+        };
+    });
+    const total = getCartItemTotal({ basePrice, quantity, addons });
+    priceEl.textContent = `Total: ${formatCurrency(total)}`;
+
+    if (dishDetailScreen.dataset.orderable === 'true') addToCartBtn.textContent = 'Add to cart';
 }
 
 function openDishDetail(itemCard) {
@@ -2593,24 +2607,20 @@ function openCart() {
     const checkoutButton = document.querySelector('.checkout-btn');
     
     cartContent.innerHTML = '';
-    let grandTotal = 0;
+    const grandTotal = computeCartSummary(cart).subtotal;
 
     if (cart.length === 0) {
         cartContent.innerHTML = '<div style="text-align:center; margin-top:50px; color:#999; font-size: 1.1em;">Your cart is empty</div>';
     } else {
         cart.forEach((item, index) => {
-            let itemTotal = item.basePrice;
+            const itemTotal = getCartItemTotal(item);
             let detailsHtml = '';
             
             if (item.addons && item.addons.length > 0) {
                 item.addons.forEach(addon => {
-                    itemTotal += addon.price;
-                    detailsHtml += `<div>+ ${addon.name} (${addon.price.toFixed(2)})</div>`;
+                    detailsHtml += `<div>+ ${addon.name} (${formatCurrency(Number(addon.price || 0))})</div>`;
                 });
             }
-            
-            itemTotal *= item.quantity;
-            grandTotal += itemTotal;
 
             const div = document.createElement('div');
             div.className = 'cart-item';
@@ -2765,7 +2775,6 @@ document.querySelector('.checkout-btn').addEventListener('click', async () => {
         const orderItems = document.createElement('div');
         orderItems.className = 'checkout-order-items';
         cart.forEach(item => {
-            const itemPrice = Number(item.basePrice || 0) + (item.addons || []).reduce((sum, addon) => sum + Number(addon.price || 0), 0);
             const row = document.createElement('div');
             row.className = 'checkout-order-item';
             const itemInfo = document.createElement('div');
@@ -2781,7 +2790,7 @@ document.querySelector('.checkout-btn').addEventListener('click', async () => {
             }
             const linePrice = document.createElement('span');
             linePrice.className = 'checkout-order-item-price';
-            linePrice.textContent = formatCurrency(itemPrice * item.quantity);
+            linePrice.textContent = formatCurrency(getCartItemTotal(item));
             row.append(itemInfo, linePrice);
             orderItems.appendChild(row);
         });
