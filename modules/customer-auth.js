@@ -301,6 +301,36 @@ export async function listCustomerCatalog() {
     return result.data.vendors;
 }
 
+export async function listCustomerDeliveryLocations() {
+    const result = await callAppFunction('listCustomerDeliveryLocations');
+    if (!Array.isArray(result?.locations)) throw new Error('The delivery location response is invalid.');
+    return result.locations;
+}
+
+export async function listAdminDeliveryLocations() {
+    const result = await callAppFunction('listAdminDeliveryLocations');
+    if (!Array.isArray(result?.locations)) throw new Error('The admin delivery location response is invalid.');
+    return result.locations;
+}
+
+export async function initializeDeliveryLocationDirectory() {
+    return callAppFunction('initializeDeliveryLocationDirectory');
+}
+
+export async function saveDeliveryLocation(location) {
+    const result = await callAppFunction('saveDeliveryLocation', location);
+    if (!result?.location?.id) throw new Error('The saved delivery location response is invalid.');
+    return result.location;
+}
+
+export async function setDeliveryLocationStatus(id, active) {
+    return callAppFunction('setDeliveryLocationStatus', { id, active });
+}
+
+export async function deleteDeliveryLocation(id) {
+    return callAppFunction('deleteDeliveryLocation', { id });
+}
+
 export async function listAdminMerchantCatalog() {
     const result = await callAppFunction('listAdminMerchantCatalog');
     if (!Array.isArray(result?.merchants)) throw new Error('The business catalog response is invalid.');

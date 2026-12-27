@@ -8,7 +8,6 @@ import {
 } from './modules/cartHelpers.js';
 import { initializeFirebase } from './modules/firebase.js';
 import { MAX_IMAGE_UPLOAD_BYTES, prepareImageForUpload } from './modules/image-optimization.js';
-import { ugandaDeliveryLocationOptions } from './modules/ugandaDeliveryLocations.js';
 
 const appVersion = document.querySelector('meta[name="application-version"]')?.content;
 if (appVersion) {
@@ -81,13 +80,20 @@ let orderStatusChartInstance;
 let menuAvailabilityChartInstance;
 let customerCatalogVendors = [];
 let customerCatalogError = false;
+let deliveryLocationNodes = [];
+let deliveryLocationDirectoryLoading = false;
+let deliveryLocationDirectoryLoaded = false;
+let deliveryLocationDirectoryError = false;
+let adminDeliveryLocationNodes = [];
+let adminDeliveryLocationDirectoryLoaded = false;
+let adminDeliveryLocationLoadPromise;
+let adminDeliveryLocationLoadError = false;
 let checkoutOrderQuote = null;
 let checkoutQuoteFingerprint = '';
 let pendingOrderRecoveryPhone = '';
 
 const lastScreenStoragePrefix = 'kiryaLastScreen:';
 const deliveryLocationStorageKey = 'kiryaDeliveryLocation';
-const adminDeliveryLocationsStorageKey = 'kiryaAdminDeliveryLocations';
 const adminUsersStorageKey = 'kiryaAdminUsers';
 const adminSettingsStorageKey = 'kiryaAdminSettings';
 const legacyPrototypeStorageKey = 'kiryaPrototypeDataClearedV1';
@@ -145,7 +151,6 @@ function riderIsVerified(partner) {
 let suppressLastScreenWrites = false;
 let deliveryLocationStep = 0;
 let pendingDeliveryLocation = {};
-let editingAdminDeliveryLocationId = null;
 let editingAdminUserId = null;
 let editingAdminRiderId = null;
 let returnToCheckoutAfterAddressEdit = false;
@@ -284,70 +289,62 @@ function getVendorCardPhoto(vendor) {
     return getProductPhotoSource(vendor?.image);
 }
 
-function getDefaultAdminDeliveryLocations() {
-    return ugandaDeliveryLocationOptions.flatMap(region =>
-        region.districts.flatMap(district =>
-            district.towns.flatMap(town =>
-                town.landmarks.map(landmark => ({
-                    id: `location-${region.name}-${district.name}-${town.name}-${landmark}`.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
-                    region: region.name,
-                    district: district.name,
-                    town: town.name,
-                    landmark,
-                    active: true,
-                    sample: false
-                }))
-            )
-        )
-    );
-}
-
-function getAdminDeliveryLocations() {
-    try {
-        const savedLocations = JSON.parse(localStorage.getItem(adminDeliveryLocationsStorageKey) || 'null');
-        if (!Array.isArray(savedLocations)) return getDefaultAdminDeliveryLocations();
-        return savedLocations.filter(location =>
-            location && typeof location.id === 'string' &&
-            ['region', 'district', 'town', 'landmark'].every(key => typeof location[key] === 'string' && location[key].trim())
-        );
-    } catch (error) {
-        console.error('Unable to read admin delivery locations; using geographic defaults.', error);
-        return getDefaultAdminDeliveryLocations();
-    }
-}
-
-function saveAdminDeliveryLocations(locations) {
-    try {
-        localStorage.setItem(adminDeliveryLocationsStorageKey, JSON.stringify(locations));
-        return true;
-    } catch (error) {
-        console.error('Unable to save admin delivery locations.', error);
-        showToast('Could not save delivery locations. Check browser storage and try again.');
-        return false;
-    }
-}
-
 function getDeliveryLocationHierarchy() {
-    const activeLocations = getAdminDeliveryLocations().filter(location => location.active);
-    const regions = [...new Set(activeLocations.map(location => location.region))].sort();
-    return regions.map(regionName => {
-        const regionLocations = activeLocations.filter(location => location.region === regionName);
-        const districts = [...new Set(regionLocations.map(location => location.district))].sort();
-        return {
-            name: regionName,
-            districts: districts.map(districtName => {
-                const districtLocations = regionLocations.filter(location => location.district === districtName);
-                const towns = [...new Set(districtLocations.map(location => location.town))].sort();
-                return {
-                    name: districtName,
-                    towns: towns.map(townName => ({
-                        name: townName,
-                        landmarks: [...new Set(districtLocations.filter(location => location.town === townName).map(location => location.landmark))].sort()
-                    }))
-                };
-            })
-        };
-    });
+    const nodesById = new Map(deliveryLocationNodes.map(node => [node.id, node]));
+    const activeChain = node => {
+        let current = node;
+        while (current) {
+            if (current.active !== true) return false;
+            if (!current.parentId) return current.type === 'region';
+            current = nodesById.get(current.parentId);
+        }
+        return false;
+    };
+    const visibleNodes = deliveryLocationNodes.filter(activeChain);
+    const childrenOf = (parentId, types) => visibleNodes
+        .filter(node => node.parentId === parentId && types.includes(node.type))
+        .sort((first, second) => first.name.localeCompare(second.name));
+    return visibleNodes.filter(node => node.type === 'region').map(region => ({
+        id: region.id,
+        name: region.name,
+        districts: childrenOf(region.id, ['district']).map(district => ({
+            id: district.id,
+            name: district.name,
+            towns: childrenOf(district.id, ['town', 'city']).map(town => ({
+                id: town.id,
+                name: town.name,
+                landmarks: childrenOf(town.id, ['landmark']).map(landmark => landmark.name)
+            }))
+        }))
+    })).sort((first, second) => first.name.localeCompare(second.name));
+}
+
+async function loadCustomerDeliveryLocationDirectory() {
+    if (deliveryLocationDirectoryLoading) return;
+    deliveryLocationDirectoryLoading = true;
+    deliveryLocationDirectoryError = false;
+    try {
+        const { listCustomerDeliveryLocations } = await import('./modules/customer-auth.js');
+        deliveryLocationNodes = await listCustomerDeliveryLocations();
+        deliveryLocationDirectoryLoaded = true;
+        deliveryLocationDirectoryError = false;
+        if (typeof merchantProfile !== 'undefined') {
+            populateVendorLocationFields(merchantProfile.location || {});
+            renderVendorServiceAreaOptions(merchantProfile.serviceAreas || []);
+        }
+        renderHomeRestaurants();
+        if (document.getElementById('deliveryLocationScreen')?.classList.contains('active')) {
+            renderDeliveryLocationPicker();
+        }
+    } catch (error) {
+        deliveryLocationDirectoryError = true;
+        if (document.getElementById('deliveryLocationScreen')?.classList.contains('active')) {
+            renderDeliveryLocationPicker();
+        }
+        throw error;
+    } finally {
+        deliveryLocationDirectoryLoading = false;
+    }
 }
 
 function getDeliveryLocationOptions() {
@@ -432,6 +429,28 @@ function renderDeliveryLocationPicker() {
     searchInput.placeholder = `Search ${step.key === 'town' ? 'towns or cities' : `${step.key}s`}`;
     const query = searchInput.value.trim().toLocaleLowerCase();
     options.replaceChildren();
+    if (!deliveryLocationDirectoryLoaded || deliveryLocationDirectoryError) {
+        const message = document.createElement('p');
+        message.className = 'admin-delivery-location-empty';
+        message.textContent = deliveryLocationDirectoryError
+            ? 'Delivery locations could not be loaded. Try again.'
+            : 'Loading delivery locations…';
+        options.appendChild(message);
+        if (deliveryLocationDirectoryError) {
+            const retryButton = document.createElement('button');
+            retryButton.type = 'button';
+            retryButton.className = 'delivery-location-option';
+            retryButton.textContent = 'Retry';
+            retryButton.addEventListener('click', () => {
+                deliveryLocationDirectoryLoaded = false;
+                loadCustomerDeliveryLocationDirectory().catch(error => {
+                    console.error('Unable to reload delivery locations.', error);
+                });
+            });
+            options.appendChild(retryButton);
+        }
+        return;
+    }
     getDeliveryLocationOptions()
         .filter(option => option.name.toLocaleLowerCase().includes(query))
         .forEach(option => {
@@ -509,6 +528,12 @@ function openDeliveryLocationPicker() {
     picker.setAttribute('aria-hidden', 'false');
     picker.classList.add('active');
     renderDeliveryLocationPicker();
+    if (!deliveryLocationDirectoryLoaded && !deliveryLocationDirectoryLoading) {
+        loadCustomerDeliveryLocationDirectory().catch(error => {
+            console.error('Unable to load delivery locations.', error);
+            showToast('Delivery locations could not be loaded. Please try again.');
+        });
+    }
     document.getElementById('deliveryLocationSearch').focus({ preventScroll: true });
     rememberLastScreen('addressPicker');
 }
@@ -4127,10 +4152,24 @@ function renderAdminDemoMetrics() {
     });
 }
 
+const adminLocationSectionConfig = [
+    { type: 'region', section: 'locationRegions', icon: '🗺️', label: 'Regions', parentType: null },
+    { type: 'district', section: 'locationDistricts', icon: '🏘️', label: 'Districts', parentType: 'region' },
+    { type: 'town', section: 'locationTowns', icon: '🏙️', label: 'Towns', parentType: 'district' },
+    { type: 'city', section: 'locationCities', icon: '🌆', label: 'Cities', parentType: 'district' },
+    { type: 'landmark', section: 'locationLandmarks', icon: '📍', label: 'Landmarks', parentType: 'townOrCity' }
+];
+
 const adminNavConfig = [
     { section: 'overview', icon: '◉', label: 'Overview', count: () => null },
     { section: 'users', icon: '👥', label: 'Staff accounts', count: () => null },
-    { section: 'merchants', icon: '🏪', label: 'Businesses', count: () => adminVendors.length }
+    { section: 'merchants', icon: '🏪', label: 'Businesses', count: () => adminVendors.length },
+    ...adminLocationSectionConfig.map(({ type, section, icon, label }) => ({
+        section,
+        icon,
+        label,
+        count: () => adminDeliveryLocationNodes.filter(node => node.type === type && node.active).length
+    }))
 ];
 
 function escapeHtml(value) {
@@ -4715,132 +4754,242 @@ function bindAdminProductManagement() {
     renderAdminProducts();
 }
 
-function resetAdminDeliveryLocationForm() {
-    const form = document.getElementById('adminDeliveryLocationForm');
-    if (!form) return;
-    form.reset();
-    editingAdminDeliveryLocationId = null;
-    document.getElementById('adminDeliveryLocationFormTitle').textContent = 'Add a delivery location';
-    document.getElementById('adminDeliveryLocationSubmit').textContent = 'Add location';
-    document.getElementById('adminDeliveryLocationCancel').hidden = true;
+function renderAdminLocationSections() {
+    const host = document.getElementById('adminLocationSections');
+    if (!host || host.dataset.generated === 'true') return;
+    const typeLabels = {
+        region: 'region',
+        district: 'district',
+        town: 'town',
+        city: 'city',
+        landmark: 'landmark',
+        townOrCity: 'town or city'
+    };
+    host.innerHTML = adminLocationSectionConfig.map(({ type, section, label, parentType }) => {
+        const parentLabel = parentType ? typeLabels[parentType] : '';
+        const singular = type[0].toLocaleUpperCase() + type.slice(1);
+        return `
+          <div class="admin-section" data-section="${section}">
+            <div class="dashboard-card admin-location-card" data-admin-location-type="${type}">
+              <div class="section-header admin-location-header">
+                <div><h3>${label}</h3><p>Manage the live cloud directory used by customer delivery addresses.</p></div>
+                <div class="admin-location-header-actions">
+                  <span class="tiny-pill" data-location-count="${type}">Loading…</span>
+                  <button class="mini-btn" type="button" data-location-add="${type}">Add ${type}</button>
+                </div>
+              </div>
+              <form class="admin-vendor-form admin-location-form" data-location-form="${type}" hidden>
+                <div class="admin-vendor-form-grid">
+                  <label>${singular} name<input name="name" type="text" maxlength="100" required autocomplete="off"></label>
+                  ${parentType ? `<label data-location-parent-wrap="${type}">${parentLabel[0].toUpperCase()}${parentLabel.slice(1)}<select name="parentId" required><option value="">Choose ${parentLabel}</option></select></label>` : ''}
+                  <label class="admin-vendor-checkbox"><input name="active" type="checkbox" checked> Active and available to customers</label>
+                </div>
+                <div class="admin-vendor-form-actions">
+                  <button class="ghost-btn" type="button" data-location-cancel="${type}">Cancel</button>
+                  <button class="merchant-button-primary" type="submit">Save ${singular}</button>
+                </div>
+              </form>
+              <div class="table-wrap admin-delivery-location-table-wrap">
+                <table class="admin-table admin-delivery-location-table">
+                  <thead><tr><th>${singular}</th><th>${parentType ? parentLabel : 'Parent'}</th><th>Status</th><th>Actions</th></tr></thead>
+                  <tbody data-location-table="${type}" aria-live="polite"><tr><td colspan="4" class="empty-state">Loading cloud locations…</td></tr></tbody>
+                </table>
+              </div>
+            </div>
+          </div>`;
+    }).join('');
+    host.dataset.generated = 'true';
 }
 
-function renderAdminDeliveryLocations() {
-    const tableBody = document.getElementById('adminDeliveryLocationsTableBody');
-    const count = document.getElementById('adminDeliveryLocationCount');
-    if (!tableBody || !count) return;
-    const locations = getAdminDeliveryLocations().sort((first, second) =>
-        `${first.region} ${first.district} ${first.town} ${first.landmark}`.localeCompare(
-            `${second.region} ${second.district} ${second.town} ${second.landmark}`
-        )
-    );
-    count.textContent = `${locations.filter(location => location.active).length} active · ${locations.length} total`;
-    const navCount = document.querySelector('.admin-nav-item[data-section="deliveryLocations"] .admin-nav-badge');
-    if (navCount) navCount.textContent = String(locations.filter(location => location.active).length);
-    tableBody.innerHTML = locations.length ? locations.map(location => `
-        <tr>
-            <td>${escapeHtml(location.region)}</td>
-            <td>${escapeHtml(location.district)}</td>
-            <td>${escapeHtml(location.town)}</td>
-            <td>${escapeHtml(location.landmark)}${location.sample ? '<small class="admin-table-area">Sample location</small>' : ''}</td>
-            <td><span class="status-badge ${location.active ? 'success' : 'danger'}">${location.active ? 'Active' : 'Inactive'}</span></td>
-            <td class="admin-delivery-location-actions">
-                <button class="mini-btn" type="button" data-delivery-location-edit="${escapeHtml(location.id)}">Edit</button>
-                <button class="mini-btn ${location.active ? 'danger' : ''}" type="button" data-delivery-location-toggle="${escapeHtml(location.id)}">${location.active ? 'Deactivate' : 'Activate'}</button>
-                <button class="mini-btn danger" type="button" data-delivery-location-delete="${escapeHtml(location.id)}">Delete</button>
-            </td>
-        </tr>
-    `).join('') : '<tr><td colspan="6" class="empty-state">No delivery locations yet. Add one using the form.</td></tr>';
+function getAdminLocationParentLabel(node) {
+    if (!node.parentId) return 'Uganda';
+    return adminDeliveryLocationNodes.find(parent => parent.id === node.parentId)?.name || 'Unavailable parent';
 }
 
-function bindAdminDeliveryLocationManagement() {
-    const form = document.getElementById('adminDeliveryLocationForm');
-    const tableBody = document.getElementById('adminDeliveryLocationsTableBody');
-    if (!form || !tableBody || form.dataset.bound === 'true') return;
-    form.dataset.bound = 'true';
-
-    form.addEventListener('submit', event => {
-        event.preventDefault();
-        const region = document.getElementById('adminDeliveryLocationRegion').value.trim();
-        const district = document.getElementById('adminDeliveryLocationDistrict').value.trim();
-        const town = document.getElementById('adminDeliveryLocationTown').value.trim();
-        const landmark = document.getElementById('adminDeliveryLocationLandmark').value.trim();
-        if (![region, district, town, landmark].every(Boolean)) {
-            form.reportValidity();
-            return;
+function renderAdminLocationTables() {
+    adminLocationSectionConfig.forEach(({ type, parentType, label }) => {
+        const rows = adminDeliveryLocationNodes
+            .filter(node => node.type === type)
+            .sort((first, second) => first.name.localeCompare(second.name));
+        const count = document.querySelector(`[data-location-count="${type}"]`);
+        if (count) {
+            count.textContent = `${rows.filter(node => node.active).length} active · ${rows.length} total`;
+        }
+        const tableBody = document.querySelector(`[data-location-table="${type}"]`);
+        if (tableBody) {
+            tableBody.innerHTML = rows.length ? rows.map(node => `
+              <tr>
+                <td>${escapeHtml(node.name)}</td>
+                <td>${escapeHtml(getAdminLocationParentLabel(node))}</td>
+                <td><span class="status-badge ${node.active ? 'success' : 'danger'}">${node.active ? 'Active' : 'Inactive'}</span></td>
+                <td class="admin-delivery-location-actions">
+                  <button class="mini-btn" type="button" data-location-action="edit" data-location-id="${escapeHtml(node.id)}">Edit</button>
+                  <button class="mini-btn ${node.active ? 'danger' : ''}" type="button" data-location-action="status" data-location-id="${escapeHtml(node.id)}">${node.active ? 'Deactivate' : 'Activate'}</button>
+                  <button class="mini-btn danger" type="button" data-location-action="delete" data-location-id="${escapeHtml(node.id)}">Delete</button>
+                </td>
+              </tr>`).join('') : `<tr><td colspan="4" class="empty-state">${adminDeliveryLocationLoadError ? 'Could not load cloud locations. Reopen this section to retry.' : `No ${label.toLocaleLowerCase()} yet. Add one above.`}</td></tr>`;
         }
 
-        const locations = getAdminDeliveryLocations();
-        const duplicate = locations.some(location =>
-            location.id !== editingAdminDeliveryLocationId &&
-            [location.region, location.district, location.town, location.landmark]
-                .every((value, index) => value.trim().toLocaleLowerCase() === [region, district, town, landmark][index].toLocaleLowerCase())
-        );
-        if (duplicate) {
-            showToast('This delivery location already exists.');
-            return;
-        }
-
-        const existing = locations.find(location => location.id === editingAdminDeliveryLocationId);
-        const updatedLocation = {
-            id: existing?.id || `location-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-            region,
-            district,
-            town,
-            landmark,
-            active: document.getElementById('adminDeliveryLocationActive').checked,
-            sample: false
-        };
-        const nextLocations = existing
-            ? locations.map(location => location.id === editingAdminDeliveryLocationId ? updatedLocation : location)
-            : [...locations, updatedLocation];
-        if (!saveAdminDeliveryLocations(nextLocations)) return;
-        resetAdminDeliveryLocationForm();
-        renderAdminDeliveryLocations();
-        showToast(existing ? 'Delivery location updated.' : 'Delivery location added.');
+        if (!parentType) return;
+        const allowedParentTypes = parentType === 'townOrCity' ? ['town', 'city'] : [parentType];
+        const parents = adminDeliveryLocationNodes
+            .filter(node => allowedParentTypes.includes(node.type))
+            .sort((first, second) => first.name.localeCompare(second.name));
+        const select = document.querySelector(`[data-location-form="${type}"] select[name="parentId"]`);
+        if (!select) return;
+        const selected = select.value;
+        const prompt = parentType === 'townOrCity' ? 'Choose town or city' : `Choose ${parentType}`;
+        select.replaceChildren(new Option(prompt, ''));
+        parents.forEach(parent => {
+            const option = new Option(`${parent.name}${parent.active ? '' : ' (inactive)'}`, parent.id);
+            select.add(option);
+        });
+        select.value = selected;
     });
+    adminLocationSectionConfig.forEach(({ type, section }) => {
+        const navBadge = document.querySelector(`.admin-nav-item[data-section="${section}"] .admin-nav-badge`);
+        if (navBadge) navBadge.textContent = String(adminDeliveryLocationNodes.filter(node => node.type === type && node.active).length);
+    });
+}
 
-    document.getElementById('adminDeliveryLocationCancel').addEventListener('click', resetAdminDeliveryLocationForm);
-    tableBody.addEventListener('click', event => {
+function setAdminDeliveryLocationNodes(nodes) {
+    adminDeliveryLocationNodes = nodes;
+    deliveryLocationNodes = nodes;
+    deliveryLocationDirectoryLoaded = true;
+    deliveryLocationDirectoryError = false;
+    adminDeliveryLocationLoadError = false;
+    if (typeof merchantProfile !== 'undefined') {
+        populateVendorLocationFields(merchantProfile.location || {});
+        renderVendorServiceAreaOptions(merchantProfile.serviceAreas || []);
+    }
+    renderAdminLocationTables();
+    renderHomeRestaurants();
+    if (document.getElementById('deliveryLocationScreen')?.classList.contains('active')) {
+        renderDeliveryLocationPicker();
+    }
+}
+
+async function loadAdminDeliveryLocationDirectory(force = false) {
+    if (!force && adminDeliveryLocationDirectoryLoaded) {
+        renderAdminLocationTables();
+        return;
+    }
+    if (adminDeliveryLocationLoadPromise) return adminDeliveryLocationLoadPromise;
+    adminDeliveryLocationLoadPromise = (async () => {
+        const {
+            initializeDeliveryLocationDirectory,
+            listAdminDeliveryLocations
+        } = await import('./modules/customer-auth.js');
+        let locations = await listAdminDeliveryLocations();
+        if (!locations.length) {
+            await initializeDeliveryLocationDirectory();
+            locations = await listAdminDeliveryLocations();
+        }
+        setAdminDeliveryLocationNodes(locations);
+        adminDeliveryLocationDirectoryLoaded = true;
+    })();
+    try {
+        await adminDeliveryLocationLoadPromise;
+    } catch (error) {
+        adminDeliveryLocationLoadError = true;
+        renderAdminLocationTables();
+        throw error;
+    } finally {
+        adminDeliveryLocationLoadPromise = null;
+    }
+}
+
+function resetAdminLocationForm(form) {
+    form.reset();
+    form.dataset.editId = '';
+    form.hidden = true;
+}
+
+function bindAdminLocationManagement() {
+    const host = document.getElementById('adminLocationSections');
+    if (!host || host.dataset.bound === 'true') return;
+    host.dataset.bound = 'true';
+    host.addEventListener('click', async event => {
         const button = event.target.closest('button');
         if (!button) return;
-        const locations = getAdminDeliveryLocations();
-        const editId = button.dataset.deliveryLocationEdit;
-        const toggleId = button.dataset.deliveryLocationToggle;
-        const deleteId = button.dataset.deliveryLocationDelete;
-
-        if (editId) {
-            const location = locations.find(item => item.id === editId);
-            if (!location) return;
-            editingAdminDeliveryLocationId = location.id;
-            document.getElementById('adminDeliveryLocationRegion').value = location.region;
-            document.getElementById('adminDeliveryLocationDistrict').value = location.district;
-            document.getElementById('adminDeliveryLocationTown').value = location.town;
-            document.getElementById('adminDeliveryLocationLandmark').value = location.landmark;
-            document.getElementById('adminDeliveryLocationActive').checked = location.active;
-            document.getElementById('adminDeliveryLocationFormTitle').textContent = 'Edit delivery location';
-            document.getElementById('adminDeliveryLocationSubmit').textContent = 'Save changes';
-            document.getElementById('adminDeliveryLocationCancel').hidden = false;
-            document.getElementById('adminDeliveryLocationRegion').focus();
+        const type = button.dataset.locationAdd || button.dataset.locationCancel;
+        if (type) {
+            const form = host.querySelector(`[data-location-form="${type}"]`);
+            if (!form) return;
+            if (button.dataset.locationAdd) {
+                form.reset();
+                form.dataset.editId = '';
+                const parentSelect = form.elements.namedItem('parentId');
+                if (parentSelect) parentSelect.value = '';
+                form.hidden = false;
+                form.elements.namedItem('name').focus();
+            } else {
+                resetAdminLocationForm(form);
+            }
             return;
         }
 
-        if (toggleId) {
-            const updated = locations.map(location => location.id === toggleId ? { ...location, active: !location.active } : location);
-            if (!saveAdminDeliveryLocations(updated)) return;
-            renderAdminDeliveryLocations();
+        const action = button.dataset.locationAction;
+        const id = button.dataset.locationId;
+        if (!action || !id) return;
+        const location = adminDeliveryLocationNodes.find(node => node.id === id);
+        if (!location) return;
+        if (action === 'edit') {
+            const form = host.querySelector(`[data-location-form="${location.type}"]`);
+            if (!form) return;
+            form.dataset.editId = location.id;
+            form.elements.namedItem('name').value = location.name;
+            const parentSelect = form.elements.namedItem('parentId');
+            if (parentSelect) parentSelect.value = location.parentId;
+            form.elements.namedItem('active').checked = location.active;
+            form.hidden = false;
+            form.elements.namedItem('name').focus();
             return;
         }
-
-        if (deleteId) {
-            const location = locations.find(item => item.id === deleteId);
-            if (!location || !window.confirm(`Delete ${location.landmark} in ${location.town}?`)) return;
-            if (!saveAdminDeliveryLocations(locations.filter(item => item.id !== deleteId))) return;
-            if (editingAdminDeliveryLocationId === deleteId) resetAdminDeliveryLocationForm();
-            renderAdminDeliveryLocations();
+        try {
+            const api = await import('./modules/customer-auth.js');
+            if (action === 'status') {
+                await api.setDeliveryLocationStatus(id, !location.active);
+            } else if (action === 'delete') {
+                if (!window.confirm(`Delete ${location.name}? Child locations must be removed first.`)) return;
+                await api.deleteDeliveryLocation(id);
+            }
+            await loadAdminDeliveryLocationDirectory(true);
+            showToast(action === 'delete' ? 'Location deleted from the cloud.' : 'Location status updated.');
+        } catch (error) {
+            console.error('Unable to update the cloud location.', error);
+            showToast(error.message || 'The location could not be updated.');
         }
     });
-    renderAdminDeliveryLocations();
+    host.addEventListener('submit', async event => {
+        const form = event.target.closest('form[data-location-form]');
+        if (!form) return;
+        event.preventDefault();
+        if (!form.reportValidity()) return;
+        const type = form.dataset.locationForm;
+        const location = {
+            type,
+            name: form.elements.namedItem('name').value.trim(),
+            parentId: form.elements.namedItem('parentId')?.value || '',
+            active: form.elements.namedItem('active').checked
+        };
+        if (form.dataset.editId) location.id = form.dataset.editId;
+        const submitButton = form.querySelector('[type="submit"]');
+        const isEditing = Boolean(form.dataset.editId);
+        submitButton.disabled = true;
+        try {
+            const api = await import('./modules/customer-auth.js');
+            await api.saveDeliveryLocation(location);
+            await loadAdminDeliveryLocationDirectory(true);
+            resetAdminLocationForm(form);
+            showToast(isEditing ? 'Location updated in the cloud.' : 'Location added to the cloud.');
+        } catch (error) {
+            console.error('Unable to save the cloud location.', error);
+            showToast(error.message || 'The location could not be saved.');
+        } finally {
+            submitButton.disabled = false;
+        }
+    });
 }
 
 function saveAdminUsers(users) {
@@ -5392,6 +5541,8 @@ function renderAdminNav() {
     const nav = document.getElementById('adminSidebarNav');
     if (!nav) return;
 
+    renderAdminLocationSections();
+    bindAdminLocationManagement();
     const activeSection = document.querySelector('.admin-nav-item.active')?.dataset.section || 'overview';
     nav.innerHTML = adminNavConfig.map(({ section, label, icon, count }) => `
         <button class="admin-nav-item ${section === activeSection ? 'active' : ''}" data-section="${section}" type="button">
@@ -5427,6 +5578,12 @@ function bindAdminSectionNavigation() {
             if (sectionName === 'merchants') {
                 bindAdminVendorManagement();
                 renderAdminVendors();
+            }
+            if (sectionName.startsWith('location')) {
+                loadAdminDeliveryLocationDirectory().catch(error => {
+                    console.error('Unable to load the admin delivery location directory.', error);
+                    showToast(error.message || 'Delivery locations could not be loaded.');
+                });
             }
         });
     });
@@ -7780,6 +7937,9 @@ merchantMenuItems = loadMerchantCollection('kiryaMerchantMenu', merchantMenuItem
     Number.isFinite(item.price) && item.price > 0 && typeof item.active === 'boolean'
 );
 renderAdminNav();
+loadCustomerDeliveryLocationDirectory().catch(error => {
+    console.error('Unable to load delivery locations from the cloud.', error);
+});
 
 function escapeMerchantText(value) {
     return String(value ?? '').replace(/[&<>"']/g, character => ({

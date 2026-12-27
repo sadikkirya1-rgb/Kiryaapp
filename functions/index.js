@@ -8,6 +8,7 @@ import { HttpsError, onCall } from 'firebase-functions/v2/https';
 import { logger } from 'firebase-functions/logger';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { getCustomerOrderAuthError } from './customer-order-auth.js';
+import { buildDefaultDeliveryLocationNodes } from './default-delivery-locations.js';
 import {
     calculateOrderTotals,
     normalizeOrderItems,
@@ -15,6 +16,11 @@ import {
     priceOrderLines
 } from './order-pricing.js';
 import { isCustomerCatalogMerchant } from './merchant-catalog.js';
+import {
+    getActiveDeliveryLocationNodes,
+    getRequiredDeliveryLocationParentType,
+    normalizeDeliveryLocationInput
+} from './delivery-location-directory.js';
 import { canTransitionOrderStatus } from './order-workflow.js';
 
 if (getApps().length === 0) initializeApp();
@@ -28,6 +34,160 @@ const roleTopics = roles.map(role => `ingofood_role_${role}`);
 const allTopics = [appUpdateTopic, marketingTopic, ...roleTopics];
 const appUrl = 'https://ingofood.web.app';
 const initialAdminEmail = 'sadikkirya@gmail.com';
+const deliveryLocationCollection = 'deliveryLocationDirectory';
+
+function normalizeDeliveryLocationNodeSnapshot(snapshot) {
+    const node = snapshot.data();
+    return {
+        id: snapshot.id,
+        type: node.type,
+        name: node.name,
+        parentId: node.parentId,
+        active: node.active === true
+    };
+}
+
+async function ensureDeliveryLocationDirectorySeeded(db) {
+    const nodesRef = db.collection(deliveryLocationCollection);
+    const seedRef = db.collection('configuration').doc('deliveryLocationDirectory');
+    return db.runTransaction(async transaction => {
+        const [seedSnapshot, existingNodes] = await Promise.all([
+            transaction.get(seedRef),
+            transaction.get(nodesRef.limit(1))
+        ]);
+        if (seedSnapshot.exists) return { initialized: false };
+        if (!existingNodes.empty) {
+            transaction.create(seedRef, {
+                initialized: true,
+                source: 'existing-cloud-location-directory',
+                initializedAt: FieldValue.serverTimestamp()
+            });
+            return { initialized: false };
+        }
+        const nodes = buildDefaultDeliveryLocationNodes();
+        transaction.create(seedRef, {
+            initialized: true,
+            source: 'legacy-location-directory-migration',
+            locationCount: nodes.length,
+            initializedAt: FieldValue.serverTimestamp()
+        });
+        nodes.forEach(node => transaction.create(nodesRef.doc(node.id), {
+            ...node,
+            createdAt: FieldValue.serverTimestamp(),
+            updatedAt: FieldValue.serverTimestamp()
+        }));
+        return { initialized: true, count: nodes.length };
+    });
+}
+
+export const listCustomerDeliveryLocations = onCall({ region, maxInstances: 5 }, async () => {
+    const db = getFirestore();
+    await ensureDeliveryLocationDirectorySeeded(db);
+    const snapshot = await db.collection(deliveryLocationCollection).get();
+    const nodes = snapshot.docs.map(normalizeDeliveryLocationNodeSnapshot);
+    return { locations: getActiveDeliveryLocationNodes(nodes) };
+});
+
+export const listAdminDeliveryLocations = onCall({ region, maxInstances: 5 }, async request => {
+    await requireStaffAccount(request, 'admin');
+    const snapshot = await getFirestore().collection(deliveryLocationCollection).get();
+    return { locations: snapshot.docs.map(normalizeDeliveryLocationNodeSnapshot) };
+});
+
+export const initializeDeliveryLocationDirectory = onCall({ region, maxInstances: 5 }, async request => {
+    await requireStaffAccount(request, 'admin');
+    return ensureDeliveryLocationDirectorySeeded(getFirestore());
+});
+
+export const saveDeliveryLocation = onCall({ region, maxInstances: 5 }, async request => {
+    await requireStaffAccount(request, 'admin');
+    let input;
+    try {
+        input = normalizeDeliveryLocationInput(request.data);
+    } catch (error) {
+        throw new HttpsError('invalid-argument', error.message);
+    }
+    const id = request.data?.id;
+    if (id !== undefined && (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,120}$/.test(id))) {
+        throw new HttpsError('invalid-argument', 'A valid location ID is required.');
+    }
+    const db = getFirestore();
+    const nodesRef = db.collection(deliveryLocationCollection);
+    const nodeRef = id ? nodesRef.doc(id) : nodesRef.doc();
+    await db.runTransaction(async transaction => {
+        const siblingTypes = input.type === 'town' || input.type === 'city'
+            ? ['town', 'city']
+            : [input.type];
+        const [existingSnapshot, ...siblingSnapshots] = await Promise.all([
+            transaction.get(nodeRef),
+            ...siblingTypes.map(type =>
+                transaction.get(nodesRef.where('type', '==', type).where('parentId', '==', input.parentId))
+            )
+        ]);
+        if (id && !existingSnapshot.exists) throw new HttpsError('not-found', 'This location no longer exists.');
+        if (existingSnapshot.exists && existingSnapshot.data().type !== input.type) {
+            throw new HttpsError('failed-precondition', 'A location cannot be changed to a different type.');
+        }
+        const requiredParentType = getRequiredDeliveryLocationParentType(input.type);
+        if (requiredParentType) {
+            const parentSnapshot = await transaction.get(nodesRef.doc(input.parentId));
+            const parent = parentSnapshot.data();
+            const allowedParentTypes = Array.isArray(requiredParentType) ? requiredParentType : [requiredParentType];
+            if (!parentSnapshot.exists || !allowedParentTypes.includes(parent.type)) {
+                throw new HttpsError('failed-precondition', 'Choose a valid parent location.');
+            }
+        }
+        const duplicate = siblingSnapshots.flatMap(snapshot => snapshot.docs).some(document =>
+            document.id !== nodeRef.id &&
+            String(document.data().name || '').trim().toLocaleLowerCase() === input.name.toLocaleLowerCase()
+        );
+        if (duplicate) throw new HttpsError('already-exists', 'A location with this name already exists under that parent.');
+        transaction.set(nodeRef, {
+            ...input,
+            updatedAt: FieldValue.serverTimestamp(),
+            ...(!existingSnapshot.exists ? { createdAt: FieldValue.serverTimestamp() } : {})
+        }, { merge: true });
+    });
+    return { location: { id: nodeRef.id, ...input } };
+});
+
+export const setDeliveryLocationStatus = onCall({ region, maxInstances: 5 }, async request => {
+    await requireStaffAccount(request, 'admin');
+    const { id, active } = request.data || {};
+    if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,120}$/.test(id) || typeof active !== 'boolean') {
+        throw new HttpsError('invalid-argument', 'A valid location ID and status are required.');
+    }
+    const nodeRef = getFirestore().collection(deliveryLocationCollection).doc(id);
+    await getFirestore().runTransaction(async transaction => {
+        const snapshot = await transaction.get(nodeRef);
+        if (!snapshot.exists) throw new HttpsError('not-found', 'This location no longer exists.');
+        transaction.update(nodeRef, { active, updatedAt: FieldValue.serverTimestamp() });
+    });
+    return { id, active };
+});
+
+export const deleteDeliveryLocation = onCall({ region, maxInstances: 5 }, async request => {
+    await requireStaffAccount(request, 'admin');
+    const id = request.data?.id;
+    if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,120}$/.test(id)) {
+        throw new HttpsError('invalid-argument', 'A valid location ID is required.');
+    }
+    const db = getFirestore();
+    const nodesRef = db.collection(deliveryLocationCollection);
+    const nodeRef = nodesRef.doc(id);
+    await db.runTransaction(async transaction => {
+        const [snapshot, children] = await Promise.all([
+            transaction.get(nodeRef),
+            transaction.get(nodesRef.where('parentId', '==', id).limit(1))
+        ]);
+        if (!snapshot.exists) throw new HttpsError('not-found', 'This location no longer exists.');
+        if (!children.empty) {
+            throw new HttpsError('failed-precondition', 'Delete or move this location’s child records first.');
+        }
+        transaction.delete(nodeRef);
+    });
+    return { id, deleted: true };
+});
 
 function isNonAnonymousUser(request) {
     return Boolean(request.auth && request.auth.token.firebase?.sign_in_provider !== 'anonymous');
