@@ -7,6 +7,7 @@ import { FieldValue, getFirestore } from 'firebase-admin/firestore';
 import { HttpsError, onCall } from 'firebase-functions/v2/https';
 import { logger } from 'firebase-functions/logger';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
+import { getCustomerOrderAuthError } from './customer-order-auth.js';
 import { canTransitionOrderStatus } from './order-workflow.js';
 import { isMarketingCampaignEnabled } from './marketing-campaign.js';
 
@@ -866,10 +867,14 @@ export const setMerchantOrderingAvailability = onCall({ region, maxInstances: 5 
 });
 
 export const createCashOnDeliveryOrder = onCall({ region, maxInstances: 10 }, async request => {
-    if (!isNonAnonymousUser(request)) throw new HttpsError('unauthenticated', 'A customer account is required to place an order.');
-    if ((request.auth.token.role || 'user') !== 'user') {
+    const authError = getCustomerOrderAuthError(request.auth);
+    if (authError === 'unauthenticated') {
+        throw new HttpsError('unauthenticated', 'Sign in or continue as a guest to place an order.');
+    }
+    if (authError) {
         throw new HttpsError('permission-denied', 'Only customer accounts can place customer orders.');
     }
+    const isGuestOrder = request.auth.token.firebase?.sign_in_provider === 'anonymous';
 
     const data = request.data;
     if (!data || typeof data !== 'object' || Array.isArray(data)) {
@@ -903,6 +908,9 @@ export const createCashOnDeliveryOrder = onCall({ region, maxInstances: 10 }, as
     }
     const recipientName = typeof data.recipientName === 'string' ? data.recipientName.trim() : '';
     const notes = typeof data.notes === 'string' ? data.notes.trim() : '';
+    if (isGuestOrder && !recipientName) {
+        throw new HttpsError('invalid-argument', 'Enter the customer name for this guest order.');
+    }
     const tipAmount = data.tipAmount === undefined ? 0 : data.tipAmount;
     if (data.needsCutlery !== undefined && typeof data.needsCutlery !== 'boolean') {
         throw new HttpsError('invalid-argument', 'Cutlery preference must be true or false.');
@@ -1079,8 +1087,11 @@ export const createCashOnDeliveryOrder = onCall({ region, maxInstances: 10 }, as
 });
 
 export const listCustomerOrders = onCall({ region, maxInstances: 10 }, async request => {
-    if (!isNonAnonymousUser(request)) throw new HttpsError('unauthenticated', 'A customer account is required to view orders.');
-    if ((request.auth.token.role || 'user') !== 'user') {
+    const authError = getCustomerOrderAuthError(request.auth);
+    if (authError === 'unauthenticated') {
+        throw new HttpsError('unauthenticated', 'Sign in or place an order as a guest to view orders.');
+    }
+    if (authError) {
         throw new HttpsError('permission-denied', 'Only customer accounts can view customer order history.');
     }
 

@@ -28,9 +28,14 @@ async function callAppFunction(name, data) {
 }
 
 export async function getCurrentCustomer() {
-    const { auth, authSdk } = await getAuthContext();
+    const user = await getCurrentOrderCustomer();
+    return user?.isAnonymous ? null : user;
+}
+
+export async function getCurrentOrderCustomer() {
+    const { auth } = await getAuthContext();
     await auth.authStateReady();
-    return auth.currentUser?.isAnonymous ? null : auth.currentUser;
+    return auth.currentUser;
 }
 
 export async function getCurrentAppRole(user) {
@@ -143,6 +148,10 @@ export async function uploadCustomerProfilePhoto(file) {
 }
 
 export async function placeCashOnDeliveryOrder(order) {
+    const { auth, authSdk } = await getAuthContext();
+    await auth.authStateReady();
+    if (!auth.currentUser) await authSdk.signInAnonymously(auth);
+
     const [app, functionsSdk] = await Promise.all([
         getFirebaseApp(),
         import(`${firebaseSdkUrl}/firebase-functions.js`)

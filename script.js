@@ -711,6 +711,7 @@ const toggleSignupMode = document.getElementById('toggleSignupMode');
 let isSignupMode = false;
 let checkoutAfterCustomerLogin = false;
 let ordersAfterCustomerLogin = false;
+let guestCheckoutMode = false;
 let requestedAppRole = getRequestedAppRoleFromHash();
 
 function getRequestedAppRoleFromHash() {
@@ -2771,14 +2772,7 @@ document.querySelector('.checkout-btn').addEventListener('click', async () => {
         try {
             const { getCurrentCustomer } = await import('./modules/customer-auth.js');
             const customer = await withAppActivity('Checking your account…', getCurrentCustomer);
-            if (!customer) {
-                checkoutAfterCustomerLogin = true;
-                ordersAfterCustomerLogin = false;
-                setSignupMode(false);
-                loginStatus.textContent = 'Sign in or create an account to continue checkout.';
-                document.getElementById('loginScreen').classList.add('is-visible');
-                return;
-            }
+            guestCheckoutMode = !customer;
         } catch (error) {
             console.error('Unable to verify the customer session.', error);
             showToast('Sign-in is temporarily unavailable. Please try again.');
@@ -2798,7 +2792,9 @@ document.querySelector('.checkout-btn').addEventListener('click', async () => {
         checkoutIntro.className = 'checkout-intro';
         checkoutIntro.innerHTML = `
             <p class="checkout-step-label">FINAL STEP</p>
-            <p>Confirm your delivery details and review the total before placing your order.</p>
+            <p>${guestCheckoutMode
+                ? 'Guest checkout is available—no account needed. Add your name, phone number, and delivery address.'
+                : 'Confirm your delivery details and review the total before placing your order.'}</p>
         `;
         checkoutContent.appendChild(checkoutIntro);
 
@@ -2925,8 +2921,12 @@ document.querySelector('.checkout-btn').addEventListener('click', async () => {
         const recipientSection = document.getElementById('checkoutRecipientSection');
         const openRecipientDetails = () => {
             const recipientScreen = document.getElementById('recipientScreen');
+            const recipientNameLabel = document.querySelector('label[for="recipientName"]');
+            if (recipientNameLabel) {
+                recipientNameLabel.textContent = guestCheckoutMode ? 'Your full name' : 'Recipient Name';
+            }
             document.getElementById('recipientName').value = recipientDetails.name;
-            const phoneParts = recipientDetails.phone.split(' ');
+            const phoneParts = (recipientDetails.phone || (guestCheckoutMode ? userPhoneNumber : '')).split(' ');
             if (phoneParts.length > 1) {
                 document.getElementById('phonePrefix').value = phoneParts[0];
                 document.getElementById('phoneNumber').value = phoneParts.slice(1).join(' ');
@@ -3094,6 +3094,11 @@ if (placeOrderBtn) {
     let orderRequestFingerprint = '';
     placeOrderBtn.addEventListener('click', async () => {
         if (cart.length > 0) {
+            if (guestCheckoutMode && !recipientDetails.name.trim()) {
+                showToast('Add your name for the delivery.');
+                document.getElementById('checkoutRecipientSection')?.click();
+                return;
+            }
             if (!userPhoneNumber && !recipientDetails.phone) {
                 showToast('Add a phone number so the restaurant can contact you.');
                 const userPhoneSection = document.getElementById('checkoutUserPhoneSection');
@@ -3199,16 +3204,16 @@ function updateRecipientDisplay() {
         section.innerHTML = `
             <span class="address-icon">🎁</span>
             <div>
-                <h4>Sending to: ${recipientDetails.name}</h4>
-                <p>Courier will contact ${recipientDetails.phone}. Tap to edit.</p>
+                <h4>${guestCheckoutMode ? 'Delivery for:' : 'Sending to:'} ${escapeHtml(recipientDetails.name)}</h4>
+                <p>Courier will contact ${escapeHtml(recipientDetails.phone || userPhoneNumber)}. Tap to edit.</p>
             </div>
         `;
     } else {
         section.innerHTML = `
             <span class="address-icon">🎁</span>
             <div>
-                <h4>Sending to someone else?</h4>
-                <p>Add their details to help the courier</p>
+                <h4>${guestCheckoutMode ? 'Add your delivery name' : 'Sending to someone else?'}</h4>
+                <p>${guestCheckoutMode ? 'The courier needs a name and phone number.' : 'Add their details to help the courier'}</p>
             </div>
         `;
     }
@@ -3253,9 +3258,9 @@ if (saveRecipientBtn) {
         const prefix = document.getElementById('phonePrefix').value.trim();
         const number = document.getElementById('phoneNumber').value.trim();
 
-        if (name && number) {
+        if (name && (number || (guestCheckoutMode && userPhoneNumber))) {
             recipientDetails.name = name;
-            recipientDetails.phone = `${prefix} ${number}`;
+            if (number) recipientDetails.phone = `${prefix} ${number}`;
             showToast("Recipient details saved!");
             updateRecipientDisplay();
             recipientScreen.classList.remove('active');
@@ -3876,8 +3881,8 @@ async function openCustomerOrders() {
     setCustomerBottomNavActive('orders');
     const finishActivity = beginAppActivity('Checking your account…');
     try {
-        const { getCurrentCustomer } = await import('./modules/customer-auth.js');
-        if (!await getCurrentCustomer()) {
+        const { getCurrentOrderCustomer } = await import('./modules/customer-auth.js');
+        if (!await getCurrentOrderCustomer()) {
             checkoutAfterCustomerLogin = false;
             ordersAfterCustomerLogin = true;
             setSignupMode(false);
