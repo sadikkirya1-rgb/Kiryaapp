@@ -80,6 +80,14 @@ let orderStatusChartInstance;
 let menuAvailabilityChartInstance;
 let customerCatalogVendors = [];
 let customerCatalogError = false;
+let customerCategories = [];
+let customerCategoriesLoaded = false;
+let customerCategoryDirectoryError = false;
+let customerCategoryLoadPromise;
+let adminCategories = [];
+let adminCategoriesLoaded = false;
+let adminCategoryDirectoryError = false;
+let adminCategoryLoadPromise;
 let deliveryLocationNodes = [];
 let deliveryLocationDirectoryLoading = false;
 let deliveryLocationDirectoryLoaded = false;
@@ -1388,7 +1396,6 @@ searchInput.addEventListener('input',()=>{
 });
 
 // Draggable grid items inside newHomeScreen
-const draggables = document.querySelectorAll('#newHomeScreen .grid-item');
 const newHomeScreen = document.getElementById('newHomeScreen');
 
 newHomeScreen.addEventListener('dragover', (event) => {
@@ -1405,7 +1412,7 @@ newHomeScreen.addEventListener('drop', (event) => {
   }
 });
 
-draggables.forEach((tile, index)=>{
+function bindHomeCategoryTileDrag(tile, index) {
   tile.setAttribute('draggable','true');
   tile.setAttribute('id', `grid-item-${index}`);
   const initial = {x:0,y:0};
@@ -1422,7 +1429,7 @@ draggables.forEach((tile, index)=>{
     tile.classList.remove('dragging');
     tile.style.transform = `translate(0, 0)`;
   });
-});
+}
 
 function openContentSearch() {
     const screen = document.getElementById('contentSearchScreen');
@@ -1430,19 +1437,9 @@ function openContentSearch() {
     setCustomerBottomNavActive('discover');
     rememberLastScreen('contentSearch');
     
-    // Populate if empty
-    const grid = document.getElementById('searchCategoriesGrid');
-    if(grid.innerHTML.trim() === '') {
-        grid.innerHTML = document.querySelector('#newHomeScreen .top-grid').innerHTML;
-        
-        // Add listeners to cloned items
-        grid.querySelectorAll('.grid-item').forEach(item => {
-            item.addEventListener('click', () => showDetailScreen(item.querySelector('.grid-label').textContent));
-        });
-        
-        populateSearchPopularShops();
-        populateSearchAllItems();
-    }
+    renderCustomerCategoryGrid(document.getElementById('searchCategoriesGrid'));
+    populateSearchPopularShops();
+    populateSearchAllItems();
 }
 
 function populateSearchPopularShops() {
@@ -1450,7 +1447,8 @@ function populateSearchPopularShops() {
     if (!container) return;
     container.replaceChildren();
 
-    const vendors = getCustomerVendorListings('Food');
+    const restaurantCategory = customerCategories.find(category => category.vendorTypes.includes('Restaurant'));
+    const vendors = restaurantCategory ? getCustomerVendorListings(restaurantCategory.name) : [];
     if (!vendors.length) {
         const emptyState = document.createElement('p');
         emptyState.className = 'vendor-location-empty';
@@ -1505,7 +1503,7 @@ function populateSearchAllItems() {
     if (!container) return;
     container.replaceChildren();
     const location = getSavedDeliveryLocation();
-    const vendors = Object.keys(categoryConfig).flatMap(category => getCustomerVendorListings(category));
+    const vendors = customerCategories.flatMap(category => getCustomerVendorListings(category.name));
     const products = vendors.flatMap(vendor => vendor.products.map(product => ({ vendor, product })));
     if (!products.length) {
         const emptyState = document.createElement('p');
@@ -1588,35 +1586,116 @@ const categoryScreen = document.getElementById('categoryScreen');
 const catTitle = document.getElementById('catTitle');
 const catBackBtn = document.getElementById('catBackBtn');
 
-/* Category Configuration */
-const categoryConfig = Object.fromEntries(
-    ['Food', 'Groceries', 'Shops', 'Pharmacies', 'Drinks'].map(category => [category, {
-        filters: [],
-        brands: [],
-        items: [],
-        menu: []
-    }])
-);
+function renderCustomerCategoryGrid(grid) {
+    if (!grid) return;
+    grid.replaceChildren();
+    if (!customerCategoriesLoaded || customerCategoryDirectoryError || !customerCategories.length) {
+        const emptyState = document.createElement('p');
+        emptyState.className = 'vendor-location-empty';
+        emptyState.textContent = customerCategoryDirectoryError
+            ? 'Categories could not be loaded. Try again.'
+            : customerCategoriesLoaded
+                ? 'No categories are currently available.'
+                : 'Loading categories…';
+        grid.appendChild(emptyState);
+        if (customerCategoryDirectoryError) {
+            const retryButton = document.createElement('button');
+            retryButton.type = 'button';
+            retryButton.className = 'mini-btn';
+            retryButton.textContent = 'Retry';
+            retryButton.addEventListener('click', () => {
+                loadCustomerCategories(true).catch(error => {
+                    console.error('Unable to reload customer categories.', error);
+                });
+            });
+            grid.appendChild(retryButton);
+        }
+        return;
+    }
+    customerCategories.forEach((category, index) => {
+        const tile = document.createElement('button');
+        tile.className = 'grid-item';
+        tile.type = 'button';
+        const circle = document.createElement('span');
+        circle.className = 'circle';
+        const imageSource = getProductPhotoSource(category.image);
+        if (imageSource) {
+            const image = document.createElement('img');
+            image.src = imageSource;
+            image.alt = '';
+            image.setAttribute('aria-hidden', 'true');
+            image.className = 'grid-category-icon';
+            image.loading = 'lazy';
+            circle.appendChild(image);
+        } else {
+            const icon = document.createElement('span');
+            icon.className = 'grid-category-icon-fallback';
+            icon.textContent = '🏷️';
+            icon.setAttribute('aria-hidden', 'true');
+            circle.appendChild(icon);
+        }
+        const label = document.createElement('span');
+        label.className = 'grid-label';
+        label.textContent = category.name;
+        tile.append(circle, label);
+        tile.addEventListener('click', () => showDetailScreen(category.name));
+        if (grid.id === 'homeCategoriesGrid') bindHomeCategoryTileDrag(tile, index);
+        grid.appendChild(tile);
+    });
+}
+
+async function loadCustomerCategories(force = false) {
+    if (customerCategoryLoadPromise) {
+        await customerCategoryLoadPromise;
+        if (!force) return;
+    }
+    if (!force && customerCategoriesLoaded) {
+        renderCustomerCategoryGrid(document.getElementById('homeCategoriesGrid'));
+        renderCustomerCategoryGrid(document.getElementById('searchCategoriesGrid'));
+        return;
+    }
+    customerCategoryLoadPromise = (async () => {
+        const { listCustomerCategories } = await import('./modules/customer-auth.js');
+        customerCategories = await listCustomerCategories();
+        customerCategoriesLoaded = true;
+        customerCategoryDirectoryError = false;
+        renderCustomerCategoryGrid(document.getElementById('homeCategoriesGrid'));
+        renderCustomerCategoryGrid(document.getElementById('searchCategoriesGrid'));
+        renderHomeRestaurants();
+        if (categoryScreen?.classList.contains('active')) {
+            renderCategoryContent(window.currentBrowseCategory || customerCategories[0]?.name || '');
+        }
+        if (document.getElementById('contentSearchScreen')?.classList.contains('active')) {
+            populateSearchPopularShops();
+            populateSearchAllItems();
+        }
+    })();
+    try {
+        await customerCategoryLoadPromise;
+    } catch (error) {
+        customerCategoryDirectoryError = true;
+        renderCustomerCategoryGrid(document.getElementById('homeCategoriesGrid'));
+        renderCustomerCategoryGrid(document.getElementById('searchCategoriesGrid'));
+        throw error;
+    } finally {
+        customerCategoryLoadPromise = null;
+    }
+}
 
 function getVendorLocationId(region, district, town) {
   const slug = value => String(value || '').normalize('NFKD').toLocaleLowerCase().replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
   return [region, district, town].map(slug).join(':');
 }
 
-function getCustomerVendorListings(category) {
+function getCustomerVendorListings(categoryName) {
   const location = getSavedDeliveryLocation();
   if (!location || !getVendorLocationNode(location)) return [];
-  const eligibleCategories = {
-    Food: ['Restaurant'],
-    Groceries: ['Grocery', 'Groceries'],
-    Shops: ['Retail', 'Other'],
-    Pharmacies: ['Pharmacy'],
-    Drinks: ['Bar']
-  };
+  const category = customerCategories.find(item => item.name === categoryName || item.id === categoryName);
+  if (!category) return [];
   const deliveryAreaId = getVendorLocationId(location.region, location.district, location.town);
   return customerCatalogVendors
       .filter(vendor =>
-          eligibleCategories[category]?.includes(vendor.category) &&
+          category.vendorTypes.includes(vendor.category) &&
           getVendorLocationId(vendor.region, vendor.district, vendor.town) === deliveryAreaId
       )
       .map(vendor => ({
@@ -1659,7 +1738,7 @@ async function loadCustomerCatalog() {
 
   renderHomeRestaurants();
   if (categoryScreen?.classList.contains('active')) {
-      renderCategoryContent(window.currentBrowseCategory || 'Food');
+      renderCategoryContent(window.currentBrowseCategory || customerCategories[0]?.name || '');
   }
   if (document.getElementById('contentSearchScreen')?.classList.contains('active')) {
       populateSearchPopularShops();
@@ -1724,11 +1803,12 @@ function renderCustomerVendorCards(container, vendors, emptyMessage) {
 
 function renderHomeRestaurants() {
     const location = getSavedDeliveryLocation();
+    const restaurantCategory = customerCategories.find(category => category.vendorTypes.includes('Restaurant'));
     const heading = document.getElementById('homeRestaurantHeading');
     if (heading) heading.textContent = location?.town ? `Restaurants near ${location.town}` : 'Restaurants near you';
     renderCustomerVendorCards(
         document.getElementById('homeRestaurantList'),
-        getCustomerVendorListings('Food'),
+        getCustomerVendorListings(restaurantCategory?.name || ''),
         location
             ? customerCatalogError
                 ? 'The live catalog could not be loaded. Check your connection and try again.'
@@ -1756,10 +1836,11 @@ function getRegisteredVendorMenu() {
 }
 
 function renderCategoryContent(category) {
-  const isBrowseCategory = Object.hasOwn(categoryConfig, category);
-  if (isBrowseCategory) window.currentBrowseCategory = category;
-  const browseCategory = isBrowseCategory ? category : window.currentBrowseCategory || 'Food';
-  const config = categoryConfig[category] || categoryConfig["Food"];
+  const selectedCategory = customerCategories.find(item => item.name === category || item.id === category);
+  if (selectedCategory) window.currentBrowseCategory = selectedCategory.name;
+  const browseCategory = selectedCategory?.name ||
+      window.currentBrowseCategory || customerCategories[0]?.name || '';
+  const config = { filters: [], brands: [], menu: [] };
   const vendors = getCustomerVendorListings(browseCategory);
   const customerLocation = getSavedDeliveryLocation();
   // Store current category for use in opening restaurants
@@ -1846,13 +1927,6 @@ function showDetailScreen(title) {
   categoryScreen.classList.add('active');
     rememberLastScreen('category', { title });
 }
-
-document.querySelectorAll('.grid-item').forEach(item => {
-  item.addEventListener('click', (e) => {
-    const label = item.querySelector('.grid-label').textContent;
-    showDetailScreen(label);
-  });
-});
 
 // Category Filter Bubbles
 document.querySelectorAll('.filter-item').forEach(item => {
@@ -4164,6 +4238,7 @@ const adminNavConfig = [
     { section: 'overview', icon: '◉', label: 'Overview', count: () => null },
     { section: 'users', icon: '👥', label: 'Staff accounts', count: () => null },
     { section: 'merchants', icon: '🏪', label: 'Businesses', count: () => adminVendors.length },
+    { section: 'categories', icon: '🏷️', label: 'Categories', count: () => adminCategories.filter(category => category.active).length },
     ...adminLocationSectionConfig.map(({ type, section, icon, label }) => ({
         section,
         icon,
@@ -4799,6 +4874,219 @@ function renderAdminLocationSections() {
           </div>`;
     }).join('');
     host.dataset.generated = 'true';
+}
+
+function renderAdminCategorySection() {
+    const host = document.getElementById('adminCategorySectionHost');
+    if (!host || host.dataset.generated === 'true') return;
+    host.innerHTML = `
+      <div class="admin-section" data-section="categories">
+        <div class="dashboard-card admin-category-card">
+          <div class="section-header admin-category-header">
+            <div><h3>Customer categories</h3><p>Manage the categories and images customers see while browsing.</p></div>
+            <div class="admin-category-header-actions">
+              <span class="tiny-pill" id="adminCategoryCount">Loading…</span>
+              <button class="mini-btn" type="button" data-category-add>Add category</button>
+            </div>
+          </div>
+          <form class="admin-vendor-form admin-category-form" data-category-form hidden>
+            <div class="admin-vendor-form-grid">
+              <label>Category name<input name="name" type="text" maxlength="60" required autocomplete="off"></label>
+              <label>Image URL or asset path<input name="image" type="text" maxlength="2048" required placeholder="assets/category-image.png" autocomplete="url"></label>
+              <label>Business types
+                <select name="vendorTypes" multiple size="6" aria-describedby="adminCategoryBusinessTypesHelp">
+                  ${['Restaurant', 'Grocery', 'Groceries', 'Retail', 'Pharmacy', 'Bar', 'Other'].map(type => `<option value="${type}">${type}</option>`).join('')}
+                </select>
+                <small id="adminCategoryBusinessTypesHelp">Choose the business types shown in this category. Leave empty for browse-only categories.</small>
+              </label>
+              <label class="admin-vendor-checkbox"><input name="active" type="checkbox" checked> Active and visible to customers</label>
+              <div class="admin-category-image-preview" data-category-preview aria-live="polite"><span>Category image preview</span></div>
+            </div>
+            <div class="admin-vendor-form-actions">
+              <button class="ghost-btn" type="button" data-category-cancel>Cancel</button>
+              <button class="merchant-button-primary" type="submit">Save category</button>
+            </div>
+          </form>
+          <div class="table-wrap admin-category-table-wrap">
+            <table class="admin-table admin-category-table">
+              <thead><tr><th>Image</th><th>Category</th><th>Business types</th><th>Status</th><th>Actions</th></tr></thead>
+              <tbody data-category-table aria-live="polite"><tr><td colspan="5" class="empty-state">Loading cloud categories…</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+      </div>`;
+    host.dataset.generated = 'true';
+}
+
+function renderAdminCategoryTable() {
+    const body = document.querySelector('[data-category-table]');
+    const count = document.getElementById('adminCategoryCount');
+    if (!body || !count) return;
+    const categories = [...adminCategories].sort((first, second) =>
+        (Number(first.order) || 0) - (Number(second.order) || 0) ||
+        first.name.localeCompare(second.name)
+    );
+    count.textContent = `${categories.filter(category => category.active).length} active · ${categories.length} total`;
+    const navBadge = document.querySelector('.admin-nav-item[data-section="categories"] .admin-nav-badge');
+    if (navBadge) navBadge.textContent = String(categories.filter(category => category.active).length);
+    body.innerHTML = categories.length ? categories.map(category => {
+        const image = getProductPhotoSource(category.image);
+        return `
+          <tr>
+            <td>${image ? `<img class="admin-category-table-image" src="${escapeHtml(image)}" alt="${escapeHtml(category.name)}" loading="lazy">` : '—'}</td>
+            <td>${escapeHtml(category.name)}</td>
+            <td>${escapeHtml(category.vendorTypes.join(', ') || 'Browse only')}</td>
+            <td><span class="status-badge ${category.active ? 'success' : 'danger'}">${category.active ? 'Active' : 'Inactive'}</span></td>
+            <td class="admin-category-actions">
+              <button class="mini-btn" type="button" data-category-action="edit" data-category-id="${escapeHtml(category.id)}">Edit</button>
+              <button class="mini-btn ${category.active ? 'danger' : ''}" type="button" data-category-action="status" data-category-id="${escapeHtml(category.id)}">${category.active ? 'Deactivate' : 'Activate'}</button>
+              <button class="mini-btn danger" type="button" data-category-action="delete" data-category-id="${escapeHtml(category.id)}">Delete</button>
+            </td>
+          </tr>`;
+    }).join('') : `<tr><td colspan="5" class="empty-state">${adminCategoryDirectoryError ? 'Could not load cloud categories. Reopen this section to retry.' : 'No categories yet. Add one above.'}</td></tr>`;
+}
+
+async function loadAdminCategoryDirectory(force = false) {
+    if (adminCategoryLoadPromise) {
+        await adminCategoryLoadPromise;
+        if (!force) return;
+    }
+    if (!force && adminCategoriesLoaded) {
+        renderAdminCategoryTable();
+        return;
+    }
+    adminCategoryLoadPromise = (async () => {
+        const { initializeCategoryDirectory, listAdminCategories } =
+            await import('./modules/customer-auth.js');
+        let categories = await listAdminCategories();
+        if (!categories.length) {
+            await initializeCategoryDirectory();
+            categories = await listAdminCategories();
+        }
+        adminCategories = categories;
+        adminCategoriesLoaded = true;
+        adminCategoryDirectoryError = false;
+        renderAdminCategoryTable();
+    })();
+    try {
+        await adminCategoryLoadPromise;
+    } catch (error) {
+        adminCategoryDirectoryError = true;
+        renderAdminCategoryTable();
+        throw error;
+    } finally {
+        adminCategoryLoadPromise = null;
+    }
+}
+
+function resetAdminCategoryForm(form) {
+    form.reset();
+    form.dataset.editId = '';
+    form.hidden = true;
+    const preview = form.querySelector('[data-category-preview]');
+    preview.replaceChildren(document.createTextNode('Category image preview'));
+}
+
+function updateAdminCategoryImagePreview(form) {
+    const preview = form.querySelector('[data-category-preview]');
+    const source = getProductPhotoSource(form.elements.namedItem('image').value);
+    preview.replaceChildren();
+    if (!source) {
+        preview.appendChild(document.createTextNode('Enter a secure image URL or an asset path.'));
+        return;
+    }
+    const image = document.createElement('img');
+    image.src = source;
+    image.alt = 'Category preview';
+    preview.appendChild(image);
+}
+
+function bindAdminCategoryManagement() {
+    const host = document.getElementById('adminCategorySectionHost');
+    if (!host || host.dataset.bound === 'true') return;
+    host.dataset.bound = 'true';
+    host.addEventListener('input', event => {
+        const form = event.target.closest('form[data-category-form]');
+        if (form && event.target.name === 'image') updateAdminCategoryImagePreview(form);
+    });
+    host.addEventListener('click', async event => {
+        const button = event.target.closest('button');
+        if (!button) return;
+        const form = host.querySelector('[data-category-form]');
+        if (button.hasAttribute('data-category-add')) {
+            form.reset();
+            form.dataset.editId = '';
+            form.hidden = false;
+            updateAdminCategoryImagePreview(form);
+            form.elements.namedItem('name').focus();
+            return;
+        }
+        if (button.hasAttribute('data-category-cancel')) {
+            resetAdminCategoryForm(form);
+            return;
+        }
+        const { categoryAction: action, categoryId: id } = button.dataset;
+        if (!action || !id) return;
+        const category = adminCategories.find(item => item.id === id);
+        if (!category) return;
+        if (action === 'edit') {
+            form.dataset.editId = category.id;
+            form.elements.namedItem('name').value = category.name;
+            form.elements.namedItem('image').value = category.image;
+            [...form.elements.namedItem('vendorTypes').options].forEach(option => {
+                option.selected = category.vendorTypes.includes(option.value);
+            });
+            form.elements.namedItem('active').checked = category.active;
+            form.hidden = false;
+            updateAdminCategoryImagePreview(form);
+            form.elements.namedItem('name').focus();
+            return;
+        }
+        try {
+            const api = await import('./modules/customer-auth.js');
+            if (action === 'status') {
+                await api.setCategoryStatus(id, !category.active);
+            } else if (action === 'delete') {
+                if (!window.confirm(`Delete ${category.name} from customer browsing?`)) return;
+                await api.deleteCategory(id);
+            }
+            await loadAdminCategoryDirectory(true);
+            await loadCustomerCategories(true);
+            showToast(action === 'delete' ? 'Category deleted from the cloud.' : 'Category status updated.');
+        } catch (error) {
+            console.error('Unable to update the cloud category.', error);
+            showToast(error.message || 'The category could not be updated.');
+        }
+    });
+    host.addEventListener('submit', async event => {
+        const form = event.target.closest('form[data-category-form]');
+        if (!form) return;
+        event.preventDefault();
+        if (!form.reportValidity()) return;
+        const category = {
+            name: form.elements.namedItem('name').value.trim(),
+            image: form.elements.namedItem('image').value.trim(),
+            vendorTypes: [...form.elements.namedItem('vendorTypes').selectedOptions].map(option => option.value),
+            active: form.elements.namedItem('active').checked
+        };
+        const isEditing = Boolean(form.dataset.editId);
+        if (isEditing) category.id = form.dataset.editId;
+        const submitButton = form.querySelector('[type="submit"]');
+        submitButton.disabled = true;
+        try {
+            const api = await import('./modules/customer-auth.js');
+            await api.saveCategory(category);
+            await loadAdminCategoryDirectory(true);
+            await loadCustomerCategories(true);
+            resetAdminCategoryForm(form);
+            showToast(isEditing ? 'Category updated in the cloud.' : 'Category added to the cloud.');
+        } catch (error) {
+            console.error('Unable to save the cloud category.', error);
+            showToast(error.message || 'The category could not be saved.');
+        } finally {
+            submitButton.disabled = false;
+        }
+    });
 }
 
 function getAdminLocationParentLabel(node) {
@@ -5543,6 +5831,8 @@ function renderAdminNav() {
 
     renderAdminLocationSections();
     bindAdminLocationManagement();
+    renderAdminCategorySection();
+    bindAdminCategoryManagement();
     const activeSection = document.querySelector('.admin-nav-item.active')?.dataset.section || 'overview';
     nav.innerHTML = adminNavConfig.map(({ section, label, icon, count }) => `
         <button class="admin-nav-item ${section === activeSection ? 'active' : ''}" data-section="${section}" type="button">
@@ -5583,6 +5873,12 @@ function bindAdminSectionNavigation() {
                 loadAdminDeliveryLocationDirectory().catch(error => {
                     console.error('Unable to load the admin delivery location directory.', error);
                     showToast(error.message || 'Delivery locations could not be loaded.');
+                });
+            }
+            if (sectionName === 'categories') {
+                loadAdminCategoryDirectory().catch(error => {
+                    console.error('Unable to load admin categories.', error);
+                    showToast(error.message || 'Categories could not be loaded.');
                 });
             }
         });
@@ -7939,6 +8235,9 @@ merchantMenuItems = loadMerchantCollection('kiryaMerchantMenu', merchantMenuItem
 renderAdminNav();
 loadCustomerDeliveryLocationDirectory().catch(error => {
     console.error('Unable to load delivery locations from the cloud.', error);
+});
+loadCustomerCategories().catch(error => {
+    console.error('Unable to load customer categories from the cloud.', error);
 });
 
 function escapeMerchantText(value) {

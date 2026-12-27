@@ -8,6 +8,7 @@ import { HttpsError, onCall } from 'firebase-functions/v2/https';
 import { logger } from 'firebase-functions/logger';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { getCustomerOrderAuthError } from './customer-order-auth.js';
+import { buildDefaultCustomerCategories } from './default-categories.js';
 import { buildDefaultDeliveryLocationNodes } from './default-delivery-locations.js';
 import {
     calculateOrderTotals,
@@ -16,6 +17,10 @@ import {
     priceOrderLines
 } from './order-pricing.js';
 import { isCustomerCatalogMerchant } from './merchant-catalog.js';
+import {
+    getActiveCustomerCategories,
+    normalizeCategoryInput
+} from './category-directory.js';
 import {
     getActiveDeliveryLocationNodes,
     getRequiredDeliveryLocationParentType,
@@ -35,6 +40,7 @@ const allTopics = [appUpdateTopic, marketingTopic, ...roleTopics];
 const appUrl = 'https://ingofood.web.app';
 const initialAdminEmail = 'sadikkirya@gmail.com';
 const deliveryLocationCollection = 'deliveryLocationDirectory';
+const categoryCollection = 'customerCategories';
 
 function normalizeDeliveryLocationNodeSnapshot(snapshot) {
     const node = snapshot.data();
@@ -185,6 +191,139 @@ export const deleteDeliveryLocation = onCall({ region, maxInstances: 5 }, async 
             throw new HttpsError('failed-precondition', 'Delete or move this location’s child records first.');
         }
         transaction.delete(nodeRef);
+    });
+    return { id, deleted: true };
+});
+
+function normalizeCategorySnapshot(snapshot) {
+    const category = snapshot.data();
+    return {
+        id: snapshot.id,
+        name: String(category.name || ''),
+        image: String(category.image || ''),
+        vendorTypes: Array.isArray(category.vendorTypes) ? category.vendorTypes : [],
+        active: category.active === true,
+        order: Number.isSafeInteger(category.order) ? category.order : 0
+    };
+}
+
+async function ensureDefaultCategoriesSeeded(db) {
+    const categoriesRef = db.collection(categoryCollection);
+    const seedRef = db.collection('configuration').doc('customerCategories');
+    return db.runTransaction(async transaction => {
+        const [seedSnapshot, existingCategories] = await Promise.all([
+            transaction.get(seedRef),
+            transaction.get(categoriesRef.limit(1))
+        ]);
+        if (seedSnapshot.exists) return { initialized: false };
+        if (!existingCategories.empty) {
+            transaction.create(seedRef, {
+                initialized: true,
+                source: 'existing-cloud-categories',
+                initializedAt: FieldValue.serverTimestamp()
+            });
+            return { initialized: false };
+        }
+        const categories = buildDefaultCustomerCategories();
+        transaction.create(seedRef, {
+            initialized: true,
+            source: 'legacy-category-migration',
+            categoryCount: categories.length,
+            initializedAt: FieldValue.serverTimestamp()
+        });
+        categories.forEach(category => {
+            const { id, ...data } = category;
+            transaction.create(categoriesRef.doc(id), {
+                ...data,
+                createdAt: FieldValue.serverTimestamp(),
+                updatedAt: FieldValue.serverTimestamp()
+            });
+        });
+        return { initialized: true, count: categories.length };
+    });
+}
+
+export const listCustomerCategories = onCall({ region, maxInstances: 5 }, async () => {
+    const db = getFirestore();
+    await ensureDefaultCategoriesSeeded(db);
+    const snapshot = await db.collection(categoryCollection).get();
+    const categories = snapshot.docs.map(normalizeCategorySnapshot);
+    return { categories: getActiveCustomerCategories(categories) };
+});
+
+export const listAdminCategories = onCall({ region, maxInstances: 5 }, async request => {
+    await requireStaffAccount(request, 'admin');
+    const snapshot = await getFirestore().collection(categoryCollection).get();
+    return { categories: snapshot.docs.map(normalizeCategorySnapshot) };
+});
+
+export const initializeCategoryDirectory = onCall({ region, maxInstances: 5 }, async request => {
+    await requireStaffAccount(request, 'admin');
+    return ensureDefaultCategoriesSeeded(getFirestore());
+});
+
+export const saveCategory = onCall({ region, maxInstances: 5 }, async request => {
+    await requireStaffAccount(request, 'admin');
+    let category;
+    try {
+        category = normalizeCategoryInput(request.data);
+    } catch (error) {
+        throw new HttpsError('invalid-argument', error.message);
+    }
+    const id = request.data?.id;
+    if (id !== undefined && (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,120}$/.test(id))) {
+        throw new HttpsError('invalid-argument', 'A valid category ID is required.');
+    }
+    const db = getFirestore();
+    const categoriesRef = db.collection(categoryCollection);
+    const categoryRef = id ? categoriesRef.doc(id) : categoriesRef.doc();
+    await db.runTransaction(async transaction => {
+        const [existingSnapshot, duplicateSnapshot] = await Promise.all([
+            transaction.get(categoryRef),
+            transaction.get(categoriesRef.where('nameKey', '==', category.nameKey))
+        ]);
+        if (id && !existingSnapshot.exists) throw new HttpsError('not-found', 'This category no longer exists.');
+        if (duplicateSnapshot.docs.some(document => document.id !== categoryRef.id)) {
+            throw new HttpsError('already-exists', 'A category with this name already exists.');
+        }
+        transaction.set(categoryRef, {
+            ...category,
+            order: existingSnapshot.exists && Number.isSafeInteger(existingSnapshot.data().order)
+                ? existingSnapshot.data().order
+                : Date.now(),
+            updatedAt: FieldValue.serverTimestamp(),
+            ...(!existingSnapshot.exists ? { createdAt: FieldValue.serverTimestamp() } : {})
+        }, { merge: true });
+    });
+    return { category: { id: categoryRef.id, ...category } };
+});
+
+export const setCategoryStatus = onCall({ region, maxInstances: 5 }, async request => {
+    await requireStaffAccount(request, 'admin');
+    const { id, active } = request.data || {};
+    if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,120}$/.test(id) || typeof active !== 'boolean') {
+        throw new HttpsError('invalid-argument', 'A valid category ID and status are required.');
+    }
+    const categoryRef = getFirestore().collection(categoryCollection).doc(id);
+    await getFirestore().runTransaction(async transaction => {
+        const snapshot = await transaction.get(categoryRef);
+        if (!snapshot.exists) throw new HttpsError('not-found', 'This category no longer exists.');
+        transaction.update(categoryRef, { active, updatedAt: FieldValue.serverTimestamp() });
+    });
+    return { id, active };
+});
+
+export const deleteCategory = onCall({ region, maxInstances: 5 }, async request => {
+    await requireStaffAccount(request, 'admin');
+    const id = request.data?.id;
+    if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,120}$/.test(id)) {
+        throw new HttpsError('invalid-argument', 'A valid category ID is required.');
+    }
+    const categoryRef = getFirestore().collection(categoryCollection).doc(id);
+    await getFirestore().runTransaction(async transaction => {
+        const snapshot = await transaction.get(categoryRef);
+        if (!snapshot.exists) throw new HttpsError('not-found', 'This category no longer exists.');
+        transaction.delete(categoryRef);
     });
     return { id, deleted: true };
 });

@@ -26,6 +26,8 @@ The customer catalog and admin business directory are loaded from Firebase. New 
 
 Delivery regions, districts, towns, cities, and landmarks are stored in the Firestore `deliveryLocationDirectory` collection. The existing location list is imported once when the customer app first requests locations; administrators can then manage each level from its own admin navigation section. Location writes are restricted to active administrators through Cloud Functions.
 
+Customer browse categories, their image paths, and business-type mappings are stored in the Firestore `customerCategories` collection. The prior built-in categories are migrated once on the first category request; administrators can add, edit, deactivate, reactivate, or delete categories from the Categories section.
+
 Checkout requests a server quote for live menu items, selected add-ons, delivery fee, and tip before the customer confirms. Order submission revalidates those prices and rejects a changed quote. Mobile-money methods stay disabled until an approved provider is configured and tested; COD is the only enabled payment method.
 
 Guest order recovery by phone requires Phone sign-in to be enabled in Firebase Authentication and the production domain to be authorized. Enable the Phone provider and add the production domain under Authentication's authorized domains before testing SMS recovery. Orders can be retrieved on another device only after the customer verifies the same phone number used on the order. Existing orders created before phone recovery stored normalized phone numbers are not discoverable by phone; the signed-in browser session can still see its own order history.

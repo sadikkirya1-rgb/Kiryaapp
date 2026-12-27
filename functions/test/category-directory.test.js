@@ -1,0 +1,49 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+    getActiveCustomerCategories,
+    normalizeCategoryInput
+} from '../category-directory.js';
+import { buildDefaultCustomerCategories } from '../default-categories.js';
+
+test('validates category image paths and supported business mappings', () => {
+    assert.deepEqual(normalizeCategoryInput({
+        name: 'Food',
+        image: 'assets/chicken-biryani.png',
+        vendorTypes: ['Restaurant'],
+        active: true
+    }), {
+        name: 'Food',
+        nameKey: 'food',
+        image: 'assets/chicken-biryani.png',
+        vendorTypes: ['Restaurant'],
+        active: true
+    });
+    assert.throws(() => normalizeCategoryInput({
+        name: 'Invalid',
+        image: 'javascript:alert(1)',
+        vendorTypes: []
+    }), /HTTPS image URL/);
+    assert.throws(() => normalizeCategoryInput({
+        name: 'Food',
+        image: 'assets/chicken-biryani.png',
+        vendorTypes: ['Restaurant', 'Restaurant']
+    }), /unique business types/);
+});
+
+test('one-time category migration includes all customer browse categories and images', () => {
+    const categories = buildDefaultCustomerCategories();
+    assert.deepEqual(categories.map(category => category.name), [
+        'Food', 'Groceries', 'Shops', 'Pharmacies', 'Packages', 'Drinks'
+    ]);
+    assert.ok(categories.every(category => category.image.startsWith('assets/') && category.active));
+});
+
+test('customer listing omits inactive categories and preserves configured order', () => {
+    const categories = getActiveCustomerCategories([
+        { name: 'Later', active: true, order: 3 },
+        { name: 'Hidden', active: false, order: 0 },
+        { name: 'First', active: true, order: 1 }
+    ]);
+    assert.deepEqual(categories.map(category => category.name), ['First', 'Later']);
+});

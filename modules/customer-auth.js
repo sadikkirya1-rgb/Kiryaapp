@@ -331,6 +331,36 @@ export async function deleteDeliveryLocation(id) {
     return callAppFunction('deleteDeliveryLocation', { id });
 }
 
+export async function listCustomerCategories() {
+    const result = await callAppFunction('listCustomerCategories');
+    if (!Array.isArray(result?.categories)) throw new Error('The customer category response is invalid.');
+    return result.categories;
+}
+
+export async function listAdminCategories() {
+    const result = await callAppFunction('listAdminCategories');
+    if (!Array.isArray(result?.categories)) throw new Error('The admin category response is invalid.');
+    return result.categories;
+}
+
+export async function initializeCategoryDirectory() {
+    return callAppFunction('initializeCategoryDirectory');
+}
+
+export async function saveCategory(category) {
+    const result = await callAppFunction('saveCategory', category);
+    if (!result?.category?.id) throw new Error('The saved category response is invalid.');
+    return result.category;
+}
+
+export async function setCategoryStatus(id, active) {
+    return callAppFunction('setCategoryStatus', { id, active });
+}
+
+export async function deleteCategory(id) {
+    return callAppFunction('deleteCategory', { id });
+}
+
 export async function listAdminMerchantCatalog() {
     const result = await callAppFunction('listAdminMerchantCatalog');
     if (!Array.isArray(result?.merchants)) throw new Error('The business catalog response is invalid.');

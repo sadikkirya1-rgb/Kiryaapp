@@ -241,13 +241,8 @@
       </button>
     </div>
     <h2 class="home-category-heading">Browse categories</h2>
-    <div class="top-grid" role="group" aria-label="Browse categories">
-      <button class="grid-item" type="button"><span class="circle"><img src="assets/chicken-biryani.png" alt="" aria-hidden="true" class="grid-category-icon"></span><span class="grid-label">Food</span></button>
-      <button class="grid-item" type="button"><span class="circle"><img src="assets/grocery-basket.png" alt="" aria-hidden="true" class="grid-category-icon"></span><span class="grid-label">Groceries</span></button>
-      <button class="grid-item" type="button"><span class="circle"><img src="assets/shops.png" alt="" aria-hidden="true" class="grid-category-icon"></span><span class="grid-label">Shops</span></button>
-      <button class="grid-item" type="button"><span class="circle"><img src="assets/green-pharmacy.png" alt="" aria-hidden="true" class="grid-category-icon"></span><span class="grid-label">Pharmacies</span></button>
-      <button class="grid-item" type="button"><span class="circle"><img src="assets/logistics-delivery.png" alt="" aria-hidden="true" class="grid-category-icon"></span><span class="grid-label">Packages</span></button>
-      <button class="grid-item" type="button"><span class="circle"><img src="assets/cosmopolitan-cocktail.png" alt="" aria-hidden="true" class="grid-category-icon"></span><span class="grid-label">Drinks</span></button>
+    <div class="top-grid" id="homeCategoriesGrid" role="group" aria-label="Browse categories" aria-live="polite">
+      <p class="vendor-location-empty">Loading categories…</p>
     </div>
   </div>
   <div class="content">
@@ -1604,6 +1599,7 @@
         </div>
 
         <div id="adminLocationSections"></div>
+        <div id="adminCategorySectionHost"></div>
 
         <div class="admin-section" data-section="settings">
           <div class="dashboard-card">

@@ -19,6 +19,8 @@ Role-specific entry pages wrap the shared application in `index.html`. Catalogs,
 
 Delivery geography is stored in Firestore and administered through separate region, district, town, city, and landmark sections. The one-time default-location migration seeds the previous directory into cloud storage; customer address selection reads only active cloud records.
 
+Customer browse categories and their image/type mappings are also cloud-managed. The one-time category migration seeds the existing browse categories; customer home/search screens consume only active category records.
+
 ---
 
 ## 🎯 Quick Start
