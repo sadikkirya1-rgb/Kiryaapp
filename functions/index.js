@@ -72,6 +72,36 @@ async function uploadMenuImage(merchantId, itemId, dataUrl) {
     };
 }
 
+async function uploadMerchantBrandImage(merchantId, kind, dataUrl) {
+    if (typeof dataUrl !== 'string' || !dataUrl) return null;
+    if (dataUrl.length > 1_200_000) {
+        throw new HttpsError('invalid-argument', 'The store image is too large.');
+    }
+    if (!['profile', 'cover'].includes(kind)) {
+        throw new HttpsError('invalid-argument', 'Choose a valid store image type.');
+    }
+    const match = dataUrl.match(/^data:image\/jpeg;base64,([A-Za-z0-9+/]+={0,2})$/);
+    if (!match) throw new HttpsError('invalid-argument', 'Store images must be compressed JPEG images.');
+    const image = Buffer.from(match[1], 'base64');
+    if (image.length < 1 || image.length > 900_000) {
+        throw new HttpsError('invalid-argument', 'Store images must be no larger than 900 KB.');
+    }
+    const token = randomBytes(16).toString('hex');
+    const path = `merchant-brand-images/${merchantId}/${kind}-${randomBytes(8).toString('hex')}.jpg`;
+    const bucket = getStorage().bucket();
+    await bucket.file(path).save(image, {
+        resumable: false,
+        metadata: {
+            contentType: 'image/jpeg',
+            metadata: { firebaseStorageDownloadTokens: token, merchantId, kind }
+        }
+    });
+    return {
+        path,
+        url: `https://firebasestorage.googleapis.com/v0/b/${bucket.name}/o/${encodeURIComponent(path)}?alt=media&token=${token}`
+    };
+}
+
 export const getPlatformSettings = onCall({ region, maxInstances: 5 }, async request => {
     await requireStaffAccount(request, 'admin');
     const snapshot = await getFirestore().collection('configuration').doc('platform').get();
@@ -1044,6 +1074,8 @@ export const listCustomerCatalog = onCall({ region, maxInstances: 5 }, async () 
                 town: String(merchant.town || ''),
                 landmark: String(merchant.landmark || ''),
                 coordinates: merchant.coordinates || null,
+                profilePhotoUrl: String(merchant.profilePhotoUrl || ''),
+                coverPhotoUrl: String(merchant.coverPhotoUrl || ''),
                 sampleData: merchant.sampleData === true,
                 orderingEnabled: merchant.status === 'active' &&
                     merchant.orderingEnabled === true &&
@@ -1103,6 +1135,8 @@ export const listAdminMerchantCatalog = onCall({ region, maxInstances: 5 }, asyn
                 category: String(merchant.category || ''),
                 address: String(merchant.address || ''),
                 town: String(merchant.town || ''),
+                profilePhotoUrl: String(merchant.profilePhotoUrl || ''),
+                coverPhotoUrl: String(merchant.coverPhotoUrl || ''),
                 status: String(merchant.status || 'pending'),
                 orderingEnabled: merchant.orderingEnabled === true,
                 orderingOpen: merchant.orderingOpen === true,
@@ -1142,6 +1176,8 @@ export const saveMerchantCatalog = onCall({ region, maxInstances: 5 }, async req
     const deliveryFee = data.deliveryFee;
     const minimumOrder = data.minimumOrder;
     const products = data.products;
+    const profilePhotoDataUrl = typeof data.profilePhotoDataUrl === 'string' ? data.profilePhotoDataUrl : '';
+    const coverPhotoDataUrl = typeof data.coverPhotoDataUrl === 'string' ? data.coverPhotoDataUrl : '';
     if (!name || name.length > 120 || !['Restaurant', 'Grocery', 'Retail', 'Pharmacy'].includes(category) ||
         address.length < 8 || address.length > 300 || !landmark || landmark.length > 120 ||
         !['self_serve', 'admin_managed'].includes(managementMode) ||
@@ -1247,6 +1283,8 @@ export const saveMerchantCatalog = onCall({ region, maxInstances: 5 }, async req
     if (existingSnapshot.data()?.sampleData === true) {
         throw new HttpsError('failed-precondition', 'Create a new business record instead of converting a sample listing.');
     }
+    const profileImage = await uploadMerchantBrandImage(merchantRef.id, 'profile', profilePhotoDataUrl);
+    const coverImage = await uploadMerchantBrandImage(merchantRef.id, 'cover', coverPhotoDataUrl);
     const existingProducts = await merchantRef.collection('menuItems').get();
     const status = existingSnapshot.data()?.status === 'active' ? 'active' : 'pending';
     const nextProductIds = new Set(normalizedProducts.map(product => product.id));
@@ -1280,6 +1318,14 @@ export const saveMerchantCatalog = onCall({ region, maxInstances: 5 }, async req
         orderingEnabled: existingSnapshot.data()?.orderingEnabled === true,
         orderingOpen: false,
         sampleData: false,
+        ...(profileImage ? {
+            profilePhotoPath: profileImage.path,
+            profilePhotoUrl: profileImage.url
+        } : {}),
+        ...(coverImage ? {
+            coverPhotoPath: coverImage.path,
+            coverPhotoUrl: coverImage.url
+        } : {}),
         updatedAt: FieldValue.serverTimestamp(),
         ...(!existingSnapshot.exists ? { createdAt: FieldValue.serverTimestamp() } : {})
     }, { merge: true });

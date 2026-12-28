@@ -31,9 +31,9 @@ export function renderPageHeaderToolbar(container, { title, subtitle = '', actio
     return toolbar;
 }
 
-export function openFormModal({ title, description = '', fields, submitLabel = 'Save', onSave }) {
+export function openFormModal({ title, description = '', fields, submitLabel = 'Save', onSave, variant = '' }) {
     const dialog = document.createElement('dialog');
-    dialog.className = 'form-modal';
+    dialog.className = `form-modal${variant ? ` form-modal-${variant}` : ''}`;
     dialog.setAttribute('aria-labelledby', 'formModalTitle');
     const panel = document.createElement('div');
     panel.className = 'form-modal-panel';
@@ -98,6 +98,25 @@ export function openFormModal({ title, description = '', fields, submitLabel = '
             if (field.autocomplete) control.autocomplete = field.autocomplete;
         }
         label.appendChild(control);
+            if (field.type === 'file') {
+                const preview = document.createElement('div');
+                preview.className = 'form-modal-file-preview';
+                preview.textContent = 'Image preview';
+                control.addEventListener('change', () => {
+                    const file = control.files?.[0];
+                    if (!file) {
+                        preview.replaceChildren();
+                        preview.textContent = 'Image preview';
+                        return;
+                    }
+                    if (!preview.querySelector('img')) preview.replaceChildren();
+                    const image = preview.querySelector('img') || document.createElement('img');
+                    image.alt = `${field.label} preview`;
+                    image.src = URL.createObjectURL(file);
+                    if (!image.isConnected) preview.appendChild(image);
+                });
+                label.appendChild(preview);
+            }
         if (field.help) {
             const help = document.createElement('small');
             help.textContent = field.help;

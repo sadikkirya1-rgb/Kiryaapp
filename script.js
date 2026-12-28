@@ -280,7 +280,7 @@ function bindProductPhotoUpload({ inputId, imageInputId, statusId, saveButtonId,
 }
 
 function getVendorCardPhoto(vendor) {
-    return getProductPhotoSource(vendor?.image);
+    return getProductPhotoSource(vendor?.profilePhotoUrl || vendor?.image);
 }
 
 function getDeliveryLocationHierarchy() {
@@ -1993,16 +1993,17 @@ function openRestaurant(name, menuData, vendor = null) {
   contentContainer.replaceChildren();
   
   const menu = menuData || [];
-  const restaurantPhoto = getProductPhotoSource(vendor?.image);
+  const restaurantCoverPhoto = getProductPhotoSource(vendor?.coverPhotoUrl || vendor?.image);
+  const restaurantProfilePhoto = getProductPhotoSource(vendor?.profilePhotoUrl || vendor?.image);
   const coverImage = document.getElementById('resCoverImage');
   const profileImage = document.getElementById('resProfileImage');
   if (coverImage) {
-      if (restaurantPhoto) coverImage.src = restaurantPhoto;
+      if (restaurantCoverPhoto) coverImage.src = restaurantCoverPhoto;
       else coverImage.removeAttribute('src');
       coverImage.alt = `${name} cover`;
   }
   if (profileImage) {
-      if (restaurantPhoto) profileImage.src = restaurantPhoto;
+      if (restaurantProfilePhoto) profileImage.src = restaurantProfilePhoto;
       else profileImage.removeAttribute('src');
       profileImage.alt = `${name} profile`;
   }
@@ -4759,23 +4760,24 @@ const adminLocationSectionConfig = [
 ];
 
 const adminNavConfig = [
-    { section: 'overview', icon: '◉', label: 'Dashboard', count: () => null },
-    { section: 'orders', icon: '▤', label: 'Orders', count: () => null },
-    { section: 'merchants', icon: '🏪', label: 'Stores', count: () => adminVendors.length },
-    { section: 'riders', icon: '🛵', label: 'Riders', count: () => adminRiderRecordCount },
-    { section: 'products', icon: '☷', label: 'Menu & Catalog', count: () => getAdminVendorProducts().length },
-    { section: 'users', icon: '👥', label: 'Staff accounts', count: () => null },
-    { section: 'deliveries', icon: '🚚', label: 'Deliveries', count: () => null },
-    { section: 'payouts', icon: '＄', label: 'Finance & payouts', count: () => null },
-    { section: 'promotions', icon: '🏷️', label: 'Promotions', count: () => null },
-    { section: 'settings', icon: '⚙', label: 'Settings', count: () => null },
-    { section: 'categories', icon: '🏷️', label: 'Categories', count: () => adminCategories.filter(category => category.active).length },
+    { group: 'Overview', section: 'overview', icon: '◉', label: 'Dashboard', count: () => null },
+    { group: 'Management', section: 'orders', icon: '▤', label: 'Orders', count: () => null },
+    { group: 'Management', section: 'merchants', icon: '🏪', label: 'Stores', count: () => adminVendors.length },
+    { group: 'Management', section: 'riders', icon: '🛵', label: 'Riders', count: () => adminRiderRecordCount },
+    { group: 'Management', section: 'products', icon: '☷', label: 'Menu & Catalog', count: () => getAdminVendorProducts().length },
+    { group: 'Management', section: 'users', icon: '👥', label: 'Staff accounts', count: () => null },
+    { group: 'Catalog & locations', section: 'categories', icon: '🏷️', label: 'Categories', count: () => adminCategories.filter(category => category.active).length },
     ...adminLocationSectionConfig.map(({ type, section, icon, label }) => ({
+        group: 'Catalog & locations',
         section,
         icon,
         label,
         count: () => adminDeliveryLocationNodes.filter(node => node.type === type && node.active).length
-    }))
+    })),
+    { group: 'Operations', section: 'deliveries', icon: '🚚', label: 'Deliveries', count: () => null },
+    { group: 'Operations', section: 'payouts', icon: '＄', label: 'Finance & payouts', count: () => null },
+    { group: 'Operations', section: 'promotions', icon: '🏷️', label: 'Promotions', count: () => null },
+    { group: 'Administration', section: 'settings', icon: '⚙', label: 'Settings', count: () => null }
 ];
 
 function escapeHtml(value) {
@@ -6339,12 +6341,17 @@ function renderAdminNav() {
     renderAdminCategorySection();
     bindAdminCategoryManagement();
     const activeSection = document.querySelector('.admin-nav-item.active')?.dataset.section || 'overview';
-    nav.innerHTML = adminNavConfig.map(({ section, label, icon, count }) => `
-        <button class="admin-nav-item ${section === activeSection ? 'active' : ''}" data-section="${section}" type="button">
+    let lastGroup = '';
+    nav.innerHTML = adminNavConfig.map(({ group, section, label, icon, count }) => {
+        const heading = group !== lastGroup
+            ? `<div class="admin-nav-heading">${escapeHtml(group)}</div>`
+            : '';
+        lastGroup = group;
+        return `${heading}<button class="admin-nav-item ${section === activeSection ? 'active' : ''}" data-section="${section}" type="button">
             <span class="admin-nav-label"><span class="admin-nav-icon">${icon}</span>${label}</span>
             ${count() === null ? '' : `<span class="admin-nav-badge">${count()}</span>`}
-        </button>
-    `).join('');
+        </button>`;
+    }).join('');
     const moreNav = document.getElementById('adminMobileMoreNav');
     if (moreNav) {
         const primarySections = new Set(['overview', 'orders', 'merchants', 'riders']);
@@ -6353,6 +6360,10 @@ function renderAdminNav() {
             <span class="admin-nav-label"><span class="admin-nav-icon">${icon}</span>${label}</span>
           </button>`).join('');
     }
+    nav.querySelectorAll('.admin-nav-item').forEach(button => {
+        const label = button.querySelector('.admin-nav-label')?.textContent.trim();
+        if (label) button.title = label;
+    });
 
     bindAdminSectionNavigation();
 }
@@ -6463,8 +6474,35 @@ function setupAdminMobileSidebar() {
     const toggleButton = document.getElementById('adminMobileNavToggle');
     const backdrop = document.getElementById('adminSidebarBackdrop');
     const adminShell = document.querySelector('.admin-shell');
+    const collapseButton = document.getElementById('adminSidebarCollapse');
 
     if (!toggleButton || !backdrop || !adminShell) return;
+
+    if (collapseButton) {
+        try {
+            if (localStorage.getItem('kiryaAdminSidebarCollapsed') === 'true') {
+                adminShell.classList.add('admin-sidebar-collapsed');
+                collapseButton.setAttribute('aria-expanded', 'false');
+                collapseButton.setAttribute('aria-label', 'Expand admin sidebar');
+                collapseButton.title = 'Expand sidebar';
+                collapseButton.textContent = '›';
+            }
+        } catch (error) {
+            console.warn('Unable to restore admin sidebar preference.', error);
+        }
+        collapseButton.addEventListener('click', () => {
+            const collapsed = adminShell.classList.toggle('admin-sidebar-collapsed');
+            collapseButton.setAttribute('aria-expanded', String(!collapsed));
+            collapseButton.setAttribute('aria-label', collapsed ? 'Expand admin sidebar' : 'Collapse admin sidebar');
+            collapseButton.title = collapsed ? 'Expand sidebar' : 'Collapse sidebar';
+            collapseButton.textContent = collapsed ? '›' : '‹';
+            try {
+                localStorage.setItem('kiryaAdminSidebarCollapsed', String(collapsed));
+            } catch (error) {
+                console.warn('Unable to save admin sidebar preference.', error);
+            }
+        });
+    }
 
     toggleButton.addEventListener('click', () => {
         const isOpen = adminShell.classList.toggle('sidebar-open');
@@ -11543,6 +11581,8 @@ function getSectionActionForm(action, context = {}) {
             selectActionField('payment', 'Payment', [{ value: 'cod', label: 'Cash on delivery' }, { value: 'momo', label: 'Mobile Money (record only)' }])
         ],
         adminStore: [
+            actionField('profilePhoto', 'Store profile photo', { type: 'file', accept: 'image/jpeg,image/png,image/webp', help: 'Square image, 600×600 preferred. JPEG, PNG, or WebP.' }),
+            actionField('coverPhoto', 'Store cover photo', { type: 'file', accept: 'image/jpeg,image/png,image/webp', help: 'Landscape image, 16:9 preferred. JPEG, PNG, or WebP.' }),
             actionField('name', 'Store name', { required: true, maxLength: 120 }),
             selectActionField('category', 'Business type', ['Restaurant', 'Grocery', 'Retail', 'Pharmacy'].map(value => ({ value, label: value }))),
             actionField('phone', 'Owner phone', { type: 'tel', required: true }),
@@ -11993,6 +12033,26 @@ async function saveToolbarAction(action, values, container, recordKey, title, co
     ));
     if (action === 'adminStore') {
         const productPrice = Number(trimmed.productPrice);
+        let profilePhotoDataUrl = '';
+        let coverPhotoDataUrl = '';
+        if (values.profilePhoto instanceof Blob && values.profilePhoto.size) {
+            const prepared = await prepareImageForUpload(values.profilePhoto, {
+                forceResize: true,
+                aspectRatio: 1,
+                maxDimension: 600,
+                targetBytes: 500_000
+            });
+            profilePhotoDataUrl = await readImageAsDataUrl(prepared);
+        }
+        if (values.coverPhoto instanceof Blob && values.coverPhoto.size) {
+            const prepared = await prepareImageForUpload(values.coverPhoto, {
+                forceResize: true,
+                aspectRatio: 16 / 9,
+                maxDimension: 1600,
+                targetBytes: 800_000
+            });
+            coverPhotoDataUrl = await readImageAsDataUrl(prepared);
+        }
         const result = await (await import('./modules/customer-auth.js')).saveMerchantCatalog({
             name: trimmed.name,
             phone: trimmed.phone,
@@ -12012,6 +12072,8 @@ async function saveToolbarAction(action, values, container, recordKey, title, co
             payoutAccountName: trimmed.payoutAccountName || '',
             bankName: trimmed.bankName || '',
             bankAccount: trimmed.bankAccount || '',
+            profilePhotoDataUrl,
+            coverPhotoDataUrl,
             products: [{
                 name: trimmed.productName,
                 category: trimmed.productCategory,
@@ -12470,6 +12532,7 @@ function openSectionAction(action, title, container, recordKey, description = ''
         title,
         description,
         fields,
+        variant: action === 'adminStore' ? 'store' : '',
         onSave: values => saveToolbarAction(action, values, container, recordKey, title, context)
     });
 }
