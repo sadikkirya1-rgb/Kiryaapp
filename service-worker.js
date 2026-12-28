@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'ingofood-pwa-';
-const CACHE_NAME = `${CACHE_PREFIX}v1.1.19`;
+const CACHE_NAME = `${CACHE_PREFIX}v1.1.20`;
 const APP_SHELL = [
     '/',
     '/index.html',

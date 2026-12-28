@@ -9727,6 +9727,32 @@ function updateMerchantImagePreview(imageUrl) {
     preview.appendChild(image);
 }
 
+async function renderMerchantGlobalMenuBrowser(query = '') {
+    const list = document.getElementById('merchantGlobalMenuList');
+    if (!list) return;
+    list.innerHTML = '<p class="merchant-record-empty">Loading approved menu items…</p>';
+    try {
+        const api = await import('./modules/customer-auth.js');
+        const result = await api.listMerchantGlobalMenuCatalog();
+        merchantGlobalMenuTemplates = Array.isArray(result.items) ? result.items : [];
+        const normalizedQuery = query.trim().toLocaleLowerCase();
+        const items = merchantGlobalMenuTemplates.filter(item =>
+            `${item.name} ${item.category} ${item.description || ''}`.toLocaleLowerCase().includes(normalizedQuery)
+        );
+        list.innerHTML = items.length ? items.map(item => `
+          <article class="merchant-global-menu-card">
+            ${item.image ? `<img src="${escapeMerchantText(item.image)}" alt="${escapeMerchantText(item.name)}" loading="lazy">` : `<span class="merchant-global-menu-emoji">${escapeMerchantText(item.emoji || '🍽️')}</span>`}
+            <div><strong>${escapeMerchantText(item.name)}</strong><small>${escapeMerchantText(item.category)}</small><p>${escapeMerchantText(item.description || '')}</p></div>
+            <div class="merchant-global-menu-card-action">
+              <strong>${formatMerchantCurrency(Number(item.suggestedPrice) || 0)}</strong>
+              <button class="merchant-button-primary" type="button" data-add-global-template="${escapeMerchantText(item.id)}">Add with store price</button>
+            </div>
+          </article>`).join('') : '<p class="merchant-record-empty">No approved global menu items match your search.</p>';
+    } catch (error) {
+        list.innerHTML = `<p class="merchant-record-empty">${escapeMerchantText(error.message || 'Global menu items could not be loaded.')}</p>`;
+    }
+}
+
 function openMerchantMenu() {
     setMerchantNavView('menu');
     merchantMenuScreen.classList.add('active');
@@ -9757,6 +9783,44 @@ function openMerchantNewItem() {
 }
 
 if(merchantAddMenuBtn) merchantAddMenuBtn.addEventListener('click', openMerchantNewItem);
+const merchantBrowseGlobalMenuBtn = document.getElementById('merchantBrowseGlobalMenuBtn');
+const merchantAddCustomMenuBtn = document.getElementById('merchantAddCustomMenuBtn');
+const merchantGlobalMenuBrowser = document.getElementById('merchantGlobalMenuBrowser');
+merchantBrowseGlobalMenuBtn?.addEventListener('click', () => {
+    if (!merchantGlobalMenuBrowser) return;
+    merchantGlobalMenuBrowser.hidden = !merchantGlobalMenuBrowser.hidden;
+    merchantBrowseGlobalMenuBtn.textContent = merchantGlobalMenuBrowser.hidden ? 'Browse global menu' : 'Hide global menu';
+    if (!merchantGlobalMenuBrowser.hidden) void renderMerchantGlobalMenuBrowser();
+});
+merchantAddCustomMenuBtn?.addEventListener('click', openMerchantNewItem);
+document.getElementById('merchantGlobalMenuSearch')?.addEventListener('input', event =>
+    void renderMerchantGlobalMenuBrowser(event.target.value)
+);
+document.getElementById('merchantGlobalMenuList')?.addEventListener('click', async event => {
+    const button = event.target.closest('[data-add-global-template]');
+    if (!button) return;
+    const template = merchantGlobalMenuTemplates.find(item => item.id === button.dataset.addGlobalTemplate);
+    if (!template) return;
+    const price = window.prompt(
+        `Enter your store price for ${template.name} (UGX):`,
+        String(template.suggestedPrice || '')
+    );
+    const numericPrice = Number(String(price || '').replace(/,/g, '').trim());
+    if (!Number.isSafeInteger(numericPrice) || numericPrice < 1) {
+        if (price !== null) showToast('Enter a valid whole UGX store price.');
+        return;
+    }
+    button.disabled = true;
+    try {
+        const api = await import('./modules/customer-auth.js');
+        await api.addMerchantMenuFromGlobalItem(template.id, numericPrice, template.addons || []);
+        await refreshMerchantMenuFromFirebase();
+        showToast(`${template.name} added with your store price.`);
+    } catch (error) {
+        button.disabled = false;
+        showToast(error.message || 'The menu item could not be added.');
+    }
+});
 document.getElementById('merchantMenuSearch').addEventListener('input', renderMerchantMenuItems);
 document.getElementById('editItemImage').addEventListener('input', event => updateMerchantImagePreview(event.target.value));
 bindProductPhotoUpload({
@@ -12248,10 +12312,11 @@ function getSectionActionForm(action, context = {}) {
             actionField('payoutAccountName', 'Registered payout name'),
             actionField('bankName', 'Bank name'),
             actionField('bankAccount', 'Bank account number'),
-            actionField('productName', 'First menu item name', { required: true }),
-            actionField('productCategory', 'First menu item category', { required: true }),
-            ugxActionField('productPrice', 'First menu item price (UGX)'),
-            actionField('bulkMenu', 'Bulk Text Import', { type: 'textarea', placeholder: 'Item name | Category | 15000 | Description', help: 'Secondary format: name | category | whole UGX price | description. Add-ons: name=price; name=price.' })
+            actionField('menuSetupLater', 'Menu setup', {
+                type: 'checkbox',
+                defaultValue: true,
+                help: 'The merchant will browse global menu items and set store prices after login.'
+            })
         ],
         adminActivateMerchant: [
             actionField('merchantId', 'Store / merchant ID', { required: true })
@@ -12664,27 +12729,7 @@ async function saveToolbarAction(action, values, container, recordKey, title, co
         [key, typeof value === 'string' ? value.trim() : value]
     ));
     if (action === 'adminStore') {
-        const productPrice = Number(trimmed.productPrice);
         const products = [];
-        if (trimmed.bulkMenu) {
-            for (const [index, line] of String(trimmed.bulkMenu).split(/\r?\n/).map(value => value.trim()).filter(Boolean).entries()) {
-                const parts = line.split('|').map(value => value.trim());
-                const [name, category, rawPrice, ...descriptionParts] = parts;
-                const price = Number(rawPrice);
-                if (!name || !category || !Number.isSafeInteger(price) || price < 1) {
-                    throw new Error(`Bulk menu line ${index + 1} must be: name | category | whole UGX price | description.`);
-                }
-                products.push({ name, category, price, description: descriptionParts.join(' | ') });
-            }
-        }
-        if (!products.length) {
-            products.push({
-                name: trimmed.productName,
-                category: trimmed.productCategory,
-                price: productPrice,
-                description: ''
-            });
-        }
         let profilePhotoDataUrl = '';
         let coverPhotoDataUrl = '';
         if (values.profilePhoto instanceof Blob && values.profilePhoto.size) {
@@ -13186,10 +13231,11 @@ function openSectionAction(action, title, container, recordKey, description = ''
             : field
     );
     if (action === 'adminStore') {
-        fields = fields.map((field, index) => ({
-            ...field,
-            step: index < 11 ? 1 : index < 18 ? 2 : 3
-        }));
+        const identityCount = 10;
+        fields = fields.map((field, index) => {
+            const step = index < identityCount ? 1 : index < identityCount + 7 ? 2 : 3;
+            return { ...field, step };
+        });
     }
     if (!fields.length) {
         if (action === 'adminDeliveryRefresh') {

@@ -1227,8 +1227,8 @@ export const saveMerchantCatalog = onCall({ region, maxInstances: 5 }, async req
     if (!locationIds.every(id => /^[A-Za-z0-9_-]{1,120}$/.test(id))) {
         throw new HttpsError('invalid-argument', 'Choose a complete Uganda region, district, town, and landmark.');
     }
-    if (!Array.isArray(products) || products.length < 1 || products.length > 100) {
-        throw new HttpsError('invalid-argument', 'Add between 1 and 100 menu or catalogue items.');
+    if (!Array.isArray(products) || products.length > 100) {
+        throw new HttpsError('invalid-argument', 'A maximum of 100 initial catalogue items is allowed.');
     }
 
     const normalizedProducts = products.map((product, index) => {

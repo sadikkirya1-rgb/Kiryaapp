@@ -3448,6 +3448,17 @@ body.merchant-nav-open .merchant-nav-backdrop { opacity: 1; pointer-events: auto
 .form-modal-step.active { color: #087a67; }
 .form-modal-step.active span { border-color: #087a67; background: #087a67; color: #fff; }
 .form-modal-step.complete span { border-color: #87cbb4; background: #dff3ea; color: #087a67; }
+.merchant-menu-catalog-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 14px; }
+.merchant-global-menu-browser { display: grid; gap: 10px; margin-bottom: 14px; }
+.merchant-global-menu-browser[hidden] { display: none; }
+.merchant-global-menu-card { display: grid; grid-template-columns: 58px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 10px; border: 1px solid #dfe8e3; border-radius: 12px; background: #fff; }
+.merchant-global-menu-card img { width: 58px; height: 58px; border-radius: 10px; object-fit: cover; }
+.merchant-global-menu-emoji { display: grid; width: 58px; height: 58px; place-items: center; border-radius: 10px; background: #edf8f3; font-size: 1.7rem; }
+.merchant-global-menu-card > div { min-width: 0; }
+.merchant-global-menu-card strong { display: block; }
+.merchant-global-menu-card small { color: #687570; }
+.merchant-global-menu-card p { margin: 3px 0 0; color: #687570; font-size: .76rem; }
+.merchant-global-menu-card-action { display: grid; justify-items: end; gap: 7px; }
 @media (min-width: 641px) {
   .form-modal-store {
     width: min(1440px, calc(100vw - 32px));
@@ -3479,6 +3490,9 @@ body.merchant-nav-open .merchant-nav-backdrop { opacity: 1; pointer-events: auto
 #adminSoundAlerts,
 #merchantSoundAlerts { min-height: 44px; }
 @media (max-width: 640px) {
+  .merchant-global-menu-card { grid-template-columns: 48px minmax(0, 1fr); }
+  .merchant-global-menu-card img, .merchant-global-menu-emoji { width: 48px; height: 48px; }
+  .merchant-global-menu-card-action { grid-column: 1 / -1; width: 100%; justify-items: stretch; }
   .merchant-profile-operation-grid { grid-template-columns: 1fr; }
   .merchant-weekly-hours-row { grid-template-columns: 1fr 1fr; }
   .merchant-weekly-hours-row span { grid-column: 1 / -1; }
