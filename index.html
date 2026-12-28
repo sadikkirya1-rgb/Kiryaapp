@@ -1381,6 +1381,15 @@
                 <tbody id="adminUserTableBody" aria-live="polite"></tbody>
               </table>
             </div>
+            <div class="section-header admin-vendor-table-heading">
+              <h3>Cloud customer directory</h3>
+            </div>
+            <div class="table-wrap admin-vendor-table-wrap">
+              <table class="admin-table admin-vendor-table">
+                <thead><tr><th>Customer</th><th>Phone</th><th>Email</th><th>Saved address</th><th>Wallet credit record</th></tr></thead>
+                <tbody id="adminCloudCustomerRows" aria-live="polite"><tr><td colspan="5" class="empty-state">Use Refresh customers to load Firebase records.</td></tr></tbody>
+              </table>
+            </div>
           </div>
         </div>
 
@@ -1421,6 +1430,15 @@
               <table class="admin-table admin-vendor-table">
                 <thead><tr><th>Rider</th><th>Contact</th><th>Vehicle</th><th>Service area</th><th>Verification / account</th><th>Actions</th></tr></thead>
                 <tbody id="adminRiderTableBody" aria-live="polite"></tbody>
+              </table>
+            </div>
+            <div class="section-header admin-vendor-table-heading">
+              <h3>Cloud rider accounts &amp; KYC</h3>
+            </div>
+            <div class="table-wrap admin-vendor-table-wrap">
+              <table class="admin-table admin-vendor-table">
+                <thead><tr><th>Rider account</th><th>Contact</th><th>Vehicle / plate</th><th>Area / COD float</th><th>KYC / verification</th><th>Dispatch</th></tr></thead>
+                <tbody id="adminCloudRiderRows" aria-live="polite"><tr><td colspan="6" class="empty-state">Use Refresh rider accounts to load Firebase records.</td></tr></tbody>
               </table>
             </div>
           </div>
@@ -1657,7 +1675,7 @@
             <div class="table-wrap admin-vendor-table-wrap">
               <table class="admin-table admin-vendor-table">
                 <thead><tr><th>Code / title</th><th>Type</th><th>Discount</th><th>Message</th><th>Expiry</th></tr></thead>
-                <tbody id="adminPromotionTableBody" aria-live="polite"><tr><td colspan="5" class="empty-state">Campaign drafts saved from this browser will appear here.</td></tr></tbody>
+                <tbody id="adminPromotionTableBody" aria-live="polite"><tr><td colspan="5" class="empty-state">Use Refresh campaigns to load Firebase records.</td></tr></tbody>
               </table>
             </div>
           </div>
@@ -1871,6 +1889,10 @@
       <div id="merchantPickupMap" class="merchant-pickup-map" role="region" aria-label="Select the merchant pickup location on a map"></div>
       <small id="merchantPickupAddressStatus" role="status"></small>
     </section>
+    <section class="merchant-record-panel" aria-labelledby="merchantSpecialHoursHeading">
+      <div class="merchant-section-heading"><h2 id="merchantSpecialHoursHeading">Special and holiday hours</h2></div>
+      <div class="merchant-record-table-wrap"><table class="merchant-record-table"><thead><tr><th>Date</th><th>Hours</th><th>Note</th></tr></thead><tbody id="merchantSpecialHoursRows"><tr><td colspan="3">Use Refresh special hours to load cloud records.</td></tr></tbody></table></div>
+    </section>
   </div>
 </div>
 
@@ -2077,7 +2099,8 @@
     </section>
     <section class="merchant-record-panel">
       <div class="merchant-section-heading"><h2>Store offers</h2></div>
-      <p class="merchant-portal-empty">Offer creation is unavailable until promotion rules and payment handling are configured.</p>
+      <p class="merchant-vendor-prototype-note">Offers are stored in Firebase. They do not change customer checkout prices until discount redemption rules are enabled.</p>
+      <div class="merchant-record-table-wrap"><table class="merchant-record-table"><thead><tr><th>Offer</th><th>Discount</th><th>Minimum spend</th><th>Status</th></tr></thead><tbody id="merchantStoreOfferRows"><tr><td colspan="4">Use Refresh offers to load cloud records.</td></tr></tbody></table></div>
     </section>
   </div>
 </div>

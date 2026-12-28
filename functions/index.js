@@ -83,6 +83,32 @@ function normalizeDeliveryLocationNodeSnapshot(snapshot) {
     };
 }
 
+function getKampalaDateTime(date = new Date()) {
+    const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Africa/Kampala',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        hourCycle: 'h23'
+    }).formatToParts(date).map(part => [part.type, part.value]));
+    return {
+        date: `${parts.year}-${parts.month}-${parts.day}`,
+        time: `${parts.hour}:${parts.minute}`
+    };
+}
+
+function isMerchantOpenNow(orderingOpen, specialHours) {
+    if (orderingOpen !== true) return false;
+    if (!specialHours) return true;
+    if (specialHours.closed === true) return false;
+    const { time } = getKampalaDateTime();
+    return typeof specialHours.open === 'string' &&
+        typeof specialHours.close === 'string' &&
+        specialHours.open <= time && time < specialHours.close;
+}
+
 async function ensureDeliveryLocationDirectorySeeded(db) {
     const nodesRef = db.collection(deliveryLocationCollection);
     const seedRef = db.collection('configuration').doc('deliveryLocationDirectory');
@@ -664,6 +690,94 @@ export const getCustomerProfile = onCall({ region, maxInstances: 5 }, async requ
     };
 });
 
+export const saveAdminCustomerRecord = onCall({ region, maxInstances: 5 }, async request => {
+    const administrator = await requireStaffAccount(request, 'admin');
+    const data = request.data || {};
+    const requestId = data.requestId;
+    const name = typeof data.name === 'string' ? data.name.trim() : '';
+    const phone = typeof data.phone === 'string' ? data.phone.trim() : '';
+    const email = typeof data.email === 'string' ? data.email.trim().toLowerCase() : '';
+    const address = typeof data.address === 'string' ? data.address.trim() : '';
+    const walletCredit = data.walletCredit === undefined || data.walletCredit === '' ? 0 : Number(data.walletCredit);
+    const phoneE164 = normalizePhoneNumber(phone);
+    if (typeof requestId !== 'string' ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId) ||
+        !name || name.length > 100 || !phoneE164 ||
+        (email && (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254)) ||
+        !address || address.length > 300 ||
+        !Number.isSafeInteger(walletCredit) || walletCredit < 0 || walletCredit > 100000000) {
+        throw new HttpsError('invalid-argument', 'Enter a valid customer name, Uganda phone, optional email, address, and whole UGX credit.');
+    }
+    const db = getFirestore();
+    const phoneHash = createHash('sha256').update(phoneE164).digest('hex');
+    const customerRef = db.collection('adminCustomerDirectory').doc(phoneHash);
+    const creditRef = db.collection('customerWalletLedger').doc(`${phoneHash}_${requestId}`);
+    const payloadHash = createHash('sha256').update(JSON.stringify({
+        name, phoneE164, email, address, walletCredit
+    })).digest('hex');
+    const result = await db.runTransaction(async transaction => {
+        const [customerSnapshot, creditSnapshot] = await Promise.all([
+            transaction.get(customerRef),
+            transaction.get(creditRef)
+        ]);
+        if (customerSnapshot.exists) {
+            const current = customerSnapshot.data();
+            if (current.createdByRequestHash === payloadHash) {
+                return { id: customerRef.id, repeated: true };
+            }
+            throw new HttpsError('already-exists', 'A customer with this phone number is already registered.');
+        }
+        transaction.create(customerRef, {
+            name,
+            phone: phoneE164,
+            email,
+            address,
+            walletCreditRecorded: walletCredit,
+            walletCreditSpendable: false,
+            walletCreditNote: walletCredit ? 'Wallet checkout is not enabled; credit is recorded but not spendable.' : '',
+            status: 'active',
+            createdByUid: request.auth.uid,
+            createdByName: administrator.displayName || '',
+            createdByRequestHash: payloadHash,
+            createdAt: FieldValue.serverTimestamp(),
+            updatedAt: FieldValue.serverTimestamp()
+        });
+        if (walletCredit > 0 && !creditSnapshot.exists) {
+            transaction.create(creditRef, {
+                customerId: customerRef.id,
+                phone: phoneE164,
+                amount: walletCredit,
+                currency: 'UGX',
+                type: 'admin_initial_credit',
+                status: 'recorded_not_spendable',
+                createdByUid: request.auth.uid,
+                createdAt: FieldValue.serverTimestamp()
+            });
+        }
+        return { id: customerRef.id, repeated: false };
+    });
+    return result;
+});
+
+export const listAdminCustomerRecords = onCall({ region, maxInstances: 5 }, async request => {
+    await requireStaffAccount(request, 'admin');
+    const snapshot = await getFirestore().collection('adminCustomerDirectory')
+        .orderBy('createdAt', 'desc')
+        .limit(500)
+        .get();
+    return {
+        customers: snapshot.docs.map(document => {
+            const { createdByRequestHash, ...customer } = document.data();
+            return {
+                id: document.id,
+                ...customer,
+                createdAt: timestampToIso(customer.createdAt),
+                updatedAt: timestampToIso(customer.updatedAt)
+            };
+        })
+    };
+});
+
 export const createStaffAccount = onCall({ region, maxInstances: 5 }, async request => {
     await requireStaffAccount(request, 'admin');
 
@@ -676,6 +790,10 @@ export const createStaffAccount = onCall({ region, maxInstances: 5 }, async requ
     const phoneNumber = typeof data.phoneNumber === 'string' ? data.phoneNumber.trim() : '';
     const staffRole = data.role;
     const merchantId = typeof data.merchantId === 'string' ? data.merchantId.trim() : '';
+    const vehicle = typeof data.vehicle === 'string' ? data.vehicle.trim() : '';
+    const numberPlate = typeof data.numberPlate === 'string' ? data.numberPlate.trim() : '';
+    const serviceArea = typeof data.serviceArea === 'string' ? data.serviceArea.trim() : '';
+    const cashFloatLimit = data.cashFloatLimit === undefined ? 0 : Number(data.cashFloatLimit);
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) {
         throw new HttpsError('invalid-argument', 'Enter a valid staff email address.');
     }
@@ -692,6 +810,13 @@ export const createStaffAccount = onCall({ region, maxInstances: 5 }, async requ
     if (phoneNumber && (!/^[+0-9()\s-]{8,24}$/.test(phoneNumber) ||
         phoneNumber.replace(/\D/g, '').length < 8)) {
         throw new HttpsError('invalid-argument', 'Enter a valid staff contact number.');
+    }
+    if (staffRole === 'rider' &&
+        ((vehicle && !['Motorcycle', 'Car', 'Bicycle'].includes(vehicle)) ||
+            numberPlate.length > 30 || serviceArea.length > 160 ||
+            !Number.isSafeInteger(cashFloatLimit) || cashFloatLimit < 0 || cashFloatLimit > 100000000 ||
+            (data.riderOnboarding === true && (!vehicle || !serviceArea || !phoneNumber)))) {
+        throw new HttpsError('invalid-argument', 'Rider onboarding requires a valid vehicle, phone, service area, and whole UGX cash-float limit.');
     }
 
     const auth = getAuth();
@@ -722,6 +847,7 @@ export const createStaffAccount = onCall({ region, maxInstances: 5 }, async requ
         const db = getFirestore();
         await db.runTransaction(async transaction => {
             let merchantPrivateRef;
+            let riderProfileSnapshot;
             if (staffRole === 'merchant') {
                 const merchantRef = db.collection('merchants').doc(merchantId);
                 merchantPrivateRef = db.collection('merchantPrivate').doc(merchantId);
@@ -739,6 +865,9 @@ export const createStaffAccount = onCall({ region, maxInstances: 5 }, async requ
                     throw new HttpsError('already-exists', 'That business already has a merchant account owner.');
                 }
             }
+            if (staffRole === 'rider') {
+                riderProfileSnapshot = await transaction.get(db.collection('riderProfiles').doc(user.uid));
+            }
 
             transaction.set(db.collection('staffDirectory').doc(user.uid), {
                 uid: user.uid,
@@ -746,6 +875,8 @@ export const createStaffAccount = onCall({ region, maxInstances: 5 }, async requ
                 displayName,
                 ...(phoneNumber ? { phoneNumber } : {}),
                 ...(merchantId ? { merchantId } : {}),
+                ...(staffRole === 'rider' && vehicle ? { vehicle } : {}),
+                ...(staffRole === 'rider' && serviceArea ? { serviceArea } : {}),
                 role: staffRole,
                 status: 'active',
                 updatedAt: FieldValue.serverTimestamp(),
@@ -755,6 +886,12 @@ export const createStaffAccount = onCall({ region, maxInstances: 5 }, async requ
                 transaction.set(db.collection('riderProfiles').doc(user.uid), {
                     uid: user.uid,
                     availability: 'offline',
+                    ...(vehicle ? { vehicle } : {}),
+                    ...(numberPlate ? { numberPlate } : {}),
+                    ...(serviceArea ? { serviceArea } : {}),
+                    cashFloatLimit,
+                    verificationStatus: riderProfileSnapshot?.data()?.verificationStatus || 'pending',
+                    dispatchEligible: riderProfileSnapshot?.data()?.dispatchEligible === true,
                     updatedAt: FieldValue.serverTimestamp(),
                     ...(!originalClaims.role ? { createdAt: FieldValue.serverTimestamp() } : {})
                 }, { merge: true });
@@ -842,6 +979,7 @@ export const bootstrapFirstAdmin = onCall({ region, maxInstances: 2 }, async req
 
 export const listCustomerCatalog = onCall({ region, maxInstances: 5 }, async () => {
     const db = getFirestore();
+    const currentKampalaTime = getKampalaDateTime();
     const merchantsSnapshot = await db.collection('merchants')
         .where('status', '==', 'active')
         .where('orderingEnabled', '==', true)
@@ -853,10 +991,12 @@ export const listCustomerCatalog = onCall({ region, maxInstances: 5 }, async () 
         .filter(document => isCustomerCatalogMerchant(document.data()))
         .map(async document => {
             const merchant = document.data();
-            const [privateSnapshot, productsSnapshot] = await Promise.all([
+            const [privateSnapshot, productsSnapshot, specialHoursSnapshot] = await Promise.all([
                 db.collection('merchantPrivate').doc(document.id).get(),
-                document.ref.collection('menuItems').where('active', '==', true).limit(100).get()
+                document.ref.collection('menuItems').where('active', '==', true).limit(100).get(),
+                document.ref.collection('specialHours').doc(currentKampalaTime.date).get()
             ]);
+            const effectiveOpen = isMerchantOpenNow(true, specialHoursSnapshot.data());
             return {
                 id: document.id,
                 name: String(merchant.name || ''),
@@ -876,7 +1016,8 @@ export const listCustomerCatalog = onCall({ region, maxInstances: 5 }, async () 
                     merchant.orderingEnabled === true &&
                     merchant.orderingOpen === true &&
                     merchant.sampleData !== true &&
-                    Boolean(privateSnapshot.data()?.ownerUid),
+                    Boolean(privateSnapshot.data()?.ownerUid) &&
+                    effectiveOpen,
                 deliveryFee: Number.isSafeInteger(merchant.deliveryFee) ? merchant.deliveryFee : null,
                 minimumOrder: Number.isSafeInteger(merchant.minimumOrder) ? merchant.minimumOrder : null,
                 products: productsSnapshot.docs
@@ -1496,9 +1637,9 @@ export const setMerchantOrderingAvailability = onCall({ region, maxInstances: 5 
     return { merchantId: staff.merchantId, isOpen };
 });
 
-function validateOrderMerchant(merchant, merchantPrivate) {
+function validateOrderMerchant(merchant, merchantPrivate, specialHours) {
     if (merchant.status !== 'active' || merchant.orderingEnabled !== true ||
-        merchant.orderingOpen !== true || merchant.sampleData === true ||
+        !isMerchantOpenNow(merchant.orderingOpen, specialHours) || merchant.sampleData === true ||
         typeof merchantPrivate.ownerUid !== 'string' || !merchantPrivate.ownerUid) {
         throw new HttpsError('failed-precondition', 'This restaurant is not accepting orders.');
     }
@@ -1565,15 +1706,17 @@ export const quoteCustomerOrder = onCall({ region, maxInstances: 10 }, async req
     const db = getFirestore();
     const merchantRef = db.collection('merchants').doc(merchantId);
     return db.runTransaction(async transaction => {
-        const [merchantSnapshot, merchantPrivateSnapshot] = await Promise.all([
+        const currentKampalaTime = getKampalaDateTime();
+        const [merchantSnapshot, merchantPrivateSnapshot, specialHoursSnapshot] = await Promise.all([
             transaction.get(merchantRef),
-            transaction.get(db.collection('merchantPrivate').doc(merchantId))
+            transaction.get(db.collection('merchantPrivate').doc(merchantId)),
+            transaction.get(merchantRef.collection('specialHours').doc(currentKampalaTime.date))
         ]);
         if (!merchantSnapshot.exists || !merchantPrivateSnapshot.exists) {
             throw new HttpsError('not-found', 'This restaurant is not available.');
         }
         const merchant = merchantSnapshot.data();
-        validateOrderMerchant(merchant, merchantPrivateSnapshot.data());
+        validateOrderMerchant(merchant, merchantPrivateSnapshot.data(), specialHoursSnapshot.data());
         return priceOrderInTransaction(transaction, merchantRef, merchant, normalizedItems, tipAmount);
     });
 });
@@ -1671,16 +1814,18 @@ export const createCashOnDeliveryOrder = onCall({ region, maxInstances: 10 }, as
             };
         }
 
-        const [merchantSnapshot, merchantPrivateSnapshot] = await Promise.all([
+        const currentKampalaTime = getKampalaDateTime();
+        const [merchantSnapshot, merchantPrivateSnapshot, specialHoursSnapshot] = await Promise.all([
             transaction.get(merchantRef),
-            transaction.get(merchantPrivateRef)
+            transaction.get(merchantPrivateRef),
+            transaction.get(merchantRef.collection('specialHours').doc(currentKampalaTime.date))
         ]);
         if (!merchantSnapshot.exists || !merchantPrivateSnapshot.exists) {
             throw new HttpsError('not-found', 'This restaurant is not available.');
         }
         const merchant = merchantSnapshot.data();
         const merchantPrivate = merchantPrivateSnapshot.data();
-        validateOrderMerchant(merchant, merchantPrivate);
+        validateOrderMerchant(merchant, merchantPrivate, specialHoursSnapshot.data());
         const quote = await priceOrderInTransaction(
             transaction, merchantRef, merchant, normalizedItems, tipAmount
         );
@@ -2322,6 +2467,21 @@ export const listAdminOperationalRiders = onCall({ region, maxInstances: 5 }, as
             name: staff.displayName || '',
             email: staff.email || '',
             phoneNumber: staff.phoneNumber || '',
+            vehicle: profile.vehicle || staff.vehicle || '',
+            numberPlate: profile.numberPlate || '',
+            serviceArea: profile.serviceArea || staff.serviceArea || '',
+            cashFloatLimit: Number.isSafeInteger(profile.cashFloatLimit) ? profile.cashFloatLimit : 0,
+            verificationStatus: profile.verificationStatus || 'pending',
+            dispatchEligible: profile.dispatchEligible === true,
+            kycDocuments: Object.fromEntries(Object.entries(profile.kycDocuments || {}).map(([type, document]) => [
+                type,
+                {
+                    storagePath: document.storagePath || '',
+                    expiry: document.expiry || '',
+                    status: document.status || 'pending',
+                    uploadedAt: timestampToIso(document.uploadedAt)
+                }
+            ])),
             status: staff.status || 'unknown',
             availability: online ? 'online' : 'offline',
             lastLocationAt: timestampToIso(profile.lastLocationAt),
@@ -2329,6 +2489,145 @@ export const listAdminOperationalRiders = onCall({ region, maxInstances: 5 }, as
         };
     }));
     return { riders };
+});
+
+export const recordRiderKycDocument = onCall({ region, maxInstances: 5 }, async request => {
+    await requireStaffAccount(request, 'rider');
+    const data = request.data || {};
+    const documentType = data.documentType;
+    const storagePath = typeof data.storagePath === 'string' ? data.storagePath : '';
+    const expiry = typeof data.expiry === 'string' ? data.expiry : '';
+    const userUid = request.auth.uid;
+    if (!['nin', 'permit', 'selfie'].includes(documentType) ||
+        !storagePath.startsWith(`rider-kyc/${userUid}/${documentType}-`) ||
+        !new RegExp(`^rider-kyc/${userUid}/${documentType}-[0-9]{10,}\\.(jpg|png|webp)$`).test(storagePath) ||
+        (documentType === 'permit' &&
+            (!/^\d{4}-\d{2}-\d{2}$/.test(expiry) || Date.parse(`${expiry}T23:59:59Z`) < Date.now())) ||
+        (expiry && !/^\d{4}-\d{2}-\d{2}$/.test(expiry))) {
+        throw new HttpsError('invalid-argument', 'Choose a supported KYC document and provide a valid future permit expiry when required.');
+    }
+    const file = getStorage().bucket().file(storagePath);
+    const [metadata] = await file.getMetadata();
+    if (!String(metadata.contentType || '').startsWith('image/') ||
+        Number(metadata.size) < 1 || Number(metadata.size) > 1000000) {
+        throw new HttpsError('failed-precondition', 'The uploaded KYC document is missing, unsupported, or too large.');
+    }
+    const profileRef = getFirestore().collection('riderProfiles').doc(userUid);
+    await profileRef.set({
+        kycDocuments: {
+            [documentType]: {
+                storagePath,
+                expiry,
+                status: 'pending',
+                uploadedAt: FieldValue.serverTimestamp()
+            }
+        },
+        verificationStatus: 'pending',
+        dispatchEligible: false,
+        updatedAt: FieldValue.serverTimestamp()
+    }, { merge: true });
+    return { documentType, status: 'pending' };
+});
+
+export const uploadAdminRiderKycDocument = onCall({ region, maxInstances: 5 }, async request => {
+    await requireStaffAccount(request, 'admin');
+    const data = request.data || {};
+    const riderUid = data.riderUid;
+    const documentType = data.documentType;
+    const expiry = typeof data.expiry === 'string' ? data.expiry : '';
+    const dataUrl = data.dataUrl;
+    if (typeof riderUid !== 'string' || riderUid.length < 1 || riderUid.length > 128 ||
+        !['nin', 'permit'].includes(documentType) ||
+        typeof dataUrl !== 'string' || dataUrl.length > 1400000 ||
+        !/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(dataUrl) ||
+        (documentType === 'permit' &&
+            (!/^\d{4}-\d{2}-\d{2}$/.test(expiry) || Date.parse(`${expiry}T23:59:59Z`) < Date.now()))) {
+        throw new HttpsError('invalid-argument', 'Choose a compressed NIN or permit photo and a valid future permit expiry.');
+    }
+    const riderSnapshot = await getFirestore().collection('staffDirectory').doc(riderUid).get();
+    if (!riderSnapshot.exists || riderSnapshot.data().role !== 'rider') {
+        throw new HttpsError('not-found', 'The rider account could not be found.');
+    }
+    const image = Buffer.from(dataUrl.slice('data:image/jpeg;base64,'.length), 'base64');
+    if (image.length < 1 || image.length > 1000000) {
+        throw new HttpsError('invalid-argument', 'The compressed KYC image must be no larger than 1 MB.');
+    }
+    const token = randomBytes(16).toString('hex');
+    const path = `rider-kyc/${riderUid}/${documentType}-${Date.now()}.jpg`;
+    await getStorage().bucket().file(path).save(image, {
+        resumable: false,
+        metadata: {
+            contentType: 'image/jpeg',
+            metadata: { firebaseStorageDownloadTokens: token, documentType, expiry }
+        }
+    });
+    await getFirestore().collection('riderProfiles').doc(riderUid).set({
+        kycDocuments: {
+            [documentType]: {
+                storagePath: path,
+                expiry,
+                status: 'pending',
+                uploadedAt: FieldValue.serverTimestamp()
+            }
+        },
+        verificationStatus: 'pending',
+        dispatchEligible: false,
+        updatedAt: FieldValue.serverTimestamp()
+    }, { merge: true });
+    return { documentType, storagePath: path, status: 'pending' };
+});
+
+export const reviewOperationalRider = onCall({ region, maxInstances: 10 }, async request => {
+    const administrator = await requireStaffAccount(request, 'admin');
+    const riderUid = request.data?.riderUid;
+    const decision = request.data?.decision;
+    if (typeof riderUid !== 'string' || riderUid.length < 1 || riderUid.length > 128 ||
+        !['verify', 'reject'].includes(decision)) {
+        throw new HttpsError('invalid-argument', 'Choose a rider and a valid verification decision.');
+    }
+    const db = getFirestore();
+    const staffRef = db.collection('staffDirectory').doc(riderUid);
+    const profileRef = db.collection('riderProfiles').doc(riderUid);
+    const outcome = await db.runTransaction(async transaction => {
+        const [staffSnapshot, profileSnapshot] = await Promise.all([
+            transaction.get(staffRef),
+            transaction.get(profileRef)
+        ]);
+        if (!staffSnapshot.exists || staffSnapshot.data().role !== 'rider' ||
+            !profileSnapshot.exists) {
+            throw new HttpsError('not-found', 'The rider account could not be found.');
+        }
+        const profile = profileSnapshot.data();
+        if (decision === 'verify') {
+            const documents = profile.kycDocuments || {};
+            const permitExpiry = documents.permit?.expiry || '';
+            const permitIsCurrent = /^\d{4}-\d{2}-\d{2}$/.test(permitExpiry) &&
+                Date.parse(`${permitExpiry}T23:59:59Z`) >= Date.now();
+            if (!documents.nin?.storagePath || !documents.permit?.storagePath || !permitIsCurrent) {
+                throw new HttpsError('failed-precondition', 'A National ID and a current Class A permit must be on file before verification.');
+            }
+        }
+        const verificationStatus = decision === 'verify' ? 'verified' : 'rejected';
+        transaction.update(profileRef, {
+            verificationStatus,
+            dispatchEligible: decision === 'verify',
+            verificationReviewedByUid: request.auth.uid,
+            verificationReviewedByName: administrator.displayName || '',
+            verificationReviewedAt: FieldValue.serverTimestamp(),
+            updatedAt: FieldValue.serverTimestamp()
+        });
+        return { verificationStatus, riderName: staffSnapshot.data().displayName || 'Rider' };
+    });
+    await sendOperationalNotification(
+        riderUid,
+        'rider-verification',
+        outcome.verificationStatus === 'verified' ? 'Rider account verified' : 'Rider verification update',
+        outcome.verificationStatus === 'verified'
+            ? 'Your required documents are verified and you can now receive deliveries.'
+            : 'Your rider documents need attention. Contact Admin for the review details.',
+        ''
+    );
+    return { riderUid, verificationStatus: outcome.verificationStatus };
 });
 
 export const setRiderAvailability = onCall({ region, maxInstances: 10 }, async request => {
@@ -2481,6 +2780,9 @@ export const dispatchOrderToRider = onCall({ region, maxInstances: 10 }, async r
             throw new HttpsError('failed-precondition', 'Only ready orders without a live rider offer can be dispatched.');
         }
         const riderProfile = riderProfileSnapshot.data();
+        if (riderProfile.dispatchEligible === false) {
+            throw new HttpsError('failed-precondition', 'This rider is not approved for dispatch. Complete the required rider verification first.');
+        }
         const lastLocationAt = riderProfile.lastLocationAt?.toDate?.().getTime() || 0;
         const riderIsOnline = riderProfile.availability === 'online' && now - lastLocationAt <= 120000;
         if (!riderIsOnline && !allowOffline) {
@@ -2789,6 +3091,207 @@ export const reportRiderIncident = onCall({ region, maxInstances: 10 }, async re
         )
     ));
     return { incidentId: incidentRef.id, status: 'open' };
+});
+
+export const saveAdminPromotion = onCall({ region, maxInstances: 10 }, async request => {
+    const administrator = await requireStaffAccount(request, 'admin');
+    const data = request.data || {};
+    const requestId = data.requestId;
+    const type = data.type;
+    const name = typeof data.name === 'string' ? data.name.trim() : '';
+    const message = typeof data.message === 'string' ? data.message.trim() : '';
+    const imageUrl = typeof data.imageUrl === 'string' ? data.imageUrl.trim() : '';
+    const link = typeof data.link === 'string' ? data.link.trim() : '';
+    const expiry = typeof data.expiry === 'string' ? data.expiry : '';
+    const discount = data.discount === undefined || data.discount === '' ? 0 : Number(data.discount);
+    if (typeof requestId !== 'string' ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId) ||
+        !['discount', 'banner', 'push'].includes(type) ||
+        !name || name.length > 120 || message.length > 1000 ||
+        (type === 'discount' && (!Number.isInteger(discount) || discount < 1 || discount > 100)) ||
+        (type === 'banner' && (!imageUrl || imageUrl.length > 2000 || !/^https:\/\//i.test(imageUrl))) ||
+        (link && (link.length > 2000 || !/^https:\/\//i.test(link))) ||
+        (expiry && (!/^\d{4}-\d{2}-\d{2}$/.test(expiry) || Number.isNaN(Date.parse(`${expiry}T00:00:00Z`)))) ||
+        (type === 'push' && !message)) {
+        throw new HttpsError('invalid-argument', 'Enter valid campaign details, including an HTTPS image for banners and a 1–100% discount for promo codes.');
+    }
+    const db = getFirestore();
+    const promotionRef = db.collection('adminPromotions').doc(`${request.auth.uid}_${requestId}`);
+    const payload = { type, name, message, imageUrl, link, expiry, discount: type === 'discount' ? discount : 0 };
+    const payloadHash = createHash('sha256').update(JSON.stringify(payload)).digest('hex');
+    const result = await db.runTransaction(async transaction => {
+        const existing = await transaction.get(promotionRef);
+        if (existing.exists) {
+            if (existing.data().payloadHash !== payloadHash) {
+                throw new HttpsError('already-exists', 'This campaign request ID was already used.');
+            }
+            return { id: promotionRef.id, repeated: true, notificationStatus: existing.data().notificationStatus || 'not-applicable' };
+        }
+        transaction.create(promotionRef, {
+            ...payload,
+            status: type === 'push' ? 'sending' : 'recorded',
+            notificationStatus: type === 'push' ? 'pending' : 'not-applicable',
+            createdByUid: request.auth.uid,
+            createdByName: administrator.displayName || '',
+            createdAt: FieldValue.serverTimestamp(),
+            updatedAt: FieldValue.serverTimestamp(),
+            payloadHash
+        });
+        return { id: promotionRef.id, repeated: false, notificationStatus: type === 'push' ? 'pending' : 'not-applicable' };
+    });
+    if (type === 'push' && !result.repeated) {
+        try {
+            await getMessaging().send({
+                topic: marketingTopic,
+                notification: { title: name, body: message },
+                data: { url: link || '/#home', campaignId: result.id }
+            });
+            await promotionRef.update({
+                status: 'sent',
+                notificationStatus: 'sent',
+                sentAt: FieldValue.serverTimestamp(),
+                updatedAt: FieldValue.serverTimestamp()
+            });
+            result.notificationStatus = 'sent';
+        } catch (error) {
+            logger.error('Unable to send the marketing push campaign.', { campaignId: result.id, error });
+            await promotionRef.update({
+                status: 'send_failed',
+                notificationStatus: 'failed',
+                notificationError: String(error.message || 'Push delivery failed').slice(0, 300),
+                updatedAt: FieldValue.serverTimestamp()
+            });
+            result.notificationStatus = 'failed';
+        }
+    }
+    return result;
+});
+
+export const listAdminPromotions = onCall({ region, maxInstances: 5 }, async request => {
+    await requireStaffAccount(request, 'admin');
+    const snapshot = await getFirestore().collection('adminPromotions')
+        .orderBy('createdAt', 'desc')
+        .limit(200)
+        .get();
+    return {
+        promotions: snapshot.docs.map(document => {
+            const { payloadHash, ...record } = document.data();
+            return {
+                id: document.id,
+                ...record,
+                createdAt: timestampToIso(record.createdAt),
+                updatedAt: timestampToIso(record.updatedAt),
+                sentAt: timestampToIso(record.sentAt)
+            };
+        })
+    };
+});
+
+export const saveMerchantSpecialHours = onCall({ region, maxInstances: 10 }, async request => {
+    const staff = await requireStaffAccount(request, 'merchant');
+    const data = request.data || {};
+    const date = data.date;
+    const open = typeof data.open === 'string' ? data.open : '';
+    const close = typeof data.close === 'string' ? data.close : '';
+    const note = typeof data.note === 'string' ? data.note.trim() : '';
+    const closed = data.closed === true;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date || '') ||
+        Number.isNaN(Date.parse(`${date}T00:00:00Z`)) ||
+        (!closed && (!/^([01]\d|2[0-3]):[0-5]\d$/.test(open) ||
+            !/^([01]\d|2[0-3]):[0-5]\d$/.test(close) || open >= close)) ||
+        (closed && (open || close)) || note.length > 300) {
+        throw new HttpsError('invalid-argument', 'Choose a valid date and either closed for the holiday or an opening and closing time.');
+    }
+    if (typeof staff.merchantId !== 'string' || !staff.merchantId) {
+        throw new HttpsError('failed-precondition', 'This merchant account is not linked to a business.');
+    }
+    const reference = getFirestore().collection('merchants').doc(staff.merchantId)
+        .collection('specialHours').doc(date);
+    await reference.set({
+        date, open: closed ? '' : open, close: closed ? '' : close, closed, note,
+        updatedByUid: request.auth.uid,
+        updatedAt: FieldValue.serverTimestamp()
+    }, { merge: true });
+    return { id: date, date, open: closed ? '' : open, close: closed ? '' : close, closed, note };
+});
+
+export const listMerchantSpecialHours = onCall({ region, maxInstances: 5 }, async request => {
+    const staff = await requireStaffAccount(request, 'merchant');
+    if (typeof staff.merchantId !== 'string' || !staff.merchantId) {
+        throw new HttpsError('failed-precondition', 'This merchant account is not linked to a business.');
+    }
+    const snapshot = await getFirestore().collection('merchants').doc(staff.merchantId)
+        .collection('specialHours').orderBy('date', 'asc').limit(100).get();
+    return {
+        hours: snapshot.docs.map(document => ({
+            id: document.id,
+            ...document.data(),
+            updatedAt: timestampToIso(document.data().updatedAt)
+        }))
+    };
+});
+
+export const saveMerchantOffer = onCall({ region, maxInstances: 10 }, async request => {
+    const staff = await requireStaffAccount(request, 'merchant');
+    const data = request.data || {};
+    const requestId = data.requestId;
+    const name = typeof data.name === 'string' ? data.name.trim() : '';
+    const details = typeof data.details === 'string' ? data.details.trim() : '';
+    const discount = Number(data.discount);
+    const minimumSpend = data.minimumSpend === undefined || data.minimumSpend === '' ? 0 : Number(data.minimumSpend);
+    if (typeof requestId !== 'string' ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId) ||
+        !name || name.length > 120 || !Number.isInteger(discount) || discount < 1 || discount > 100 ||
+        !Number.isSafeInteger(minimumSpend) || minimumSpend < 0 || minimumSpend > 100000000 ||
+        details.length < 3 || details.length > 1000) {
+        throw new HttpsError('invalid-argument', 'Enter a title, whole-number discount, valid minimum spend, and offer details.');
+    }
+    if (typeof staff.merchantId !== 'string' || !staff.merchantId) {
+        throw new HttpsError('failed-precondition', 'This merchant account is not linked to a business.');
+    }
+    const offerRef = getFirestore().collection('merchants').doc(staff.merchantId)
+        .collection('storeOffers').doc(requestId);
+    const payloadHash = createHash('sha256').update(JSON.stringify({ name, details, discount, minimumSpend })).digest('hex');
+    const record = {
+        name, details, discount, minimumSpend, status: 'recorded',
+        merchantId: staff.merchantId,
+        createdByUid: request.auth.uid,
+        createdAt: FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp(),
+        payloadHash
+    };
+    const result = await getFirestore().runTransaction(async transaction => {
+        const existing = await transaction.get(offerRef);
+        if (existing.exists) {
+            if (existing.data().payloadHash !== payloadHash) {
+                throw new HttpsError('already-exists', 'This offer request ID was already used.');
+            }
+            return { id: requestId, repeated: true };
+        }
+        transaction.create(offerRef, record);
+        return { id: requestId, repeated: false };
+    });
+    return result;
+});
+
+export const listMerchantOffers = onCall({ region, maxInstances: 5 }, async request => {
+    const staff = await requireStaffAccount(request, 'merchant');
+    if (typeof staff.merchantId !== 'string' || !staff.merchantId) {
+        throw new HttpsError('failed-precondition', 'This merchant account is not linked to a business.');
+    }
+    const snapshot = await getFirestore().collection('merchants').doc(staff.merchantId)
+        .collection('storeOffers').orderBy('createdAt', 'desc').limit(100).get();
+    return {
+        offers: snapshot.docs.map(document => {
+            const { payloadHash, ...record } = document.data();
+            return {
+                id: document.id,
+                ...record,
+                createdAt: timestampToIso(record.createdAt),
+                updatedAt: timestampToIso(record.updatedAt)
+            };
+        })
+    };
 });
 
 export const createStaffPayoutRequest = onCall({ region, maxInstances: 10 }, async request => {

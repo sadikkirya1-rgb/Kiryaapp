@@ -184,6 +184,38 @@ export async function createStaffPayoutRequest(payoutRequest) {
     return callAppFunction('createStaffPayoutRequest', payoutRequest);
 }
 
+export async function saveAdminPromotion(promotion) {
+    return callAppFunction('saveAdminPromotion', promotion);
+}
+
+export async function listAdminPromotions() {
+    return callAppFunction('listAdminPromotions');
+}
+
+export async function saveMerchantSpecialHours(hours) {
+    return callAppFunction('saveMerchantSpecialHours', hours);
+}
+
+export async function listMerchantSpecialHours() {
+    return callAppFunction('listMerchantSpecialHours');
+}
+
+export async function saveMerchantOffer(offer) {
+    return callAppFunction('saveMerchantOffer', offer);
+}
+
+export async function listMerchantOffers() {
+    return callAppFunction('listMerchantOffers');
+}
+
+export async function saveAdminCustomerRecord(customer) {
+    return callAppFunction('saveAdminCustomerRecord', customer);
+}
+
+export async function listAdminCustomerRecords() {
+    return callAppFunction('listAdminCustomerRecords');
+}
+
 export async function listAdminStaffPayoutRequests() {
     return callAppFunction('listAdminStaffPayoutRequests');
 }
@@ -493,6 +525,18 @@ export async function listAdminOperationalRiders() {
     const result = await callAppFunction('listAdminOperationalRiders');
     if (!Array.isArray(result?.riders)) throw new Error('The active rider response is invalid.');
     return result.riders;
+}
+
+export async function reviewOperationalRider(riderUid, decision) {
+    return callAppFunction('reviewOperationalRider', { riderUid, decision });
+}
+
+export async function recordRiderKycDocument(document) {
+    return callAppFunction('recordRiderKycDocument', document);
+}
+
+export async function uploadAdminRiderKycDocument(document) {
+    return callAppFunction('uploadAdminRiderKycDocument', document);
 }
 
 export async function dispatchOrderToRider(orderId, riderUid, options = {}) {

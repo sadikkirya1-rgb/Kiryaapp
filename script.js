@@ -4625,6 +4625,10 @@ let adminVendorProducts = [];
 let adminOperationalOrders = [];
 let adminOperationalRiders = [];
 let currentAdminOrder = null;
+let adminCloudCustomers = [];
+let adminPromotionRecords = [];
+let merchantSpecialHours = [];
+let merchantStoreOffers = [];
 const adminVendorProductsStorageKey = 'kiryaAdminVendorProducts';
 let adminRiderRecordCount = 0;
 let adminPayoutRecordCount = 0;
@@ -11514,7 +11518,7 @@ function getSectionActionForm(action, context = {}) {
         adminRider: [
             actionField('name', 'Full name', { required: true, autocomplete: 'name' }),
             actionField('phone', 'Phone', { type: 'tel', required: true, autocomplete: 'tel' }),
-            actionField('email', 'Email', { type: 'email', autocomplete: 'email' }),
+            actionField('email', 'Rider sign-in email', { type: 'email', required: true, autocomplete: 'email' }),
             selectActionField('vehicle', 'Vehicle type', [
                 { value: 'Motorcycle', label: 'Boda-Boda' },
                 { value: 'Car', label: 'Car' },
@@ -11522,14 +11526,17 @@ function getSectionActionForm(action, context = {}) {
             ]),
             actionField('plate', 'Number plate'),
             actionField('area', 'Service area', { required: true }),
-            ugxActionField('cashFloatLimit', 'COD cash float limit (UGX)')
+            ugxActionField('cashFloatLimit', 'COD cash float limit (UGX)'),
+            actionField('ninPhoto', 'National ID photo (optional)', { type: 'file', accept: 'image/jpeg,image/png,image/webp' }),
+            actionField('permitPhoto', 'Class A riding permit photo (optional)', { type: 'file', accept: 'image/jpeg,image/png,image/webp' }),
+            actionField('permitExpiry', 'Permit expiry date', { type: 'date' })
         ],
         adminCustomer: [
             actionField('name', 'Customer name', { required: true, autocomplete: 'name' }),
             actionField('phone', 'Phone (+256)', { type: 'tel', required: true, autocomplete: 'tel' }),
             actionField('email', 'Email', { type: 'email', autocomplete: 'email' }),
             actionField('address', 'Saved landmark / address', { required: true }),
-            ugxActionField('walletCredit', 'Initial wallet credit (UGX)')
+            ugxActionField('walletCredit', 'Initial wallet credit record (UGX)', true)
         ],
         adminProduct: [
             selectActionField('merchantId', 'Store', adminVendors.map(vendor => ({
@@ -11557,7 +11564,8 @@ function getSectionActionForm(action, context = {}) {
             actionField('name', 'Promo code or title', { required: true }),
             selectActionField('type', 'Promotion type', [{ value: 'discount', label: 'Promo code' }, { value: 'banner', label: 'Home banner' }, { value: 'push', label: 'Push alert' }]),
             actionField('discount', 'Discount (%)', { type: 'number', min: 0, max: 100, step: 1 }),
-            actionField('link', 'Banner link / audience'),
+            actionField('imageUrl', 'Banner image URL (HTTPS)'),
+            actionField('link', 'HTTPS destination link'),
             actionField('message', 'Message', { type: 'textarea', required: true }),
             actionField('expiry', 'Expiry date', { type: 'date' })
         ],
@@ -11609,6 +11617,7 @@ function getSectionActionForm(action, context = {}) {
             actionField('date', 'Date', { type: 'date', required: true }),
             actionField('open', 'Opening time', { type: 'time' }),
             actionField('close', 'Closing time', { type: 'time' }),
+            actionField('closed', 'Closed for holiday / special closure', { type: 'checkbox' }),
             actionField('note', 'Reason / note')
         ],
         merchantOffer: [
@@ -11688,24 +11697,151 @@ function getSectionActionForm(action, context = {}) {
 function renderAdminPromotionRecords(activeType = 'discount') {
     const body = document.getElementById('adminPromotionTableBody');
     if (!body) return;
-    let records = [];
-    try {
-        records = JSON.parse(localStorage.getItem('kiryaSection:adminPromo') || '[]');
-        if (!Array.isArray(records)) throw new Error('Saved promotion records are invalid.');
-    } catch (error) {
-        console.error('Unable to load promotion drafts.', error);
-        showToast('Promotion drafts could not be loaded from this browser.');
-        return;
-    }
-    const selected = records.filter(record => record.type === activeType);
+    const selected = adminPromotionRecords.filter(record => record.type === activeType);
     body.innerHTML = selected.length ? selected.map(record => `
       <tr>
         <td>${escapeHtml(record.name || '—')}</td>
         <td>${escapeHtml(record.type || '—')}</td>
         <td>${Number(record.discount) ? `${escapeHtml(record.discount)}%` : '—'}</td>
-        <td>${escapeHtml(record.message || '')}</td>
+        <td>${escapeHtml(record.message || record.imageUrl || '')}<small class="admin-table-area">${escapeHtml(record.notificationStatus || record.status || '')}</small></td>
         <td>${escapeHtml(record.expiry || '—')}</td>
-      </tr>`).join('') : `<tr><td colspan="5" class="empty-state">No ${activeType === 'discount' ? 'promo codes' : activeType === 'banner' ? 'home banners' : 'push alerts'} are saved on this device yet.</td></tr>`;
+      </tr>`).join('') : `<tr><td colspan="5" class="empty-state">No ${activeType === 'discount' ? 'promo codes' : activeType === 'banner' ? 'home banners' : 'push alerts'} are saved yet.</td></tr>`;
+}
+
+async function refreshAdminPromotions() {
+    const body = document.getElementById('adminPromotionTableBody');
+    if (body) body.innerHTML = '<tr><td colspan="5" class="empty-state">Loading campaigns from Firebase…</td></tr>';
+    try {
+        const { listAdminPromotions } = await import('./modules/customer-auth.js');
+        const result = await listAdminPromotions();
+        adminPromotionRecords = Array.isArray(result.promotions) ? result.promotions : [];
+        renderAdminPromotionRecords(document.querySelector('[data-promotion-tab].active')?.dataset.promotionTab || 'discount');
+        return true;
+    } catch (error) {
+        console.error('Unable to load cloud marketing campaigns.', error);
+        if (body) body.innerHTML = `<tr><td colspan="5" class="empty-state">${escapeHtml(error.message || 'Campaigns could not be loaded.')}</td></tr>`;
+        return false;
+    }
+}
+
+function renderAdminCloudCustomers() {
+    const body = document.getElementById('adminCloudCustomerRows');
+    if (!body) return;
+    body.innerHTML = adminCloudCustomers.length ? adminCloudCustomers.map(customer => `
+      <tr>
+        <td><strong>${escapeHtml(customer.name)}</strong></td>
+        <td>${escapeHtml(customer.phone)}</td>
+        <td>${escapeHtml(customer.email || '—')}</td>
+        <td>${escapeHtml(customer.address)}</td>
+        <td>${formatMerchantCurrency(customer.walletCreditRecorded || 0)} <small class="admin-table-area">${customer.walletCreditSpendable ? 'Spendable' : 'Recorded, not spendable'}</small></td>
+      </tr>`).join('') : '<tr><td colspan="5" class="empty-state">No cloud customer records found.</td></tr>';
+}
+
+async function refreshAdminCloudCustomers() {
+    const body = document.getElementById('adminCloudCustomerRows');
+    if (body) body.innerHTML = '<tr><td colspan="5" class="empty-state">Loading customer records from Firebase…</td></tr>';
+    try {
+        const { listAdminCustomerRecords } = await import('./modules/customer-auth.js');
+        const result = await listAdminCustomerRecords();
+        adminCloudCustomers = Array.isArray(result.customers) ? result.customers : [];
+        renderAdminCloudCustomers();
+        return true;
+    } catch (error) {
+        console.error('Unable to load customer records from Firebase.', error);
+        if (body) body.innerHTML = `<tr><td colspan="5" class="empty-state">${escapeHtml(error.message || 'Cloud customers could not be loaded.')}</td></tr>`;
+        return false;
+    }
+}
+
+function renderAdminCloudRiders() {
+    const body = document.getElementById('adminCloudRiderRows');
+    if (!body) return;
+    body.innerHTML = adminOperationalRiders.length ? adminOperationalRiders.map(rider => {
+        const documents = rider.kycDocuments || {};
+        const hasRequiredDocuments = Boolean(documents.nin?.storagePath && documents.permit?.storagePath &&
+            documents.permit.expiry && Date.parse(`${documents.permit.expiry}T23:59:59Z`) >= Date.now());
+        const status = rider.verificationStatus || 'pending';
+        const docs = `NIN ${documents.nin?.storagePath ? 'uploaded' : 'missing'} · Permit ${documents.permit?.expiry ? `expires ${documents.permit.expiry}` : 'missing'}`;
+        return `<tr>
+          <td><strong>${escapeHtml(rider.name || '—')}</strong><small class="admin-table-area">${escapeHtml(rider.uid)}</small></td>
+          <td>${escapeHtml(rider.phoneNumber || '—')}<small class="admin-table-area">${escapeHtml(rider.email || '')}</small></td>
+          <td>${escapeHtml(rider.vehicle || '—')}<small class="admin-table-area">${escapeHtml(rider.numberPlate || 'No plate')}</small></td>
+          <td>${escapeHtml(rider.serviceArea || '—')}<small class="admin-table-area">COD float ${formatMerchantCurrency(rider.cashFloatLimit || 0)}</small></td>
+          <td>${escapeHtml(docs)}<small class="admin-table-area">${escapeHtml(status)}</small></td>
+          <td>${status === 'pending' ? `<button class="mini-btn" type="button" data-cloud-rider-review="verify" data-rider-uid="${escapeHtml(rider.uid)}" ${hasRequiredDocuments ? '' : 'disabled title="Upload a NIN and current Class A permit before verification"'}>Verify</button> <button class="mini-btn danger" type="button" data-cloud-rider-review="reject" data-rider-uid="${escapeHtml(rider.uid)}">Reject</button>` : escapeHtml(rider.dispatchEligible ? 'Eligible' : 'Not eligible')}</td>
+        </tr>`;
+    }).join('') : '<tr><td colspan="6" class="empty-state">No cloud rider accounts found.</td></tr>';
+}
+
+async function refreshAdminCloudRiders() {
+    const body = document.getElementById('adminCloudRiderRows');
+    if (body) body.innerHTML = '<tr><td colspan="6" class="empty-state">Loading rider accounts from Firebase…</td></tr>';
+    try {
+        const { listAdminOperationalRiders } = await import('./modules/customer-auth.js');
+        adminOperationalRiders = await listAdminOperationalRiders();
+        renderAdminCloudRiders();
+        return true;
+    } catch (error) {
+        console.error('Unable to load operational riders from Firebase.', error);
+        if (body) body.innerHTML = `<tr><td colspan="6" class="empty-state">${escapeHtml(error.message || 'Cloud rider accounts could not be loaded.')}</td></tr>`;
+        return false;
+    }
+}
+
+function bindAdminCloudRiderReviews() {
+    const body = document.getElementById('adminCloudRiderRows');
+    if (!body || body.dataset.bound === 'true') return;
+    body.dataset.bound = 'true';
+    body.addEventListener('click', event => {
+        const button = event.target.closest('[data-cloud-rider-review]');
+        if (!button || button.disabled) return;
+        const riderUid = button.dataset.riderUid;
+        const decision = button.dataset.cloudRiderReview;
+        void (async () => {
+            await (await import('./modules/customer-auth.js')).reviewOperationalRider(riderUid, decision);
+            await refreshAdminCloudRiders();
+            showToast(decision === 'verify' ? 'Rider verified and enabled for dispatch.' : 'Rider verification rejected.');
+        })().catch(error => {
+            console.error('Unable to review rider verification.', error);
+            showToast(error.message || 'Rider verification could not be updated.');
+        });
+    });
+}
+
+async function refreshMerchantSpecialHours() {
+    const body = document.getElementById('merchantSpecialHoursRows');
+    if (body) body.innerHTML = '<tr><td colspan="3">Loading special hours from Firebase…</td></tr>';
+    try {
+        const { listMerchantSpecialHours } = await import('./modules/customer-auth.js');
+        const result = await listMerchantSpecialHours();
+        merchantSpecialHours = Array.isArray(result.hours) ? result.hours : [];
+        if (body) body.innerHTML = merchantSpecialHours.length ? merchantSpecialHours.map(hours => `
+          <tr><td>${escapeHtml(hours.date)}</td><td>${hours.closed ? 'Closed' : `${escapeHtml(hours.open)}–${escapeHtml(hours.close)}`}</td><td>${escapeHtml(hours.note || '')}</td></tr>
+        `).join('') : '<tr><td colspan="3">No special hours are saved in Firebase.</td></tr>';
+        return true;
+    } catch (error) {
+        console.error('Unable to load merchant special hours.', error);
+        if (body) body.innerHTML = `<tr><td colspan="3">${escapeHtml(error.message || 'Special hours could not be loaded.')}</td></tr>`;
+        return false;
+    }
+}
+
+async function refreshMerchantStoreOffers() {
+    const body = document.getElementById('merchantStoreOfferRows');
+    if (body) body.innerHTML = '<tr><td colspan="4">Loading store offers from Firebase…</td></tr>';
+    try {
+        const { listMerchantOffers } = await import('./modules/customer-auth.js');
+        const result = await listMerchantOffers();
+        merchantStoreOffers = Array.isArray(result.offers) ? result.offers : [];
+        if (body) body.innerHTML = merchantStoreOffers.length ? merchantStoreOffers.map(offer => `
+          <tr><td><strong>${escapeHtml(offer.name)}</strong><small>${escapeHtml(offer.details)}</small></td><td>${escapeHtml(offer.discount)}%</td><td>${formatMerchantCurrency(offer.minimumSpend || 0)}</td><td>${escapeHtml(offer.status)}</td></tr>
+        `).join('') : '<tr><td colspan="4">No store offers are saved in Firebase.</td></tr>';
+        return true;
+    } catch (error) {
+        console.error('Unable to load merchant store offers.', error);
+        if (body) body.innerHTML = `<tr><td colspan="4">${escapeHtml(error.message || 'Store offers could not be loaded.')}</td></tr>`;
+        return false;
+    }
 }
 
 function saveLocalActionCollection(key, record, container, actionTitle) {
@@ -11736,7 +11872,29 @@ async function uploadRiderKycDocument(values) {
         contentType: image.type,
         customMetadata: { documentType: values.documentType }
     });
-    return { ...values, document: undefined, storagePath: path };
+    const { recordRiderKycDocument } = await import('./modules/customer-auth.js');
+    const record = await recordRiderKycDocument({
+        documentType: values.documentType,
+        expiry: values.expiry || '',
+        storagePath: path
+    });
+    return { ...values, document: undefined, storagePath: path, ...record };
+}
+
+async function uploadAdminRiderKycDocument(riderUid, documentType, file, expiry) {
+    if (!(file instanceof Blob) || !file.size) return null;
+    const image = await prepareImageForUpload(file, {
+        forceResize: true,
+        maxDimension: 1600,
+        targetBytes: 500_000
+    });
+    const dataUrl = await readImageAsDataUrl(image);
+    return (await import('./modules/customer-auth.js')).uploadAdminRiderKycDocument({
+        riderUid,
+        documentType,
+        expiry,
+        dataUrl
+    });
 }
 
 function parseManualOrderItems(value) {
@@ -11825,6 +11983,88 @@ async function saveToolbarAction(action, values, container, recordKey, title, co
         showToast(`Order ${result.id} created · ${formatMerchantCurrency(result.total)}.`);
         return true;
     }
+    if (action === 'adminPromo') {
+        const result = await (await import('./modules/customer-auth.js')).saveAdminPromotion({
+            requestId: context.requestId,
+            name: trimmed.name,
+            type: trimmed.type,
+            discount: trimmed.discount === '' ? 0 : Number(trimmed.discount),
+            imageUrl: trimmed.imageUrl || '',
+            link: trimmed.link || '',
+            message: trimmed.message,
+            expiry: trimmed.expiry || ''
+        });
+        const refreshed = await refreshAdminPromotions();
+        showToast(trimmed.type === 'push'
+            ? result.notificationStatus === 'sent'
+                ? 'Push alert sent to opted-in marketing subscribers and saved to Firebase.'
+                : 'Push alert saved, but Firebase could not deliver it. Check campaign status.'
+            : refreshed ? 'Promotion saved to Firebase.' : 'Promotion saved, but the campaign list could not be refreshed.');
+        return true;
+    }
+    if (action === 'adminCustomer') {
+        const result = await (await import('./modules/customer-auth.js')).saveAdminCustomerRecord({
+            requestId: context.requestId,
+            name: trimmed.name,
+            phone: trimmed.phone,
+            email: trimmed.email || '',
+            address: trimmed.address,
+            walletCredit: trimmed.walletCredit === '' ? 0 : Number(trimmed.walletCredit)
+        });
+        await refreshAdminCloudCustomers();
+        showToast(result.repeated
+            ? 'This customer record was already saved in Firebase.'
+            : Number(trimmed.walletCredit) > 0
+                ? 'Customer saved to Firebase. Wallet credit is recorded but not spendable until wallet checkout is enabled.'
+                : 'Customer saved to Firebase.');
+        return true;
+    }
+    if (action === 'adminRider') {
+        const account = await (await import('./modules/customer-auth.js')).createStaffAccount({
+            displayName: trimmed.name,
+            email: trimmed.email,
+            phoneNumber: trimmed.phone,
+            role: 'rider',
+            riderOnboarding: true,
+            vehicle: trimmed.vehicle,
+            numberPlate: trimmed.plate || '',
+            serviceArea: trimmed.area,
+            cashFloatLimit: Number(trimmed.cashFloatLimit)
+        });
+        if (values.ninPhoto instanceof Blob && values.ninPhoto.size) {
+            await uploadAdminRiderKycDocument(account.uid, 'nin', values.ninPhoto, '');
+        }
+        if (values.permitPhoto instanceof Blob && values.permitPhoto.size) {
+            await uploadAdminRiderKycDocument(account.uid, 'permit', values.permitPhoto, trimmed.permitExpiry || '');
+        }
+        await refreshAdminCloudRiders();
+        showToast('Rider account and profile saved to Firebase. Dispatch stays disabled until NIN and current permit are verified.');
+        return true;
+    }
+    if (action === 'merchantHours') {
+        await (await import('./modules/customer-auth.js')).saveMerchantSpecialHours({
+            date: trimmed.date,
+            open: trimmed.open || '',
+            close: trimmed.close || '',
+            closed: trimmed.closed === true,
+            note: trimmed.note || ''
+        });
+        await refreshMerchantSpecialHours();
+        showToast('Special hours saved to Firebase.');
+        return true;
+    }
+    if (action === 'merchantOffer') {
+        await (await import('./modules/customer-auth.js')).saveMerchantOffer({
+            requestId: context.requestId,
+            name: trimmed.name,
+            discount: Number(trimmed.discount),
+            minimumSpend: trimmed.minimumSpend === '' ? 0 : Number(trimmed.minimumSpend),
+            details: trimmed.details
+        });
+        await refreshMerchantStoreOffers();
+        showToast('Store offer saved to Firebase. It is not applied at customer checkout until redemption rules are enabled.');
+        return true;
+    }
     if (action === 'merchantPayout' || action === 'riderWallet') {
         const amount = Number(trimmed.amount);
         if (!Number.isSafeInteger(amount) || amount < 1) {
@@ -11898,71 +12138,6 @@ async function saveToolbarAction(action, values, container, recordKey, title, co
         await loadCustomerDeliveryLocationDirectory(true);
         saveSectionActionRecord(container, recordKey, 'Delivery location saved to Firebase', trimmed);
         showToast('Delivery location added to the cloud directory.');
-        return true;
-    }
-    if (action === 'adminPromo') {
-        saveLocalActionCollection('kiryaSection:adminPromo', {
-            ...trimmed,
-            createdAt: new Date().toISOString()
-        }, container, title);
-        renderAdminPromotionRecords(trimmed.type);
-        showToast('Promotion draft saved on this device.');
-        return true;
-    }
-    if (action === 'adminRider') {
-        const duplicate = merchantPartners.some(partner =>
-            partner.phone.replace(/\s+/g, '') === trimmed.phone.replace(/\s+/g, '') ||
-            (trimmed.email && partner.email.toLowerCase() === trimmed.email.toLowerCase())
-        );
-        if (duplicate) throw new Error('A rider with this phone number or email is already registered.');
-        const rider = {
-            id: Math.max(0, ...merchantPartners.map(partner => Number(partner.id) || 0)) + 1,
-            name: trimmed.name,
-            phone: trimmed.phone,
-            email: trimmed.email,
-            vehicle: trimmed.vehicle,
-            plate: trimmed.plate,
-            area: trimmed.area,
-            cashFloatLimit: Number(trimmed.cashFloatLimit),
-            status: 'inactive',
-            availability: 'off-duty',
-            verificationStatus: 'pending',
-            adminAudit: [],
-            sample: false
-        };
-        const next = [...merchantPartners, rider];
-        if (!saveMerchantCollection('kiryaMerchantPartners', next)) throw new Error('The rider could not be saved.');
-        merchantPartners = next;
-        renderAdminRiderReview();
-        renderMerchantPartners();
-        renderRiderPartnerOptions();
-        saveSectionActionRecord(container, recordKey, 'Rider registered and awaiting verification', rider);
-        showToast('Rider registered and awaiting verification.');
-        return true;
-    }
-    if (action === 'adminCustomer') {
-        const phoneKey = merchantPhoneKey(trimmed.phone);
-        if (merchantCustomers.some(customer => merchantPhoneKey(customer.phone) === phoneKey)) {
-            throw new Error('A customer with this phone number is already registered.');
-        }
-        const customer = {
-            id: Math.max(0, ...merchantCustomers.map(record => Number(record.id) || 0)) + 1,
-            name: trimmed.name,
-            phone: trimmed.phone,
-            email: trimmed.email,
-            address: trimmed.address,
-            walletCredit: Number(trimmed.walletCredit),
-            orders: 0,
-            lastOrderAt: new Date().toISOString(),
-            demoSample: false
-        };
-        const next = [customer, ...merchantCustomers];
-        if (!saveMerchantCollection('kiryaMerchantCustomers', next)) throw new Error('The customer could not be saved.');
-        merchantCustomers = next;
-        renderMerchantCustomers();
-        renderAdminUsers();
-        saveSectionActionRecord(container, recordKey, 'Customer registered', customer);
-        showToast('Customer added to the customer directory.');
         return true;
     }
     if (action === 'adminProduct' || action === 'merchantDish') {
@@ -12051,13 +12226,7 @@ async function saveToolbarAction(action, values, container, recordKey, title, co
         return true;
     } else if (action === 'riderKyc') {
         const uploaded = await uploadRiderKycDocument(values);
-        saveLocalActionCollection('kiryaRiderKycDocuments', {
-            documentType: trimmed.documentType,
-            expiry: trimmed.expiry,
-            storagePath: uploaded.storagePath,
-            uploadedAt: new Date().toISOString()
-        }, container, 'KYC document uploaded');
-        showToast('KYC photo uploaded securely.');
+        showToast(`${uploaded.documentType.toLocaleUpperCase()} uploaded and saved to Firebase for Admin review.`);
         return true;
     } else if (action === 'riderIssue') {
         const result = await (await import('./modules/customer-auth.js')).reportRiderIncident({
@@ -12136,7 +12305,8 @@ function openSectionAction(action, title, container, recordKey, description = ''
     } else if (action === 'riderWallet') {
         description = 'Withdrawal and COD settlement requests are sent to Admin for review. COD settlement must match a delivered order and its full collected amount; no transfer is initiated.';
     }
-    if (['adminManualOrder', 'merchantWalkIn', 'merchantPayout', 'riderWallet', 'adminPayout'].includes(action) &&
+    if (['adminManualOrder', 'merchantWalkIn', 'merchantPayout', 'riderWallet', 'adminPayout',
+        'adminPromo', 'adminCustomer', 'merchantOffer'].includes(action) &&
         !context.requestId) {
         const requestId = globalThis.crypto?.randomUUID?.();
         if (!requestId) {
@@ -12190,11 +12360,31 @@ function openSectionAction(action, title, container, recordKey, description = ''
         if (action === 'adminDeliveryRefresh') {
             void renderAdminDeliveries();
             showToast('Delivery records refreshed.');
+        } else if (action === 'adminCustomerRefresh') {
+            void refreshAdminCloudCustomers().then(loaded => showToast(
+                loaded ? 'Customer directory refreshed from Firebase.' : 'Customer records could not be refreshed. Check the table for details.'
+            ));
+        } else if (action === 'adminRiderRefresh') {
+            void refreshAdminCloudRiders().then(loaded => showToast(
+                loaded ? 'Rider directory refreshed from Firebase.' : 'Rider accounts could not be refreshed. Check the table for details.'
+            ));
+        } else if (action === 'adminPromotionRefresh') {
+            void refreshAdminPromotions().then(loaded => showToast(
+                loaded ? 'Campaigns refreshed from Firebase.' : 'Campaigns could not be refreshed. Check the table for details.'
+            ));
         } else if (action === 'adminPayoutRefresh') {
             void loadAdminStaffPayoutRequests().then(loaded => {
                 if (loaded) showToast('Payout requests refreshed from Firebase.');
                 else showToast('Payout requests could not be refreshed. Check the table for details.');
             });
+        } else if (action === 'merchantHoursRefresh') {
+            void refreshMerchantSpecialHours().then(loaded => showToast(
+                loaded ? 'Special hours refreshed from Firebase.' : 'Special hours could not be refreshed. Check the table for details.'
+            ));
+        } else if (action === 'merchantOffersRefresh') {
+            void refreshMerchantStoreOffers().then(loaded => showToast(
+                loaded ? 'Store offers refreshed from Firebase.' : 'Store offers could not be refreshed. Check the table for details.'
+            ));
         } else if (action === 'riderTaskRefresh') {
             void refreshRiderOperationalWorkspace();
             showToast('Delivery queue refreshed.');
@@ -12235,6 +12425,7 @@ function addSectionToolbar(container, title, recordKey, actions, subtitle = '') 
 
 function initializeSectionActionToolbars() {
     bindAdminStaffPayoutRequests();
+    bindAdminCloudRiderReviews();
     const adminActions = {
         overview: [{ action: 'adminManualOrder', label: '+ Create Manual Order' }],
         orders: [{ action: 'adminManualOrder', label: '+ Add Manual Order' }],
@@ -12242,7 +12433,10 @@ function initializeSectionActionToolbars() {
             { action: 'adminStore', label: '+ Add Restaurant' },
             { action: 'adminActivateMerchant', label: 'Activate Store', variant: 'secondary' }
         ],
-        riders: [{ action: 'adminRider', label: '+ Add Rider' }],
+        riders: [
+            { action: 'adminRider', label: '+ Add Rider' },
+            { action: 'adminRiderRefresh', label: 'Refresh Cloud Riders', variant: 'secondary' }
+        ],
         products: [
             { action: 'adminCategory', label: '+ Add Category' },
             { action: 'adminProduct', label: '+ Add Menu Item' },
@@ -12250,7 +12444,8 @@ function initializeSectionActionToolbars() {
         ],
         users: [
             { action: 'adminCustomer', label: '+ Add Customer' },
-            { action: 'adminStaff', label: '+ Add Admin Staff', variant: 'secondary' }
+            { action: 'adminStaff', label: '+ Add Admin Staff', variant: 'secondary' },
+            { action: 'adminCustomerRefresh', label: 'Refresh Cloud Customers', variant: 'secondary' }
         ],
         approvals: [{ action: 'adminDeliveryRefresh', label: 'Refresh Queue' }],
         deliveries: [{ action: 'adminDeliveryRefresh', label: 'Refresh Deliveries' }],
@@ -12258,7 +12453,10 @@ function initializeSectionActionToolbars() {
             { action: 'adminPayout', label: '+ Record Payout' },
             { action: 'adminPayoutRefresh', label: 'Refresh Payout Requests', variant: 'secondary' }
         ],
-        promotions: [{ action: 'adminPromo', label: '+ Add Promo Code' }],
+        promotions: [
+            { action: 'adminPromo', label: '+ Add Promo Code' },
+            { action: 'adminPromotionRefresh', label: 'Refresh Campaigns', variant: 'secondary' }
+        ],
         settings: [
             { action: 'deliveryZone', label: '+ Add Delivery Zone' },
             { action: 'adminStaff', label: '+ Add Admin Staff', variant: 'secondary' }
@@ -12316,8 +12514,14 @@ function initializeSectionActionToolbars() {
         ]],
         ['#merchantOrdersScreen .generic-content', 'Order History', 'merchant-history', [{ action: 'merchantHistoryExport', label: '+ Export CSV Report' }]],
         ['#merchantEarningsScreen .generic-content', 'Earnings & Payouts', 'merchant-earnings', [{ action: 'merchantPayout', label: '+ Request MoMo / Bank Payout' }]],
-        ['#merchantProfileScreen .generic-content', 'Store & Hours', 'merchant-hours', [{ action: 'merchantHours', label: '+ Add Special / Holiday Hours' }]],
-        ['#merchantReviewsScreen .generic-content', 'Reviews & Offers', 'merchant-reviews', [{ action: 'merchantOffer', label: '+ Create Store Offer' }]]
+        ['#merchantProfileScreen .generic-content', 'Store & Hours', 'merchant-hours', [
+            { action: 'merchantHours', label: '+ Add Special / Holiday Hours' },
+            { action: 'merchantHoursRefresh', label: 'Refresh Special Hours', variant: 'secondary' }
+        ]],
+        ['#merchantReviewsScreen .generic-content', 'Reviews & Offers', 'merchant-reviews', [
+            { action: 'merchantOffer', label: '+ Create Store Offer' },
+            { action: 'merchantOffersRefresh', label: 'Refresh Offers', variant: 'secondary' }
+        ]]
     ];
     merchantActions.forEach(([selector, title, key, actions]) => {
         const target = document.querySelector(selector);
