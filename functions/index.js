@@ -1414,15 +1414,23 @@ export const listAdminMerchantMenu = onCall({ region, maxInstances: 5 }, async r
         source: 'firestore'
     })).filter(item => item.deleted !== true);
     const merchantIds = [...new Set(records.map(item => item.merchantId))];
-    const merchantSnapshots = await Promise.all(merchantIds.map(id =>
-        getFirestore().collection('merchants').doc(id).get()
-    ));
-    const merchantNames = new Map(merchantSnapshots.map(document => [
-        document.id,
-        String(document.data()?.name || 'Business')
-    ]));
+    const [merchantSnapshots, privateSnapshots] = await Promise.all([
+        Promise.all(merchantIds.map(id => getFirestore().collection('merchants').doc(id).get())),
+        Promise.all(merchantIds.map(id => getFirestore().collection('merchantPrivate').doc(id).get()))
+    ]);
+    const merchantNames = new Map();
+    merchantIds.forEach((merchantId, index) => {
+        const merchant = merchantSnapshots[index];
+        const privateRecord = privateSnapshots[index];
+        if (merchant.exists &&
+            merchant.data().sampleData !== true &&
+            privateRecord.exists &&
+            typeof privateRecord.data()?.ownerUid === 'string') {
+            merchantNames.set(merchantId, String(merchant.data().name || 'Business'));
+        }
+    });
     return {
-        items: records.map(item => ({
+        items: records.filter(item => merchantNames.has(item.merchantId)).map(item => ({
             ...item,
             vendorName: merchantNames.get(item.merchantId) || 'Business',
             updatedAt: timestampToIso(item.updatedAt),

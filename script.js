@@ -4822,7 +4822,7 @@ const adminNavConfig = [
     { group: 'Management', section: 'orders', icon: '▤', label: 'Orders', count: () => null },
     { group: 'Management', section: 'merchants', icon: '🏪', label: 'Stores', count: () => adminVendors.length },
     { group: 'Management', section: 'riders', icon: '🛵', label: 'Riders', count: () => adminRiderRecordCount },
-    { group: 'Management', section: 'products', icon: '☷', label: 'Menu & Catalog', count: () => getAdminVendorProducts().length },
+    { group: 'Management', section: 'products', icon: '☷', label: 'Store menu items', count: () => getAdminVendorProducts().length },
     { group: 'Management', section: 'globalMenu', icon: '📋', label: 'Global menu catalog', count: () => globalMenuItems.filter(item => item.active).length },
     { group: 'Management', section: 'users', icon: '👥', label: 'Staff accounts', count: () => null },
     { group: 'Catalog & locations', section: 'categories', icon: '🏪', label: 'Store categories', count: () => adminCategories.filter(category => category.kind === 'business' && category.active).length },
@@ -5244,7 +5244,9 @@ function renderAdminProducts() {
                 <button class="mini-btn danger" type="button" data-product-delete="${escapeHtml(product.id)}">Delete</button>
             </td>
         </tr>
-    `).join('') : '<tr><td colspan="8" class="empty-state">No products match this search. Add a product using the form above.</td></tr>';
+    `).join('') : `<tr><td colspan="8" class="empty-state">${adminVendors.length
+        ? 'No store menu items match this search.'
+        : 'No stores exist yet. Add and link a real store before creating store menu items.'}</td></tr>`;
 }
 
 function bindAdminProductManagement() {
@@ -6860,7 +6862,13 @@ function activateAdminSection(sectionName) {
         bindAdminRiderManagement();
         renderAdminRiderReview();
     }
-    if (sectionName === 'products') renderAdminProducts();
+    if (sectionName === 'products') {
+        if (!adminVendors.length) {
+            void refreshAdminVendors().finally(() => refreshAdminMerchantMenu());
+        } else {
+            void refreshAdminMerchantMenu();
+        }
+    }
     if (sectionName === 'deliveries') renderAdminDeliveries();
     if (sectionName.startsWith('location')) {
         loadAdminDeliveryLocationDirectory().catch(error => {
