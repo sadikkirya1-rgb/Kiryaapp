@@ -15,6 +15,13 @@ async function getRole(auth) {
 }
 
 async function getServiceWorkerRegistration() {
+    const previewHostnames = ['github.dev', 'githubpreview.dev', 'app.github.dev'];
+    const isPwaPreviewHost = previewHostnames.some(hostname =>
+        window.location.hostname === hostname || window.location.hostname.endsWith(`.${hostname}`)
+    );
+    if (isPwaPreviewHost) {
+        throw new Error('Push notifications are disabled in GitHub preview environments.');
+    }
     const registration = await navigator.serviceWorker.register('/service-worker.js', {
         scope: '/',
         updateViaCache: 'none'

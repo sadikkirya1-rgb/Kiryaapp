@@ -1,12 +1,26 @@
 const CACHE_PREFIX = 'ingofood-pwa-';
-const CACHE_NAME = `${CACHE_PREFIX}v1.1.21`;
+const CACHE_NAME = `${CACHE_PREFIX}v1.1.23`;
+const isPreviewOrigin = ['github.dev', 'githubpreview.dev', 'app.github.dev'].some(hostname =>
+    self.location.hostname === hostname || self.location.hostname.endsWith(`.${hostname}`)
+);
+
+if (isPreviewOrigin) {
+    self.addEventListener('install', event => event.waitUntil(self.skipWaiting()));
+    self.addEventListener('activate', event => event.waitUntil((async () => {
+        await Promise.all((await caches.keys())
+            .filter(cacheName => cacheName.startsWith(CACHE_PREFIX))
+            .map(cacheName => caches.delete(cacheName)));
+        await self.registration.unregister();
+        await self.clients.claim();
+    })()));
+}
+
 const APP_SHELL = [
     '/',
     '/index.html',
     '/style.css',
     '/script.js',
     '/modules/install-prompt-bootstrap.js',
-    '/manifest.webmanifest',
     '/assets/food-delivery-rider-badge-96.png',
     '/assets/ingofood-pwa-192.png',
     '/assets/ingofood-pwa-512.png'
@@ -40,10 +54,11 @@ self.addEventListener('activate', event => {
 });
 
 self.addEventListener('fetch', event => {
+    if (isPreviewOrigin) return;
     const request = event.request;
     const url = new URL(request.url);
     if (request.method !== 'GET' || url.origin !== self.location.origin) return;
-    if (!['document', 'script', 'style', 'image', 'font'].includes(request.destination) && url.pathname !== '/manifest.webmanifest') return;
+    if (!['document', 'script', 'style', 'image', 'font'].includes(request.destination)) return;
 
     event.respondWith((async () => {
         let response;

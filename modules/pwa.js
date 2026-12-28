@@ -279,7 +279,12 @@ updateCard.textContent = 'Installing the latest Ingofood update…';
 updateCard.hidden = true;
 document.body.appendChild(updateCard);
 
-if ('serviceWorker' in navigator) {
+const previewHostnames = ['github.dev', 'githubpreview.dev', 'app.github.dev'];
+const isPwaPreviewHost = previewHostnames.some(hostname =>
+    window.location.hostname === hostname || window.location.hostname.endsWith(`.${hostname}`)
+);
+
+if ('serviceWorker' in navigator && window.isSecureContext && !isPwaPreviewHost) {
     let hadController = Boolean(navigator.serviceWorker.controller);
     let reloadingForUpdate = false;
     navigator.serviceWorker.addEventListener('controllerchange', () => {

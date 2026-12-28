@@ -5,6 +5,7 @@ import {
     normalizeCategoryInput
 } from '../category-directory.js';
 import { buildDefaultCustomerCategories } from '../default-categories.js';
+import { defaultGlobalMenuItems } from '../default-global-menu-items.js';
 
 test('validates category image paths and supported business mappings', () => {
     assert.deepEqual(normalizeCategoryInput({
@@ -43,6 +44,22 @@ test('one-time category migration includes all customer browse categories and im
         'Alcohol', 'Pasta', 'Bakery', 'Kebab', 'Mexican'
     ]);
     assert.ok(categories.every(category => category.image.startsWith('assets/') && category.active));
+});
+
+test('starter global menu includes the recommended first restaurant items', () => {
+    assert.deepEqual(defaultGlobalMenuItems.map(item => item.name), [
+        'Chicken & Chips',
+        'Beef Burger',
+        'Chicken Burger',
+        'Chips',
+        'Fried Chicken',
+        'Chicken Wrap',
+        'Pizza Slice',
+        'Soda'
+    ]);
+    assert.ok(defaultGlobalMenuItems.every(item =>
+        item.image.startsWith('assets/') && item.suggestedPrice > 0
+    ));
 });
 
 test('customer listing omits inactive categories and preserves configured order', () => {

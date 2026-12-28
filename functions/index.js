@@ -10,6 +10,7 @@ import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { getCustomerOrderAuthError } from './customer-order-auth.js';
 import { buildDefaultCustomerCategories } from './default-categories.js';
 import { buildDefaultDeliveryLocationNodes } from './default-delivery-locations.js';
+import { defaultGlobalMenuItems } from './default-global-menu-items.js';
 import {
     calculateOrderTotals,
     normalizeOrderItems,
@@ -72,6 +73,30 @@ async function uploadMenuImage(merchantId, itemId, dataUrl) {
     };
 }
 
+async function uploadGlobalMenuImage(itemId, dataUrl) {
+    if (!dataUrl) return null;
+    if (typeof dataUrl !== 'string' || dataUrl.length > 1_200_000) {
+        throw new HttpsError('invalid-argument', 'The compressed menu photo is too large.');
+    }
+    const match = dataUrl.match(/^data:image\/jpeg;base64,([A-Za-z0-9+/]+={0,2})$/);
+    if (!match) throw new HttpsError('invalid-argument', 'Menu photos must be compressed JPEG images.');
+    const image = Buffer.from(match[1], 'base64');
+    if (image.length < 1 || image.length > 900_000) {
+        throw new HttpsError('invalid-argument', 'Menu photos must be no larger than 900 KB.');
+    }
+    const token = randomBytes(16).toString('hex');
+    const path = `global-menu-images/${itemId}-${token}.jpg`;
+    const bucket = getStorage().bucket();
+    await bucket.file(path).save(image, {
+        resumable: false,
+        metadata: {
+            contentType: 'image/jpeg',
+            metadata: { firebaseStorageDownloadTokens: token }
+        }
+    });
+    return `https://firebasestorage.googleapis.com/v0/b/${bucket.name}/o/${encodeURIComponent(path)}?alt=media&token=${token}`;
+}
+
 async function uploadMerchantBrandImage(merchantId, kind, dataUrl) {
     if (typeof dataUrl !== 'string' || !dataUrl) return null;
     if (dataUrl.length > 1_200_000) {
@@ -103,7 +128,6 @@ async function uploadMerchantBrandImage(merchantId, kind, dataUrl) {
 }
 
 export const getPlatformSettings = onCall({ region, maxInstances: 5 }, async request => {
-    await requireStaffAccount(request, 'admin');
     const snapshot = await getFirestore().collection('configuration').doc('platform').get();
     const settings = snapshot.data() || {};
     return {
@@ -384,6 +408,34 @@ async function ensureDefaultCategoriesSeeded(db) {
             });
         });
         return { initialized: true, count: categories.length };
+    });
+}
+
+async function ensureDefaultGlobalMenuItemsSeeded(db) {
+    const collection = db.collection('globalMenuItems');
+    return db.runTransaction(async transaction => {
+        const existingItems = await transaction.get(collection.limit(500));
+        const existingIds = new Set(existingItems.docs.map(document => document.id));
+        let added = 0;
+        defaultGlobalMenuItems.forEach(item => {
+            if (existingIds.has(item.id)) return;
+            transaction.set(collection.doc(item.id), {
+                name: item.name,
+                nameKey: item.name.toLocaleLowerCase(),
+                category: item.category,
+                categoryId: item.category.toLocaleLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''),
+                description: item.description,
+                image: item.image,
+                emoji: '🍽️',
+                suggestedPrice: item.suggestedPrice,
+                addons: item.addons,
+                active: true,
+                createdAt: FieldValue.serverTimestamp(),
+                updatedAt: FieldValue.serverTimestamp()
+            }, { merge: true });
+            added += 1;
+        });
+        return { initialized: added > 0, count: added };
     });
 }
 
@@ -1338,7 +1390,9 @@ export const saveMerchantCatalog = onCall({ region, maxInstances: 5 }, async req
         throw new HttpsError('failed-precondition', 'Create a new business record instead of converting a sample listing.');
     }
     const profileImage = await uploadMerchantBrandImage(merchantRef.id, 'profile', profilePhotoDataUrl);
-    const coverImage = await uploadMerchantBrandImage(merchantRef.id, 'cover', coverPhotoDataUrl);
+    const coverImage = profilePhotoDataUrl && coverPhotoDataUrl === profilePhotoDataUrl
+        ? profileImage
+        : await uploadMerchantBrandImage(merchantRef.id, 'cover', coverPhotoDataUrl);
     const existingProducts = await merchantRef.collection('menuItems').get();
     const status = existingSnapshot.data()?.status === 'active' ? 'active' : 'pending';
     const nextProductIds = new Set(normalizedProducts.map(product => product.id));
@@ -1471,7 +1525,9 @@ export const listAdminMerchantMenu = onCall({ region, maxInstances: 5 }, async r
 
 export const listAdminGlobalMenuItems = onCall({ region, maxInstances: 5 }, async request => {
     await requireStaffAccount(request, 'admin');
-    const snapshot = await getFirestore().collection('globalMenuItems').orderBy('name').limit(500).get();
+    const db = getFirestore();
+    await ensureDefaultGlobalMenuItemsSeeded(db);
+    const snapshot = await db.collection('globalMenuItems').orderBy('name').limit(500).get();
     return {
         items: snapshot.docs.map(document => ({
             id: document.id,
@@ -1490,6 +1546,7 @@ export const saveAdminGlobalMenuItem = onCall({ region, maxInstances: 10 }, asyn
     const category = typeof data.category === 'string' ? data.category.trim() : '';
     const description = typeof data.description === 'string' ? data.description.trim() : '';
     const image = typeof data.image === 'string' ? data.image.trim() : '';
+    const photoDataUrl = typeof data.photoDataUrl === 'string' ? data.photoDataUrl : '';
     const emoji = typeof data.emoji === 'string' ? data.emoji.trim().slice(0, 8) : '';
     const suggestedPrice = data.suggestedPrice;
     const active = data.active !== false;
@@ -1518,13 +1575,15 @@ export const saveAdminGlobalMenuItem = onCall({ region, maxInstances: 10 }, asyn
     const db = getFirestore();
     const collection = db.collection('globalMenuItems');
     const ref = id && /^[A-Za-z0-9_-]{1,120}$/.test(id) ? collection.doc(id) : collection.doc();
+    const uploadedImage = await uploadGlobalMenuImage(ref.id, photoDataUrl);
+    const finalImage = uploadedImage || image;
     await ref.set({
         name,
         nameKey: name.normalize('NFKC').toLocaleLowerCase(),
         category,
         categoryId: category.toLocaleLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''),
         description,
-        image,
+        image: finalImage,
         emoji,
         suggestedPrice,
         addons,
@@ -1563,7 +1622,9 @@ export const deleteAdminGlobalMenuItem = onCall({ region, maxInstances: 10 }, as
 
 export const listMerchantGlobalMenuCatalog = onCall({ region, maxInstances: 10 }, async request => {
     await requireStaffAccount(request, 'merchant');
-    const snapshot = await getFirestore().collection('globalMenuItems')
+    const db = getFirestore();
+    await ensureDefaultGlobalMenuItemsSeeded(db);
+    const snapshot = await db.collection('globalMenuItems')
         .where('active', '==', true)
         .orderBy('name')
         .limit(500)

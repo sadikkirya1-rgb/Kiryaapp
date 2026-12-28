@@ -4855,21 +4855,156 @@ function labelResponsiveTable(table) {
     });
 }
 
+const tablePaginationStates = new WeakMap();
+let tablePaginationRefreshQueued = false;
+const processingTables = new WeakSet();
+
+function enhanceTablePagination(table) {
+    if (!(table instanceof HTMLTableElement)) return;
+    if (processingTables.has(table)) return;
+    const tbody = table.tBodies[0];
+    if (!tbody) return;
+    processingTables.add(table);
+    try {
+
+    let sourceRows = Array.from(tbody.rows).filter(row =>
+        Array.from(row.cells).every(cell => cell.colSpan === 1)
+    );
+    sourceRows.forEach(row => {
+        if (row.cells[0]?.dataset.tableRowNumber === 'true') row.cells[0].remove();
+    });
+
+    if (!sourceRows.length) {
+        const numberHeader = table.tHead?.rows[0]?.cells[0];
+        if (numberHeader?.dataset.tableNumberHeader === 'true') numberHeader.remove();
+        table.closest('.table-wrap')?.querySelector(':scope > .table-pagination')?.remove();
+        return;
+    }
+
+    const signature = sourceRows.map(row => row.innerHTML).join('|');
+    let state = tablePaginationStates.get(table);
+    if (!state || state.signature !== signature) {
+        state = { signature, page: 1, pageSize: 10 };
+        tablePaginationStates.set(table, state);
+    }
+
+    const headerRow = table.tHead?.rows[0];
+    if (headerRow && headerRow.cells[0]?.dataset.tableNumberHeader !== 'true') {
+        const numberHeader = document.createElement('th');
+        numberHeader.dataset.tableNumberHeader = 'true';
+        numberHeader.scope = 'col';
+        numberHeader.textContent = '#';
+        numberHeader.className = 'table-row-number';
+        headerRow.insertBefore(numberHeader, headerRow.cells[0] || null);
+    }
+
+    const pageCount = Math.max(1, Math.ceil(sourceRows.length / state.pageSize));
+    state.page = Math.min(Math.max(1, state.page), pageCount);
+    const start = (state.page - 1) * state.pageSize;
+    const end = Math.min(start + state.pageSize, sourceRows.length);
+
+    sourceRows.forEach((row, index) => {
+        if (row.cells[0]?.dataset.tableRowNumber === 'true') row.cells[0].remove();
+        row.hidden = index < start || index >= end;
+        if (!row.hidden) {
+            const numberCell = document.createElement('td');
+            numberCell.dataset.tableRowNumber = 'true';
+            numberCell.className = 'table-row-number';
+            numberCell.textContent = String(index + 1);
+            row.insertBefore(numberCell, row.cells[0] || null);
+        }
+    });
+    labelResponsiveTable(table);
+
+    const container = table.closest('.table-wrap') || table.parentElement;
+    if (!container) return;
+    container.querySelector(':scope > .table-pagination')?.remove();
+
+    const pagination = document.createElement('div');
+    pagination.className = 'table-pagination';
+    const summary = document.createElement('span');
+    summary.className = 'table-pagination-summary';
+    summary.textContent = `Showing ${start + 1}-${end} of ${sourceRows.length}`;
+
+    const sizeLabel = document.createElement('label');
+    sizeLabel.className = 'table-pagination-size';
+    sizeLabel.append(document.createTextNode('Browse'));
+    const sizeSelect = document.createElement('select');
+    sizeSelect.setAttribute('aria-label', 'Rows per page');
+    [10, 25, 50, 100].forEach(size => {
+        const option = new Option(`${size} per page`, String(size));
+        option.selected = size === state.pageSize;
+        sizeSelect.appendChild(option);
+    });
+    sizeLabel.appendChild(sizeSelect);
+
+    const controls = document.createElement('div');
+    controls.className = 'table-pagination-controls';
+    const previous = document.createElement('button');
+    previous.type = 'button';
+    previous.className = 'mini-btn';
+    previous.textContent = 'Previous';
+    previous.disabled = state.page <= 1;
+    previous.addEventListener('click', () => {
+        state.page -= 1;
+        enhanceTablePagination(table);
+    });
+    const page = document.createElement('span');
+    page.className = 'table-pagination-page';
+    page.textContent = `Page ${state.page} of ${pageCount}`;
+    const next = document.createElement('button');
+    next.type = 'button';
+    next.className = 'mini-btn';
+    next.textContent = 'Next';
+    next.disabled = state.page >= pageCount;
+    next.addEventListener('click', () => {
+        state.page += 1;
+        enhanceTablePagination(table);
+    });
+    controls.append(previous, page, next);
+
+    sizeSelect.addEventListener('change', () => {
+        state.pageSize = Number(sizeSelect.value);
+        state.page = 1;
+        enhanceTablePagination(table);
+    });
+    pagination.append(summary, sizeLabel, controls);
+    container.appendChild(pagination);
+    } finally {
+        processingTables.delete(table);
+    }
+}
+
 function observeResponsiveTables() {
     const selector = '.admin-table, .merchant-record-table';
-    document.querySelectorAll(selector).forEach(labelResponsiveTable);
+    document.querySelectorAll(selector).forEach(table => {
+        labelResponsiveTable(table);
+        enhanceTablePagination(table);
+    });
     const observer = new MutationObserver(records => {
         const tables = new Set();
         records.forEach(record => {
+            if (record.target instanceof Element &&
+                record.target.closest('.table-pagination')) return;
             const table = record.target.closest?.(selector);
             if (table) tables.add(table);
             record.addedNodes.forEach(node => {
                 if (!(node instanceof Element)) return;
+                if (node.closest?.('.table-pagination')) return;
                 if (node.matches(selector)) tables.add(node);
                 node.querySelectorAll(selector).forEach(nestedTable => tables.add(nestedTable));
             });
         });
-        tables.forEach(labelResponsiveTable);
+        if (!tables.size || tablePaginationRefreshQueued) return;
+        tablePaginationRefreshQueued = true;
+        requestAnimationFrame(() => {
+            tablePaginationRefreshQueued = false;
+            tables.forEach(table => {
+                if (!table.isConnected) return;
+                labelResponsiveTable(table);
+                enhanceTablePagination(table);
+            });
+        });
     });
     observer.observe(document.body, { childList: true, subtree: true });
 }
@@ -5512,7 +5647,9 @@ function renderAdminMenuCategoryTable() {
 function resetAdminMenuCategoryForm(form) {
     form.reset();
     form.dataset.editId = '';
+    form.dataset.photoDataUrl = '';
     form.hidden = true;
+    updateGlobalMenuPhotoPreview(form);
     const preview = form.querySelector('[data-menu-category-preview]');
     preview.replaceChildren(document.createTextNode('Category image preview'));
 }
@@ -6599,8 +6736,13 @@ function renderAdminGlobalMenuSection() {
               <label>Item name<input name="name" type="text" maxlength="160" required></label>
               <label>Menu category<select name="category" required><option value="">Choose category</option></select></label>
               <label>Suggested price (UGX)<input name="suggestedPrice" type="number" min="0" max="100000000" step="1" value="0"></label>
-              <label>Photo URL<input name="image" type="url" maxlength="2000" placeholder="https://..."></label>
-              <label>Emoji fallback<input name="emoji" type="text" maxlength="8" value="🍽️"></label>
+              <label class="global-menu-photo-field">Menu photo
+                <input name="photo" type="file" accept="image/jpeg,image/png,image/webp">
+                <small>JPEG, PNG, or WebP. Images larger than 1 MB are compressed automatically.</small>
+              </label>
+              <div class="global-menu-photo-preview" data-global-menu-photo-preview aria-live="polite">
+                <span>Upload preview</span>
+              </div>
               <label class="admin-vendor-checkbox"><input name="active" type="checkbox" checked> Available for merchants</label>
               <label class="admin-product-full-row">Description<textarea name="description" rows="3" maxlength="500"></textarea></label>
               <label class="admin-product-full-row">Modifiers / add-ons<textarea name="addons" rows="3" maxlength="1000" placeholder="Fries=3000; Cheese=2000"></textarea></label>
@@ -6626,7 +6768,16 @@ async function refreshAdminGlobalMenu() {
     if (body) body.innerHTML = '<tr><td colspan="6" class="empty-state">Loading global menu items…</td></tr>';
     try {
         const api = await import('./modules/customer-auth.js');
-        const result = await api.listAdminGlobalMenuItems();
+        let timeoutId;
+        const result = await Promise.race([
+            api.listAdminGlobalMenuItems(),
+            new Promise((_, reject) => {
+                timeoutId = window.setTimeout(
+                    () => reject(new Error('Global menu loading timed out. Refresh or sign in again.')),
+                    20000
+                );
+            })
+        ]).finally(() => window.clearTimeout(timeoutId));
         globalMenuItems = Array.isArray(result.items) ? result.items : [];
         const count = document.getElementById('adminGlobalMenuCount');
         if (count) count.textContent = `${globalMenuItems.filter(item => item.active).length} active · ${globalMenuItems.length} total`;
@@ -6648,6 +6799,8 @@ async function refreshAdminGlobalMenu() {
         return true;
     } catch (error) {
         if (body) body.innerHTML = `<tr><td colspan="6" class="empty-state">${escapeHtml(error.message || 'Global menu items could not be loaded.')}</td></tr>`;
+        const count = document.getElementById('adminGlobalMenuCount');
+        if (count) count.textContent = 'Unable to load';
         return false;
     }
 }
@@ -6659,6 +6812,96 @@ function populateGlobalMenuCategorySelect(form) {
     customerCategories.filter(category => category.kind === 'cuisine').forEach(category => {
         select.add(new Option(category.name, category.name));
     });
+
+    const label = select.closest('label');
+    label?.querySelector('.global-menu-category-picker')?.remove();
+    select.hidden = true;
+    const picker = document.createElement('div');
+    picker.className = 'global-menu-category-picker';
+    const trigger = document.createElement('button');
+    trigger.type = 'button';
+    trigger.className = 'global-menu-category-trigger';
+    trigger.setAttribute('aria-haspopup', 'listbox');
+    trigger.setAttribute('aria-expanded', 'false');
+    const menu = document.createElement('div');
+    menu.className = 'global-menu-category-menu';
+    menu.setAttribute('role', 'listbox');
+    menu.hidden = true;
+
+    const renderTrigger = () => {
+        const category = customerCategories.find(item =>
+            item.kind === 'cuisine' && item.name === select.value
+        );
+        trigger.replaceChildren();
+        if (category) {
+            const source = getProductPhotoSource(category.image);
+            if (source) {
+                const image = document.createElement('img');
+                image.src = source;
+                image.alt = '';
+                trigger.appendChild(image);
+            }
+        }
+        const text = document.createElement('span');
+        text.textContent = category?.name || 'Choose category';
+        trigger.appendChild(text);
+    };
+
+    const categories = customerCategories.filter(category => category.kind === 'cuisine');
+    categories.forEach(category => {
+        const item = document.createElement('button');
+        item.type = 'button';
+        item.className = 'global-menu-category-option';
+        item.setAttribute('role', 'option');
+        item.setAttribute('aria-selected', String(category.name === select.value));
+        const source = getProductPhotoSource(category.image);
+        if (source) {
+            const image = document.createElement('img');
+            image.src = source;
+            image.alt = '';
+            item.appendChild(image);
+        }
+        const text = document.createElement('span');
+        text.textContent = category.name;
+        item.appendChild(text);
+        item.addEventListener('click', () => {
+            select.value = category.name;
+            menu.hidden = true;
+            trigger.setAttribute('aria-expanded', 'false');
+            menu.querySelectorAll('[role="option"]').forEach(option =>
+                option.setAttribute('aria-selected', 'false')
+            );
+            item.setAttribute('aria-selected', 'true');
+            renderTrigger();
+            select.dispatchEvent(new Event('change', { bubbles: true }));
+        });
+        menu.appendChild(item);
+    });
+
+    trigger.addEventListener('click', () => {
+        menu.hidden = !menu.hidden;
+        trigger.setAttribute('aria-expanded', String(!menu.hidden));
+    });
+    select.addEventListener('change', renderTrigger);
+    renderTrigger();
+    picker.append(trigger, menu);
+    label?.appendChild(picker);
+}
+
+function updateGlobalMenuPhotoPreview(form, source = '') {
+    const preview = form.querySelector('[data-global-menu-photo-preview]');
+    if (!preview) return;
+    preview.replaceChildren();
+    if (!source) {
+        const placeholder = document.createElement('span');
+        placeholder.textContent = 'Upload preview';
+        preview.appendChild(placeholder);
+        return;
+    }
+    const image = document.createElement('img');
+    image.src = source;
+    image.alt = 'Global menu item preview';
+    preview.appendChild(image);
 }
 
 function parseGlobalMenuAddons(value) {
@@ -6676,6 +6919,36 @@ function bindAdminGlobalMenuManagement() {
     const host = document.getElementById('adminGlobalMenuSectionHost');
     if (!host || host.dataset.bound === 'true') return;
     host.dataset.bound = 'true';
+    host.addEventListener('change', async event => {
+        if (event.target.name !== 'photo') return;
+        const form = event.target.closest('form[data-global-menu-form]');
+        const file = event.target.files?.[0];
+        if (!form) return;
+        if (!file) {
+            form.dataset.photoDataUrl = '';
+            updateGlobalMenuPhotoPreview(form);
+            return;
+        }
+        try {
+            const compressed = await prepareImageForUpload(file, {
+                forceResize: true,
+                aspectRatio: 4 / 3,
+                maxDimension: 1080,
+                targetBytes: 900_000
+            });
+            const dataUrl = await readImageAsDataUrl(compressed);
+            form.dataset.photoDataUrl = dataUrl;
+            updateGlobalMenuPhotoPreview(form, dataUrl);
+            showToast(compressed.size < file.size
+                ? `Photo compressed to ${Math.max(1, Math.round(compressed.size / 1024))} KB.`
+                : 'Photo ready to upload.');
+        } catch (error) {
+            event.target.value = '';
+            form.dataset.photoDataUrl = '';
+            updateGlobalMenuPhotoPreview(form);
+            showToast(error.message || 'The menu photo could not be prepared.');
+        }
+    });
     host.addEventListener('click', async event => {
         const button = event.target.closest('button');
         if (!button) return;
@@ -6683,9 +6956,10 @@ function bindAdminGlobalMenuManagement() {
         if (button.hasAttribute('data-global-menu-add')) {
             form.reset();
             form.dataset.editId = '';
-            form.elements.namedItem('emoji').value = '🍽️';
+            form.dataset.photoDataUrl = '';
             form.elements.namedItem('active').checked = true;
             populateGlobalMenuCategorySelect(form);
+            updateGlobalMenuPhotoPreview(form);
             form.hidden = false;
             form.elements.namedItem('name').focus();
             return;
@@ -6693,7 +6967,9 @@ function bindAdminGlobalMenuManagement() {
         if (button.hasAttribute('data-global-menu-cancel')) {
             form.reset();
             form.dataset.editId = '';
+            form.dataset.photoDataUrl = '';
             form.hidden = true;
+            updateGlobalMenuPhotoPreview(form);
             return;
         }
         const action = button.dataset.globalMenuAction;
@@ -6705,12 +6981,13 @@ function bindAdminGlobalMenuManagement() {
             populateGlobalMenuCategorySelect(form);
             form.elements.namedItem('name').value = item.name;
             form.elements.namedItem('category').value = item.category;
+            form.elements.namedItem('category').dispatchEvent(new Event('change', { bubbles: true }));
             form.elements.namedItem('suggestedPrice').value = item.suggestedPrice || 0;
-            form.elements.namedItem('image').value = item.image || '';
-            form.elements.namedItem('emoji').value = item.emoji || '🍽️';
+            form.dataset.photoDataUrl = '';
             form.elements.namedItem('description').value = item.description || '';
             form.elements.namedItem('addons').value = (item.addons || []).map(addon => `${addon.name}=${addon.price}`).join('; ');
             form.elements.namedItem('active').checked = item.active;
+            updateGlobalMenuPhotoPreview(form, getProductPhotoSource(item.image));
             form.hidden = false;
             return;
         }
@@ -6737,8 +7014,11 @@ function bindAdminGlobalMenuManagement() {
             name: form.elements.namedItem('name').value.trim(),
             category: form.elements.namedItem('category').value,
             suggestedPrice: Number(form.elements.namedItem('suggestedPrice').value),
-            image: form.elements.namedItem('image').value.trim(),
-            emoji: form.elements.namedItem('emoji').value.trim() || '🍽️',
+            image: form.dataset.editId
+                ? (globalMenuItems.find(item => item.id === form.dataset.editId)?.image || '')
+                : '',
+            photoDataUrl: form.dataset.photoDataUrl || '',
+            emoji: '🍽️',
             description: form.elements.namedItem('description').value.trim(),
             addons: parseGlobalMenuAddons(form.elements.namedItem('addons').value),
             active: form.elements.namedItem('active').checked
@@ -6750,7 +7030,9 @@ function bindAdminGlobalMenuManagement() {
             await refreshAdminGlobalMenu();
             form.reset();
             form.dataset.editId = '';
+            form.dataset.photoDataUrl = '';
             form.hidden = true;
+            updateGlobalMenuPhotoPreview(form);
             showToast('Global menu item saved.');
         } catch (error) {
             showToast(error.message || 'Global menu item could not be saved.');
@@ -12251,8 +12533,7 @@ function getSectionActionForm(action, context = {}) {
             selectActionField('payment', 'Payment', [{ value: 'cod', label: 'Cash on delivery' }, { value: 'momo', label: 'Mobile Money (record only)' }])
         ],
         adminStore: [
-            actionField('profilePhoto', 'Store profile photo', { type: 'file', accept: 'image/jpeg,image/png,image/webp', help: 'Square image, 600×600 preferred. JPEG, PNG, or WebP.' }),
-            actionField('coverPhoto', 'Store cover photo', { type: 'file', accept: 'image/jpeg,image/png,image/webp', help: 'Landscape image, 16:9 preferred. JPEG, PNG, or WebP.' }),
+            actionField('storePhoto', 'Store photo', { type: 'file', accept: 'image/jpeg,image/png,image/webp', help: 'This one image is used for both the store profile and cover. JPEG, PNG, or WebP; images larger than 1 MB are compressed automatically.' }),
             actionField('name', 'Store name', { required: true, maxLength: 120 }),
             selectActionField('category', 'Business type', ['Restaurant', 'Grocery', 'Retail', 'Pharmacy', 'Bar'].map(value => ({ value, label: value }))),
             actionField('phone', 'Owner phone', { type: 'tel', required: true }),
@@ -12735,25 +13016,15 @@ async function saveToolbarAction(action, values, container, recordKey, title, co
                 addons: Array.isArray(template.addons) ? template.addons : []
             });
         }
-        let profilePhotoDataUrl = '';
-        let coverPhotoDataUrl = '';
-        if (values.profilePhoto instanceof Blob && values.profilePhoto.size) {
-            const prepared = await prepareImageForUpload(values.profilePhoto, {
-                forceResize: true,
-                aspectRatio: 1,
-                maxDimension: 600,
-                targetBytes: 500_000
-            });
-            profilePhotoDataUrl = await readImageAsDataUrl(prepared);
-        }
-        if (values.coverPhoto instanceof Blob && values.coverPhoto.size) {
-            const prepared = await prepareImageForUpload(values.coverPhoto, {
+        let storePhotoDataUrl = '';
+        if (values.storePhoto instanceof Blob && values.storePhoto.size) {
+            const prepared = await prepareImageForUpload(values.storePhoto, {
                 forceResize: true,
                 aspectRatio: 16 / 9,
                 maxDimension: 1600,
-                targetBytes: 800_000
+                targetBytes: 900_000
             });
-            coverPhotoDataUrl = await readImageAsDataUrl(prepared);
+            storePhotoDataUrl = await readImageAsDataUrl(prepared);
         }
         const result = await (await import('./modules/customer-auth.js')).saveMerchantCatalog({
             name: trimmed.name,
@@ -12774,8 +13045,8 @@ async function saveToolbarAction(action, values, container, recordKey, title, co
             payoutAccountName: trimmed.payoutAccountName || '',
             bankName: trimmed.bankName || '',
             bankAccount: trimmed.bankAccount || '',
-            profilePhotoDataUrl,
-            coverPhotoDataUrl,
+            profilePhotoDataUrl: storePhotoDataUrl,
+            coverPhotoDataUrl: storePhotoDataUrl,
             initialMenuTemplateId: trimmed.menuTemplateId || '',
             initialMenuStorePrice: trimmed.menuStorePrice ? Number(trimmed.menuStorePrice) : 0,
             products
