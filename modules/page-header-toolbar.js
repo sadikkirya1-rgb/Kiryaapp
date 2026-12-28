@@ -82,6 +82,81 @@ export function openFormModal({ title, description = '', fields, submitLabel = '
                 control.appendChild(element);
             });
             if (field.defaultValue !== undefined) control.value = String(field.defaultValue);
+            if (field.options.some(option => option.image)) {
+                control.hidden = true;
+                const picker = document.createElement('div');
+                picker.className = 'form-modal-image-select';
+                const trigger = document.createElement('button');
+                trigger.type = 'button';
+                trigger.className = 'form-modal-image-select-trigger';
+                trigger.setAttribute('aria-haspopup', 'listbox');
+                trigger.setAttribute('aria-expanded', 'false');
+                const menu = document.createElement('div');
+                menu.className = 'form-modal-image-select-menu';
+                menu.setAttribute('role', 'listbox');
+                menu.hidden = true;
+
+                const renderTrigger = () => {
+                    const option = field.options.find(item => item.value === control.value) || field.options[0];
+                    trigger.replaceChildren();
+                    if (option?.image) {
+                        const image = document.createElement('img');
+                        image.src = option.image;
+                        image.alt = '';
+                        trigger.appendChild(image);
+                    }
+                    const text = document.createElement('span');
+                    text.textContent = option?.label || 'Choose';
+                    trigger.appendChild(text);
+                };
+
+                field.options.forEach(option => {
+                    const item = document.createElement('button');
+                    item.type = 'button';
+                    item.className = 'form-modal-image-select-option';
+                    item.setAttribute('role', 'option');
+                    item.setAttribute('aria-selected', String(option.value === control.value));
+                    if (option.image) {
+                        const image = document.createElement('img');
+                        image.src = option.image;
+                        image.alt = '';
+                        item.appendChild(image);
+                    }
+                    const text = document.createElement('span');
+                    text.textContent = option.label;
+                    item.appendChild(text);
+                    item.addEventListener('click', () => {
+                        control.value = option.value;
+                        menu.hidden = true;
+                        trigger.setAttribute('aria-expanded', 'false');
+                        menu.querySelectorAll('[role="option"]').forEach(element =>
+                            element.setAttribute('aria-selected', 'false')
+                        );
+                        item.setAttribute('aria-selected', 'true');
+                        renderTrigger();
+                        control.dispatchEvent(new Event('change', { bubbles: true }));
+                    });
+                    menu.appendChild(item);
+                });
+
+                trigger.addEventListener('click', () => {
+                    menu.hidden = !menu.hidden;
+                    trigger.setAttribute('aria-expanded', String(!menu.hidden));
+                });
+                control.addEventListener('change', () => {
+                    menu.querySelectorAll('[role="option"]').forEach((element, index) => {
+                        element.setAttribute('aria-selected', String(field.options[index].value === control.value));
+                    });
+                    renderTrigger();
+                });
+                renderTrigger();
+                picker.append(control, trigger, menu);
+                label.appendChild(picker);
+            } else {
+                if (field.type !== 'select' || !field.options?.some(option => option.image)) {
+                    label.appendChild(control);
+                }
+            }
         } else if (field.type === 'textarea') {
             control.rows = field.rows || 3;
             control.maxLength = field.maxLength || 1000;

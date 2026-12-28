@@ -1620,21 +1620,8 @@ function renderCustomerCategoryGrid(grid) {
         tile.type = 'button';
         const circle = document.createElement('span');
         circle.className = 'circle';
-        if (category.icon) {
-            const icon = document.createElement('span');
-            icon.className = 'grid-category-icon-fallback';
-            icon.textContent = category.icon;
-            icon.setAttribute('aria-hidden', 'true');
-            circle.appendChild(icon);
-        } else {
-            const imageSource = getProductPhotoSource(category.image);
-            if (!imageSource) {
-                const icon = document.createElement('span');
-                icon.className = 'grid-category-icon-fallback';
-                icon.textContent = '🏷️';
-                icon.setAttribute('aria-hidden', 'true');
-                circle.appendChild(icon);
-            } else {
+        const imageSource = getProductPhotoSource(category.image);
+        if (imageSource) {
             const image = document.createElement('img');
             image.src = imageSource;
             image.alt = '';
@@ -1642,7 +1629,6 @@ function renderCustomerCategoryGrid(grid) {
             image.className = 'grid-category-icon';
             image.loading = 'lazy';
             circle.appendChild(image);
-            }
         }
         const label = document.createElement('span');
         label.className = 'grid-label';
@@ -1656,13 +1642,13 @@ function renderCustomerCategoryGrid(grid) {
 
 function populateUnifiedCategoryDropdowns(currentValue = '') {
     const options = customerCategories.filter(category => category.kind === 'cuisine');
-    if (!options.length) options.push({ id: 'other', name: 'Other', icon: '🏷️' });
+    if (!options.length) options.push({ id: 'other', name: 'Other' });
     ['adminProductCategory', 'editItemCategory'].forEach(id => {
         const select = document.getElementById(id);
         if (!(select instanceof HTMLSelectElement)) return;
         select.replaceChildren(new Option('Choose category', ''));
         options.forEach(category => {
-            select.add(new Option(`${category.icon || '🏷️'} ${category.name}`, category.name));
+            select.add(new Option(category.name, category.name));
         });
         if (currentValue && [...select.options].some(option => option.value === currentValue)) {
             select.value = currentValue;
@@ -1901,7 +1887,8 @@ function renderCategoryContent(category) {
       item.type = 'button';
       item.className = 'filter-item';
       item.classList.toggle('active', cuisine.name === browseCategory);
-      item.innerHTML = `<div class="filter-box">${escapeHtml(cuisine.icon || '🏷️')}</div><div class="filter-name">${escapeHtml(cuisine.name)}</div>`;
+      const imageSource = getProductPhotoSource(cuisine.image);
+      item.innerHTML = `<div class="filter-box">${imageSource ? `<img src="${escapeHtml(imageSource)}" alt="" loading="lazy">` : ''}</div><div class="filter-name">${escapeHtml(cuisine.name)}</div>`;
       item.addEventListener('click', () => {
         window.currentBrowseCategory = cuisine.name;
         renderCategoryContent(cuisine.name);
@@ -5473,7 +5460,6 @@ function renderAdminMenuCategorySection() {
           <form class="admin-vendor-form admin-category-form" data-menu-category-form hidden>
             <div class="admin-vendor-form-grid">
               <label>Menu category name<input name="name" type="text" maxlength="60" required autocomplete="off"></label>
-              <label>Category icon (emoji)<input name="icon" type="text" maxlength="16" value="🍽️" placeholder="🍽️"></label>
               <label>Image URL or asset path<input name="image" type="text" maxlength="2048" required placeholder="assets/chicken-biryani.png"></label>
               <label class="admin-vendor-checkbox"><input name="active" type="checkbox" checked> Active and available for menu items</label>
               <div class="admin-category-image-preview" data-menu-category-preview aria-live="polite"><span>Category image preview</span></div>
@@ -5485,8 +5471,8 @@ function renderAdminMenuCategorySection() {
           </form>
           <div class="table-wrap admin-category-table-wrap">
             <table class="admin-table admin-category-table">
-              <thead><tr><th>Picture</th><th>Menu category</th><th>Icon</th><th>Status</th><th>Actions</th></tr></thead>
-              <tbody data-menu-category-table aria-live="polite"><tr><td colspan="5" class="empty-state">Loading menu categories…</td></tr></tbody>
+              <thead><tr><th>Picture</th><th>Menu category</th><th>Status</th><th>Actions</th></tr></thead>
+              <tbody data-menu-category-table aria-live="polite"><tr><td colspan="4" class="empty-state">Loading menu categories…</td></tr></tbody>
             </table>
           </div>
         </div>
@@ -5513,7 +5499,6 @@ function renderAdminMenuCategoryTable() {
           <tr>
             <td>${image ? `<img class="admin-category-table-image" src="${escapeHtml(image)}" alt="${escapeHtml(category.name)}" loading="lazy">` : '—'}</td>
             <td><strong>${escapeHtml(category.name)}</strong></td>
-            <td>${escapeHtml(category.icon || '🍽️')}</td>
             <td><span class="status-badge ${category.active ? 'success' : 'danger'}">${category.active ? 'Active' : 'Inactive'}</span></td>
             <td class="admin-category-actions">
               <button class="mini-btn" type="button" data-menu-category-action="edit" data-menu-category-id="${escapeHtml(category.id)}">Edit</button>
@@ -5521,12 +5506,11 @@ function renderAdminMenuCategoryTable() {
               <button class="mini-btn danger" type="button" data-menu-category-action="delete" data-menu-category-id="${escapeHtml(category.id)}">Delete</button>
             </td>
           </tr>`;
-    }).join('') : '<tr><td colspan="5" class="empty-state">No menu categories found.</td></tr>';
+    }).join('') : '<tr><td colspan="4" class="empty-state">No menu categories found.</td></tr>';
 }
 
 function resetAdminMenuCategoryForm(form) {
     form.reset();
-    form.elements.namedItem('icon').value = '🍽️';
     form.dataset.editId = '';
     form.hidden = true;
     const preview = form.querySelector('[data-menu-category-preview]');
@@ -5560,7 +5544,6 @@ function bindAdminMenuCategoryManagement() {
         const form = host.querySelector('[data-menu-category-form]');
         if (button.hasAttribute('data-menu-category-add')) {
             form.reset();
-            form.elements.namedItem('icon').value = '🍽️';
             form.dataset.editId = '';
             form.hidden = false;
             updateAdminMenuCategoryPreview(form);
@@ -5579,7 +5562,6 @@ function bindAdminMenuCategoryManagement() {
         if (action === 'edit') {
             form.dataset.editId = id;
             form.elements.namedItem('name').value = category.name;
-            form.elements.namedItem('icon').value = category.icon || '🍽️';
             form.elements.namedItem('image').value = category.image;
             form.elements.namedItem('active').checked = category.active;
             form.hidden = false;
@@ -5609,7 +5591,6 @@ function bindAdminMenuCategoryManagement() {
         if (!form.reportValidity()) return;
         const payload = {
             name: form.elements.namedItem('name').value.trim(),
-            icon: form.elements.namedItem('icon').value.trim() || '🍽️',
             kind: 'cuisine',
             image: form.elements.namedItem('image').value.trim(),
             vendorTypes: ['Restaurant'],
@@ -6676,7 +6657,7 @@ function populateGlobalMenuCategorySelect(form) {
     if (!(select instanceof HTMLSelectElement)) return;
     select.replaceChildren(new Option('Choose category', ''));
     customerCategories.filter(category => category.kind === 'cuisine').forEach(category => {
-        select.add(new Option(`${category.icon || '🍽️'} ${category.name}`, category.name));
+        select.add(new Option(category.name, category.name));
     });
 }
 
@@ -12315,7 +12296,11 @@ function getSectionActionForm(action, context = {}) {
             selectActionField('menuCategoryId', 'First menu category (optional)', [
                 { value: '', label: 'Skip menu setup for now' },
                 ...customerCategories.filter(category => category.kind === 'cuisine')
-                    .map(category => ({ value: category.id, label: `${category.icon || '🍽️'} ${category.name}` }))
+                    .map(category => ({
+                        value: category.id,
+                        label: category.name,
+                        image: getProductPhotoSource(category.image)
+                    }))
             ], false),
             selectActionField('menuTemplateId', 'First menu item (optional)', [
                 { value: '', label: 'Choose menu category first' }
@@ -12367,7 +12352,6 @@ function getSectionActionForm(action, context = {}) {
         ],
         adminCategory: [
             actionField('name', 'Category name', { required: true }),
-            actionField('icon', 'Category icon (emoji)', { defaultValue: '🏷️', maxLength: 16 }),
             selectActionField('kind', 'Category level', [
                 { value: 'business', label: 'Home store category' },
                 { value: 'cuisine', label: 'Menu / cuisine category' },
@@ -12966,7 +12950,6 @@ async function saveToolbarAction(action, values, container, recordKey, title, co
     if (action === 'adminCategory') {
         const category = {
             name: trimmed.name,
-            icon: trimmed.icon || '🏷️',
             kind: trimmed.kind || 'cuisine',
             image: trimmed.image,
             vendorTypes: trimmed.vendorTypes.split(',').map(value => value.trim()).filter(Boolean),

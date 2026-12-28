@@ -15,7 +15,6 @@ test('validates category image paths and supported business mappings', () => {
     }), {
         name: 'Food',
         nameKey: 'food',
-        icon: '🏷️',
         kind: 'cuisine',
         image: 'assets/chicken-biryani.png',
         vendorTypes: ['Restaurant'],

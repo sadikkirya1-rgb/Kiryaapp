@@ -323,7 +323,6 @@ function normalizeCategorySnapshot(snapshot) {
     return {
         id: snapshot.id,
         name: String(category.name || ''),
-        icon: String(category.icon || '🏷️'),
         kind: ['business', 'cuisine', 'special'].includes(category.kind)
             ? category.kind
             : (snapshot.id === 'promotions' ? 'special'
@@ -359,13 +358,13 @@ async function ensureDefaultCategoriesSeeded(db) {
                 transaction.set(categoriesRef.doc(category.id), {
                     name: category.name,
                     nameKey: category.nameKey,
-                    icon: category.icon,
                     kind: category.kind,
                     image: category.image,
                     vendorTypes: category.vendorTypes,
                     businessTypes: category.vendorTypes,
                     active: true,
-                    order: category.order
+                    order: category.order,
+                    icon: FieldValue.delete()
                 }, { merge: true });
             });
             return { initialized: false };
@@ -433,6 +432,7 @@ export const saveCategory = onCall({ region, maxInstances: 5 }, async request =>
         }
         transaction.set(categoryRef, {
             ...category,
+            icon: FieldValue.delete(),
             order: existingSnapshot.exists && Number.isSafeInteger(existingSnapshot.data().order)
                 ? existingSnapshot.data().order
                 : Date.now(),
