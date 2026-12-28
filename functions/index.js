@@ -1953,6 +1953,49 @@ export const saveMerchantBusinessProfile = onCall({ region, maxInstances: 10 }, 
         serviceAreas.length > 100 || serviceAreas.some(area => typeof area !== 'string')) {
         throw new HttpsError('invalid-argument', 'Enter valid business identity, delivery, and preparation details.');
     }
+    if (coordinates && (!Number.isFinite(coordinates.latitude) || !Number.isFinite(coordinates.longitude) ||
+        coordinates.latitude < -90 || coordinates.latitude > 90 ||
+        coordinates.longitude < -180 || coordinates.longitude > 180)) {
+        throw new HttpsError('invalid-argument', 'Choose a valid store map pin.');
+    }
+    if (!location ||
+        typeof location.region !== 'string' || typeof location.district !== 'string' ||
+        typeof location.town !== 'string' || typeof location.landmark !== 'string' ||
+        !location.region || !location.district || !location.town || !location.landmark) {
+        throw new HttpsError('invalid-argument', 'Choose the complete region, district, town/city, and landmark hierarchy.');
+    }
+    const locationSnapshot = await getFirestore().collection(deliveryLocationCollection).get();
+    const locationNodes = locationSnapshot.docs.map(document => ({ id: document.id, ...document.data() }));
+    const regionNode = locationNodes.find(node =>
+        node.type === 'region' && node.active === true && node.name === location.region);
+    const districtNode = regionNode && locationNodes.find(node =>
+        node.type === 'district' && node.active === true && node.name === location.district &&
+        node.parentId === regionNode.id);
+    const townNode = districtNode && locationNodes.find(node =>
+        ['town', 'city'].includes(node.type) && node.active === true && node.name === location.town &&
+        node.parentId === districtNode.id);
+    const landmarkNode = townNode && locationNodes.find(node =>
+        node.type === 'landmark' && node.active === true && node.name === location.landmark &&
+        node.parentId === townNode.id);
+    if (!regionNode || !districtNode || !townNode || !landmarkNode) {
+        throw new HttpsError('invalid-argument', 'The selected store location does not match the active Uganda location hierarchy.');
+    }
+    const slugLocationPart = value => String(value || '').normalize('NFKD')
+        .toLocaleLowerCase()
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '');
+    const validServiceAreaIds = new Set();
+    locationNodes.filter(node => ['town', 'city'].includes(node.type) && node.active === true).forEach(townArea => {
+        const districtArea = locationNodes.find(node => node.id === townArea.parentId);
+        const regionArea = districtArea && locationNodes.find(node => node.id === districtArea.parentId);
+        if (districtArea && regionArea) {
+            validServiceAreaIds.add(`${slugLocationPart(regionArea.name)}:${slugLocationPart(districtArea.name)}:${slugLocationPart(townArea.name)}`);
+        }
+    });
+    if (!serviceAreas.length || serviceAreas.some(area => !validServiceAreaIds.has(area))) {
+        throw new HttpsError('invalid-argument', 'Choose valid towns/cities from the active delivery coverage directory.');
+    }
     const normalizedHours = {};
     const dayNames = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
     for (const day of dayNames) {

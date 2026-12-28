@@ -510,6 +510,10 @@ function animateDeliveryLocationStepChange(direction) {
 function selectDeliveryLocationOption(name) {
     const key = deliveryLocationSteps[deliveryLocationStep].key;
     pendingDeliveryLocation[key] = name;
+    const currentIndex = deliveryLocationSteps.findIndex(step => step.key === key);
+    deliveryLocationSteps.slice(currentIndex + 1).forEach(step => {
+        delete pendingDeliveryLocation[step.key];
+    });
     deliveryLocationStep += 1;
     document.getElementById('deliveryLocationSearch').value = '';
     renderDeliveryLocationPicker();
@@ -1151,6 +1155,9 @@ document.getElementById('deliveryLocationBackBtn').addEventListener('click', () 
     deliveryLocationStep -= 1;
     const key = deliveryLocationSteps[deliveryLocationStep].key;
     delete pendingDeliveryLocation[key];
+    deliveryLocationSteps.slice(deliveryLocationStep + 1).forEach(step => {
+        delete pendingDeliveryLocation[step.key];
+    });
     document.getElementById('deliveryLocationSearch').value = '';
     renderDeliveryLocationPicker();
     animateDeliveryLocationStepChange('backward');
@@ -9989,8 +9996,12 @@ function populateVendorLocationFields(location = {}) {
 function renderVendorServiceAreaOptions(selectedAreas = []) {
     const container = document.getElementById('merchantServiceAreaOptions');
     container.replaceChildren();
+    const selectedRegionId = document.getElementById('merchantLocationRegion')?.value || '';
+    const selectedDistrictId = document.getElementById('merchantLocationDistrict')?.value || '';
     getDeliveryLocationHierarchy().forEach(region => {
+        if (selectedRegionId && region.id !== selectedRegionId) return;
         region.districts.forEach(district => {
+            if (selectedDistrictId && district.id !== selectedDistrictId) return;
             const group = document.createElement('fieldset');
             group.className = 'merchant-service-area-group';
             const legend = document.createElement('legend');
@@ -10073,12 +10084,14 @@ document.getElementById('merchantPickupAddressStatus').textContent = merchantPic
 
 document.getElementById('merchantLocationRegion').addEventListener('change', event => {
     populateVendorLocationFields({ region: event.target.value });
+    renderVendorServiceAreaOptions([]);
 });
 document.getElementById('merchantLocationDistrict').addEventListener('change', event => {
     populateVendorLocationFields({
         region: document.getElementById('merchantLocationRegion').value,
         district: event.target.value
     });
+    renderVendorServiceAreaOptions([]);
 });
 document.getElementById('merchantLocationTown').addEventListener('change', event => {
     populateVendorLocationFields({
@@ -10086,6 +10099,7 @@ document.getElementById('merchantLocationTown').addEventListener('change', event
         district: document.getElementById('merchantLocationDistrict').value,
         town: event.target.value
     });
+    renderVendorServiceAreaOptions([]);
 });
 
 document.getElementById('merchantPickupAddress').addEventListener('input', () => {
@@ -13069,6 +13083,65 @@ async function saveToolbarAction(action, values, container, recordKey, title, co
     return true;
 }
 
+function applyStoreLocationCascade(dialog) {
+    if (!dialog) return;
+    const form = dialog.querySelector('form');
+    if (!form) return;
+    const region = form.elements.namedItem('regionId');
+    const district = form.elements.namedItem('districtId');
+    const town = form.elements.namedItem('townId');
+    const landmark = form.elements.namedItem('landmarkId');
+    if (!(region instanceof HTMLSelectElement) || !(district instanceof HTMLSelectElement) ||
+        !(town instanceof HTMLSelectElement) || !(landmark instanceof HTMLSelectElement)) return;
+
+    const setOptions = (select, placeholder, options) => {
+        select.replaceChildren(new Option(placeholder, ''));
+        options.filter(node => node.active === true).forEach(node =>
+            select.add(new Option(node.name, node.id))
+        );
+    };
+    setOptions(region, 'Choose region', adminDeliveryLocationNodes.filter(node => node.type === 'region'));
+
+    if (form.dataset.locationCascadeBound === 'true') return;
+    form.dataset.locationCascadeBound = 'true';
+    setOptions(district, 'Choose district', []);
+    setOptions(town, 'Choose town or city', []);
+    setOptions(landmark, 'Choose landmark', []);
+    district.disabled = true;
+    town.disabled = true;
+    landmark.disabled = true;
+
+    region.addEventListener('change', () => {
+        district.value = '';
+        town.value = '';
+        landmark.value = '';
+        setOptions(district, 'Choose district',
+            adminDeliveryLocationNodes.filter(node => node.type === 'district' && node.parentId === region.value));
+        district.disabled = !region.value;
+        setOptions(town, 'Choose town or city', []);
+        setOptions(landmark, 'Choose landmark', []);
+        town.disabled = true;
+        landmark.disabled = true;
+    });
+    district.addEventListener('change', () => {
+        town.value = '';
+        landmark.value = '';
+        setOptions(town, 'Choose town or city',
+            adminDeliveryLocationNodes.filter(node =>
+                ['town', 'city'].includes(node.type) && node.parentId === district.value));
+        town.disabled = !district.value;
+        setOptions(landmark, 'Choose landmark', []);
+        landmark.disabled = true;
+    });
+    town.addEventListener('change', () => {
+        landmark.value = '';
+        setOptions(landmark, 'Choose landmark',
+            adminDeliveryLocationNodes.filter(node =>
+                node.type === 'landmark' && node.parentId === town.value));
+        landmark.disabled = !town.value;
+    });
+}
+
 function openSectionAction(action, title, container, recordKey, description = '', context = {}) {
     if (action === 'adminPayout') {
         description = 'Record a transfer completed outside the app. This form does not initiate a Mobile Money or bank payment.';
@@ -13088,37 +13161,21 @@ function openSectionAction(action, title, container, recordKey, description = ''
         context = { ...context, requestId };
     }
     if (action === 'adminStore' && !adminDeliveryLocationDirectoryLoaded) {
-        void loadAdminDeliveryLocationDirectory().then(() => {
-            openSectionAction(action, title, container, recordKey, description, context);
-        }).catch(error => {
+        void loadAdminDeliveryLocationDirectory().catch(error => {
             console.error('Unable to load store onboarding locations.', error);
             showToast(error.message || 'Store locations could not be loaded.');
         });
-        return;
     }
     if (['adminProduct', 'adminManualOrder'].includes(action) && !adminVendors.length) {
-        void refreshAdminVendors().then(loaded => {
-            if (!loaded) {
-                showToast('The production store list could not be loaded. Check the admin status message and retry.');
-                return;
-            }
-            if (!adminVendors.length) {
-                showToast('Add a production restaurant before creating store orders or menu items.');
-                return;
-            }
-            openSectionAction(action, title, container, recordKey, description, context);
+        void refreshAdminVendors().catch(error => {
+            console.warn('Unable to refresh stores while opening the form.', error);
         });
-        return;
     }
     if (action === 'deliveryLocation') {
         if (!adminDeliveryLocationDirectoryLoaded) {
-            void loadAdminDeliveryLocationDirectory().then(() => {
-                openSectionAction(action, title, container, recordKey, description, context);
-            }).catch(error => {
-                console.error('Unable to open the delivery location form.', error);
-                showToast(error.message || 'Delivery locations could not be loaded.');
+            void loadAdminDeliveryLocationDirectory().catch(error => {
+                console.warn('Unable to refresh the delivery location directory.', error);
             });
-            return;
         }
         const type = container.dataset.section.replace(/^location/, '').replace(/s$/, '').toLowerCase();
         context = { ...context, type: type === 'cities' ? 'city' : type === 'towns' ? 'town' : type, label: title.replace(/ directory$/i, '') };
@@ -13169,13 +13226,36 @@ function openSectionAction(action, title, container, recordKey, description = ''
         }
         return;
     }
-    openFormModal({
+    const dialog = openFormModal({
         title,
         description,
         fields,
         variant: action === 'adminStore' ? 'store' : '',
         onSave: values => saveToolbarAction(action, values, container, recordKey, title, context)
     });
+    if (action === 'adminStore') {
+        applyStoreLocationCascade(dialog);
+        void loadAdminDeliveryLocationDirectory().then(() => {
+            applyStoreLocationCascade(dialog);
+        }).catch(error => {
+            console.warn('Store location options could not be refreshed.', error);
+        });
+    }
+    if (action === 'adminProduct') {
+        void refreshAdminVendors().then(() => {
+            const merchantSelect = dialog.querySelector('[name="merchantId"]');
+            if (merchantSelect instanceof HTMLSelectElement) {
+                const selected = merchantSelect.value;
+                merchantSelect.replaceChildren(new Option('Choose store', ''));
+                adminVendors.forEach(vendor => merchantSelect.add(
+                    new Option(`${vendor.name} · ${vendor.status || 'pending'}`, vendor.id)
+                ));
+                if ([...merchantSelect.options].some(option => option.value === selected)) {
+                    merchantSelect.value = selected;
+                }
+            }
+        }).catch(error => console.warn('Store options could not be refreshed.', error));
+    }
 }
 
 function addSectionToolbar(container, title, recordKey, actions, subtitle = '') {
