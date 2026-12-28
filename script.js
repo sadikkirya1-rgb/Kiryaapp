@@ -1759,7 +1759,7 @@ function createCustomerVendorCard(vendor, index) {
         delivery: vendor.orderingOpen
             ? 'Cash on delivery'
             : vendor.orderingEnabled ? 'Closed now' : 'Orders opening soon',
-        time: `Serves ${vendor.town || 'Mbale City'}`
+        time: `Serves ${vendor.town || 'Uganda'}`
     };
     const card = document.createElement('div');
     card.className = 'res-card animate-entry';
@@ -3627,6 +3627,102 @@ const riderOperationalState = {
     locationWatchId: null,
     lastLocationUploadAt: 0
 };
+let orderSoundAlertsEnabled = false;
+let orderSoundAudioContext = null;
+const observedNewOrders = new Map();
+let riderOfflineSyncing = false;
+
+function updateOrderSoundAlertButtons() {
+    document.querySelectorAll('#adminSoundAlerts, #adminOrdersSoundAlerts, #merchantSoundAlerts').forEach(button => {
+        button.textContent = `Sound Alerts: ${orderSoundAlertsEnabled ? 'ON' : 'OFF'}`;
+        button.setAttribute('aria-pressed', String(orderSoundAlertsEnabled));
+    });
+}
+
+function playOrderSoundChime() {
+    if (!orderSoundAlertsEnabled || !orderSoundAudioContext ||
+        orderSoundAudioContext.state !== 'running') return;
+    const now = orderSoundAudioContext.currentTime;
+    [660, 880].forEach((frequency, index) => {
+        const oscillator = orderSoundAudioContext.createOscillator();
+        const gain = orderSoundAudioContext.createGain();
+        const startAt = now + index * 0.16;
+        oscillator.type = 'sine';
+        oscillator.frequency.setValueAtTime(frequency, startAt);
+        gain.gain.setValueAtTime(0.0001, startAt);
+        gain.gain.exponentialRampToValueAtTime(0.12, startAt + 0.025);
+        gain.gain.exponentialRampToValueAtTime(0.0001, startAt + 0.14);
+        oscillator.connect(gain);
+        gain.connect(orderSoundAudioContext.destination);
+        oscillator.start(startAt);
+        oscillator.stop(startAt + 0.15);
+    });
+}
+
+function observeNewOrderArrivals(scope, orders) {
+    const current = new Set(orders.filter(order => order.status === 'new').map(order => order.id));
+    const previous = observedNewOrders.get(scope);
+    observedNewOrders.set(scope, current);
+    if (previous && [...current].some(orderId => !previous.has(orderId))) playOrderSoundChime();
+}
+
+function initializeOrderSoundAlerts() {
+    document.querySelectorAll('#adminSoundAlerts, #adminOrdersSoundAlerts, #merchantSoundAlerts').forEach(button => {
+        if (button.dataset.bound === 'true') return;
+        button.dataset.bound = 'true';
+        button.addEventListener('click', async () => {
+            if (orderSoundAlertsEnabled) {
+                orderSoundAlertsEnabled = false;
+            } else {
+                const AudioContextConstructor = window.AudioContext || window.webkitAudioContext;
+                if (!AudioContextConstructor) {
+                    showToast('Audio alerts are not supported in this browser.');
+                    return;
+                }
+                try {
+                    orderSoundAudioContext ||= new AudioContextConstructor();
+                    await orderSoundAudioContext.resume();
+                    orderSoundAlertsEnabled = true;
+                    playOrderSoundChime();
+                } catch (error) {
+                    console.error('Unable to enable order sound alerts.', error);
+                    showToast('Sound alerts could not be enabled. Check your browser audio settings.');
+                }
+            }
+            updateOrderSoundAlertButtons();
+        });
+    });
+    updateOrderSoundAlertButtons();
+}
+
+async function syncRiderStatusQueue() {
+    if (riderOfflineSyncing || !navigator.onLine) return;
+    riderOfflineSyncing = true;
+    try {
+        const [{ syncRiderStatusUpdates }, { updateRiderOrderStatus }] = await Promise.all([
+            import('./modules/rider-offline-queue.js'),
+            import('./modules/customer-auth.js')
+        ]);
+        const result = await syncRiderStatusUpdates(update =>
+            updateRiderOrderStatus(update.orderId, update.status, {
+                requestId: update.requestId,
+                ...(update.cashAmount === undefined ? {} : { cashAmount: update.cashAmount })
+            })
+        );
+        if (result.synced) {
+            const status = document.getElementById('riderOperationalLocationStatus');
+            if (status) status.textContent = `Synced ${result.synced} offline delivery update${result.synced === 1 ? '' : 's'}.`;
+            showToast(`Synced ${result.synced} offline delivery update${result.synced === 1 ? '' : 's'}.`);
+            await refreshRiderOperationalWorkspace();
+        }
+    } catch (error) {
+        console.error('Unable to sync offline rider updates.', error);
+        const status = document.getElementById('riderOperationalLocationStatus');
+        if (status) status.textContent = `Offline delivery updates are still waiting to sync: ${error.message || 'connection error'}`;
+    } finally {
+        riderOfflineSyncing = false;
+    }
+}
 
 function setRiderOperationalTab(tab) {
     const views = {
@@ -3670,12 +3766,15 @@ function initializeRiderOperationalWorkspace() {
             } else if (riderOperationalState.online) {
                 startRiderOperationalLocationTracking();
                 void refreshRiderOperationalWorkspace();
+                void syncRiderStatusQueue();
             }
         });
+        window.addEventListener('online', () => void syncRiderStatusQueue());
         window.setInterval(() => {
             if (document.visibilityState === 'visible' &&
                 document.getElementById('riderScreen')?.classList.contains('active')) {
                 void refreshRiderOperationalWorkspace();
+                void syncRiderStatusQueue();
             }
         }, 12000);
     }
@@ -3905,7 +4004,16 @@ async function handleRiderOperationalOrderAction(event) {
     const orderId = button.dataset.orderId;
     const action = button.dataset.riderLiveAction;
     if (!orderId) return;
+    const order = riderOperationalState.orders.find(record => record.id === orderId);
     let reason = '';
+    let cashAmount;
+    const requestId = action !== 'accept' && action !== 'decline'
+        ? globalThis.crypto?.randomUUID?.()
+        : '';
+    if (action !== 'accept' && action !== 'decline' && !requestId) {
+        showToast('This browser cannot safely identify an offline delivery update.');
+        return;
+    }
     if (action === 'decline') {
         reason = window.prompt('Why are you declining this delivery offer?')?.trim() || '';
         if (reason.length < 3) {
@@ -3913,7 +4021,12 @@ async function handleRiderOperationalOrderAction(event) {
             return;
         }
     }
-    if (action === 'delivered' && !window.confirm('Confirm that this order has been handed to the customer?')) return;
+    if (action === 'delivered' && order?.paymentMethod === 'cash_on_delivery') {
+        cashAmount = order.total;
+        if (!Number.isSafeInteger(cashAmount) ||
+            !window.confirm(`Confirm the customer received the order and you collected ${formatMerchantCurrency(cashAmount)} in cash?`)) return;
+    } else if (action === 'delivered' &&
+        !window.confirm('Confirm that this order has been handed to the customer?')) return;
 
     button.disabled = true;
     const finishActivity = beginAppActivity('Updating your delivery…');
@@ -3925,7 +4038,34 @@ async function handleRiderOperationalOrderAction(event) {
             showToast(result.status === 'expired' ? 'This offer expired and was released.' :
                 action === 'accept' ? 'Delivery accepted. Confirm pickup when you have the order.' : 'Offer declined.');
         } else {
-            await updateRiderOrderStatus(orderId, action);
+            const queuedUpdate = {
+                orderId,
+                status: action,
+                requestId,
+                ...(cashAmount === undefined ? {} : { cashAmount })
+            };
+            if (!navigator.onLine) {
+                const { enqueueRiderStatusUpdate } = await import('./modules/rider-offline-queue.js');
+                const result = enqueueRiderStatusUpdate(queuedUpdate);
+                const status = document.getElementById('riderOperationalLocationStatus');
+                if (status) status.textContent = `Update saved on this device and waiting to sync (${result.count} queued).`;
+                showToast('Delivery update queued on this device; it is not synced yet.');
+                button.disabled = false;
+                return;
+            }
+            try {
+                await updateRiderOrderStatus(orderId, action, { requestId, cashAmount });
+            } catch (error) {
+                if (!['functions/unavailable', 'functions/deadline-exceeded'].includes(error.code) &&
+                    !(error instanceof TypeError) && navigator.onLine) throw error;
+                const { enqueueRiderStatusUpdate } = await import('./modules/rider-offline-queue.js');
+                const result = enqueueRiderStatusUpdate(queuedUpdate);
+                const status = document.getElementById('riderOperationalLocationStatus');
+                if (status) status.textContent = `Connection lost; update waiting to sync (${result.count} queued).`;
+                showToast('Connection lost. Delivery update is queued and will sync when online.');
+                button.disabled = false;
+                return;
+            }
             showToast(action === 'delivered' ? 'Delivery marked complete.' :
                 action === 'picked-up' ? 'Pickup confirmed.' : 'Delivery started.');
         }
@@ -4068,6 +4208,7 @@ function openAdmin() {
     bindAdminBusinessCatalogManagement();
     bindAdminStaffAccountProvisioning();
     bindAdminVendorManagement();
+    void refreshAdminMerchantMenu();
 }
 
 function bindAdminLiveOperations() {
@@ -4130,6 +4271,7 @@ async function refreshAdminLiveOperations() {
             listAdminOperationalOrders(),
             listAdminOperationalRiders()
         ]);
+        observeNewOrderArrivals('admin', orders);
         adminOperationalOrders = orders;
         adminOperationalRiders = riders;
         renderAdminLiveOperations(orders, riders);
@@ -4486,6 +4628,7 @@ let currentAdminOrder = null;
 const adminVendorProductsStorageKey = 'kiryaAdminVendorProducts';
 let adminRiderRecordCount = 0;
 let adminPayoutRecordCount = 0;
+let adminStaffPayoutRequests = [];
 let adminOrderRecordCount = 0;
 let adminDeliveryRecordCount = 0;
 
@@ -4797,11 +4940,13 @@ async function refreshAdminVendors() {
         adminVendors = await listAdminMerchantCatalog();
         renderAdminVendors();
         if (status) status.textContent = `${adminVendors.length} production business record${adminVendors.length === 1 ? '' : 's'} loaded from Firebase.`;
+        return true;
     } catch (error) {
         console.error('Unable to load the production business catalog.', error);
         adminVendors = [];
         renderAdminVendors();
         if (status) status.textContent = error.message || 'The production business catalog could not be loaded.';
+        return false;
     } finally {
         if (refreshButton) refreshButton.disabled = false;
     }
@@ -4830,6 +4975,19 @@ function renderAdminVendors() {
             <td>${vendor.ownerLinked ? 'Merchant linked' : 'Merchant account not linked'}${vendor.orderingOpen ? ' · accepting orders' : ''}</td>
         </tr>
     `).join('') : '<tr><td colspan="6" class="empty-state">No production businesses found. Use the server-backed onboarding form to add one.</td></tr>';
+}
+
+async function refreshAdminMerchantMenu() {
+    const status = document.getElementById('adminProductSyncStatus');
+    try {
+        const { listAdminMerchantMenu } = await import('./modules/customer-auth.js');
+        adminVendorProducts = await listAdminMerchantMenu();
+        renderAdminProducts();
+        if (status) status.textContent = `${adminVendorProducts.length} Firebase menu item${adminVendorProducts.length === 1 ? '' : 's'} loaded.`;
+    } catch (error) {
+        console.error('Unable to load menu items from Firebase.', error);
+        if (status) status.textContent = error.message || 'Menu items could not be loaded from Firebase.';
+    }
 }
 
 function bindAdminVendorManagement() {
@@ -4935,10 +5093,11 @@ function renderAdminProducts() {
             <td>${escapeHtml(product.vendorName)}</td>
             <td>${escapeHtml(product.category)}</td>
             <td>${formatMerchantCurrency(product.price)}</td>
-            <td><span class="status-badge ${product.active ? 'success' : 'danger'}">${product.active ? 'Available' : 'Unavailable'}</span></td>
+            <td><span class="status-badge ${product.approvalStatus === 'pending_approval' ? 'pending' : product.inStock === true ? 'success' : 'danger'}">${product.approvalStatus === 'pending_approval' ? 'Pending approval' : product.inStock === true ? 'In stock' : 'Out of stock'}</span></td>
             <td class="admin-vendor-actions">
                 <button class="mini-btn" type="button" data-product-edit="${escapeHtml(product.id)}">Edit</button>
-                <button class="mini-btn" type="button" data-product-toggle="${escapeHtml(product.id)}">${product.active ? 'Hide' : 'Publish'}</button>
+                ${product.approvalStatus === 'pending_approval' ? `<button class="mini-btn" type="button" data-product-approve="${escapeHtml(product.id)}">Approve</button>` : ''}
+                <button class="mini-btn" type="button" data-product-toggle="${escapeHtml(product.id)}">${product.inStock === true ? 'Mark out of stock' : 'Mark in stock'}</button>
                 <button class="mini-btn danger" type="button" data-product-delete="${escapeHtml(product.id)}">Delete</button>
             </td>
         </tr>
@@ -5011,13 +5170,59 @@ function bindAdminProductManagement() {
     document.getElementById('adminProductCancel').addEventListener('click', resetAdminProductForm);
     document.getElementById('adminProductSearch').addEventListener('input', renderAdminProducts);
     document.getElementById('adminProductFilter').addEventListener('change', renderAdminProducts);
-    tableBody.addEventListener('click', event => {
+    tableBody.addEventListener('click', async event => {
         const button = event.target.closest('button');
         if (!button) return;
+        const requestedId = button.dataset.productEdit || button.dataset.productToggle ||
+            button.dataset.productDelete || button.dataset.productApprove;
         const product = getAdminVendorProducts().find(record =>
-            record.id === (button.dataset.productEdit || button.dataset.productToggle || button.dataset.productDelete)
+            record.id === requestedId
         );
         if (!product) return;
+        if (product.source === 'firestore') {
+            if (button.dataset.productEdit) {
+                openSectionAction('adminProduct', 'Edit Menu Item',
+                    document.querySelector('#adminScreen [data-section="products"]'),
+                    'admin-products',
+                    'Updates are reviewed and persisted to the Firebase menu.',
+                    {
+                        itemId: product.id,
+                        initialValues: {
+                            merchantId: product.merchantId,
+                            name: product.name,
+                            category: product.category,
+                            price: product.price,
+                            addons: (product.addons || []).map(addon => `${addon.name}=${addon.price}`).join('; '),
+                            image: product.image || '',
+                            description: product.description || ''
+                        }
+                    });
+                return;
+            }
+            button.disabled = true;
+            try {
+                const {
+                    deleteMerchantMenuItem,
+                    setMerchantMenuItemApproval,
+                    setMerchantMenuItemAvailability
+                } = await import('./modules/customer-auth.js');
+                if (button.dataset.productApprove) {
+                    await setMerchantMenuItemApproval(product.merchantId, product.id, 'approved');
+                } else if (button.dataset.productToggle) {
+                    await setMerchantMenuItemAvailability(product.merchantId, product.id, product.inStock !== true);
+                } else if (button.dataset.productDelete) {
+                    if (!window.confirm(`Remove ${product.name} from ${product.vendorName}?`)) return;
+                    await deleteMerchantMenuItem(product.merchantId, product.id);
+                }
+                await refreshAdminMerchantMenu();
+            } catch (error) {
+                console.error('Unable to update the Firebase menu item.', error);
+                showToast(error.message || 'The menu item could not be updated.');
+            } finally {
+                button.disabled = false;
+            }
+            return;
+        }
         if (button.dataset.productEdit) {
             editingAdminProductId = product.id;
             document.getElementById('adminProductVendor').value = product.vendorName;
@@ -6022,6 +6227,7 @@ async function refreshMerchantLiveOrders() {
     try {
         const { listMerchantOrders } = await import('./modules/customer-auth.js');
         const orders = await listMerchantOrders();
+        observeNewOrderArrivals('merchant', orders);
         const activeOrderCount = orders.filter(order => ['new', 'preparing', 'ready'].includes(order.status)).length;
         const activeOrdersBadge = document.getElementById('merchantMobileOrdersBadge');
         if (activeOrdersBadge) {
@@ -7157,6 +7363,79 @@ function renderAdminMarketplacePayouts() {
         <td><span class="status-badge ${delivery.payoutStatus === 'manually-recorded' ? 'success' : delivery.payoutStatus === 'pending' ? 'pending' : 'danger'}">${escapeHtml(delivery.payoutStatus || 'not-eligible')}</span>${delivery.payoutRecordedAt ? `<small class="admin-table-area">Recorded ${escapeHtml(new Date(delivery.payoutRecordedAt).toLocaleString())}</small>` : ''}</td>
         <td>${delivery.payoutStatus === 'pending' ? `<button class="mini-btn" type="button" data-marketplace-payout="${escapeHtml(delivery.id)}">Record manual payout</button>` : '—'}</td>
       </tr>`).join('') : '<tr><td colspan="5" class="empty-state">Marketplace commissions will appear after a rider is approved.</td></tr>';
+}
+
+function renderAdminStaffPayoutRequests() {
+    const list = document.getElementById('adminStaffPayoutRequests');
+    if (!list) return;
+    list.innerHTML = adminStaffPayoutRequests.length ? adminStaffPayoutRequests.map(request => {
+        const recipient = request.requestType === 'manual-payment'
+            ? request.recipient
+            : request.role === 'merchant'
+            ? `Store ${request.merchantId || '—'}`
+            : `Rider ${String(request.actorUid || '').slice(0, 8) || '—'}`;
+        const details = request.orderId || request.account || request.phone || request.transactionId || request.note || '';
+        return `<tr>
+          <td><strong>${escapeHtml(recipient)}</strong><small class="admin-table-area">${escapeHtml(details)}</small></td>
+          <td>${escapeHtml(request.requestType || '')} · ${escapeHtml(request.method || '')}</td>
+          <td>${formatMerchantCurrency(request.amount || 0)}</td>
+          <td><span class="status-badge ${request.status === 'pending_admin_review' ? 'pending' : ['paid', 'recorded'].includes(request.status) ? 'success' : 'danger'}">${escapeHtml(request.status || '')}</span></td>
+          <td>${request.status === 'pending_admin_review'
+            ? `<button class="mini-btn" type="button" data-staff-payout-review="paid" data-request-id="${escapeHtml(request.id)}">Record manual payment</button> <button class="mini-btn" type="button" data-staff-payout-review="rejected" data-request-id="${escapeHtml(request.id)}">Reject</button>`
+            : escapeHtml(request.paymentReference || '—')}</td>
+        </tr>`;
+    }).join('') : '<tr><td colspan="5" class="empty-state">No merchant or rider payout requests are recorded in Firebase.</td></tr>';
+}
+
+async function loadAdminStaffPayoutRequests() {
+    const list = document.getElementById('adminStaffPayoutRequests');
+    if (list) list.innerHTML = '<tr><td colspan="5" class="empty-state">Loading payout requests…</td></tr>';
+    try {
+        const { listAdminStaffPayoutRequests } = await import('./modules/customer-auth.js');
+        const result = await listAdminStaffPayoutRequests();
+        adminStaffPayoutRequests = Array.isArray(result.requests) ? result.requests : [];
+        renderAdminStaffPayoutRequests();
+        return true;
+    } catch (error) {
+        console.error('Unable to load merchant and rider payout requests.', error);
+        adminStaffPayoutRequests = [];
+        if (list) list.innerHTML = `<tr><td colspan="5" class="empty-state">${escapeHtml(error.message || 'Payout requests could not be loaded.')}</td></tr>`;
+        return false;
+    }
+}
+
+function bindAdminStaffPayoutRequests() {
+    const list = document.getElementById('adminStaffPayoutRequests');
+    if (!list || list.dataset.bound === 'true') return;
+    list.dataset.bound = 'true';
+    list.addEventListener('click', event => {
+        const button = event.target.closest('[data-staff-payout-review]');
+        if (!button) return;
+        const requestId = button.dataset.requestId;
+        const decision = button.dataset.staffPayoutReview;
+        const review = async reference => {
+            const { reviewStaffPayoutRequest } = await import('./modules/customer-auth.js');
+            await reviewStaffPayoutRequest({ requestId, decision, reference });
+            await loadAdminStaffPayoutRequests();
+            showToast(decision === 'paid'
+                ? 'Manual payout recorded. The request is now marked paid.'
+                : 'Payout request rejected.');
+            return true;
+        };
+        if (decision === 'paid') {
+            openFormModal({
+                title: 'Record manual payout',
+                description: 'Enter the transfer reference. This records a manual payment; it does not initiate a transfer.',
+                fields: [actionField('reference', 'Payment reference', { required: true, maxLength: 120 })],
+                onSave: values => review(values.reference)
+            });
+        } else {
+            void review('').catch(error => {
+                console.error('Unable to reject payout request.', error);
+                showToast(error.message || 'The payout request could not be rejected.');
+            });
+        }
+    });
 }
 
 function bindAdminPayoutFilters() {
@@ -8696,6 +8975,9 @@ function renderMerchantMenuItems() {
         const productImage = photoSource
             ? `<img src="${escapeMerchantText(photoSource)}" alt="" loading="lazy">`
             : escapeMerchantText(item.img || '');
+        const approvalLabel = item.approvalStatus === 'pending_approval'
+            ? 'Pending Admin approval'
+            : item.inStock === true ? 'In stock' : 'Out of stock';
         div.innerHTML = `
             <button class="menu-mgmt-edit" type="button" aria-label="Edit ${escapeMerchantText(item.name)}">
             <div class="menu-mgmt-info">
@@ -8703,27 +8985,47 @@ function renderMerchantMenuItems() {
                 <div class="menu-mgmt-text">
                     <div class="menu-mgmt-name">${escapeMerchantText(item.name)}</div>
                     <div class="menu-mgmt-price">${formatMerchantCurrency(item.price)}</div>
-                    <div class="menu-mgmt-category">${escapeMerchantText(item.category || 'Other')}</div>
+                    <div class="menu-mgmt-category">${escapeMerchantText(item.category || 'Other')} · ${approvalLabel}</div>
                     <div class="menu-mgmt-description">${escapeMerchantText(item.description)}</div>
                 </div>
             </div>
             </button>
-            <button class="menu-mgmt-toggle ${item.active ? 'active' : ''}" type="button" aria-label="${item.active ? 'Disable' : 'Enable'} ${escapeMerchantText(item.name)}" aria-pressed="${item.active}"></button>
+            <button class="menu-mgmt-toggle ${item.inStock === true ? 'active' : ''}" type="button" aria-label="${item.inStock === true ? 'Mark out of stock' : 'Mark in stock'}: ${escapeMerchantText(item.name)}" aria-pressed="${item.inStock === true}"></button>
         `;
         
-        div.querySelector('.menu-mgmt-toggle').addEventListener('click', (e) => {
+        div.querySelector('.menu-mgmt-toggle').addEventListener('click', async (e) => {
             e.stopPropagation();
             const toggle = e.currentTarget;
             const dataItem = merchantMenuItems.find(i => i.id === item.id);
-            if (dataItem) dataItem.active = !dataItem.active;
-            saveMerchantCollection('kiryaMerchantMenu', merchantMenuItems);
-            renderMerchantMenuItems();
-            updateMerchantMenuCount();
-            showToast(`${item.name} status updated`);
+            if (!dataItem) return;
+            toggle.disabled = true;
+            try {
+                const { setMerchantMenuItemAvailability, listMerchantMenu } =
+                    await import('./modules/customer-auth.js');
+                await setMerchantMenuItemAvailability('', dataItem.id, dataItem.inStock !== true);
+                merchantMenuItems = await listMerchantMenu();
+                renderMerchantMenuItems();
+                showToast(`${item.name} stock status updated.`);
+            } catch (error) {
+                console.error('Unable to change menu stock status.', error);
+                showToast(error.message || 'The stock status could not be saved.');
+                toggle.disabled = false;
+            }
         });
         
         div.querySelector('.menu-mgmt-edit').addEventListener('click', () => {
-            openEditItemScreen(item.id);
+            openSectionAction('merchantDish', `Edit ${item.name}`, merchantMenuScreen,
+                'merchant-menu', 'Changes are saved to Firebase; unapproved dishes remain hidden from customers.', {
+                    itemId: item.id,
+                    initialValues: {
+                        name: item.name,
+                        category: item.category,
+                        price: item.price,
+                        addons: (item.addons || []).map(addon => `${addon.name}=${addon.price}`).join('; '),
+                        image: item.image || '',
+                        description: item.description || ''
+                    }
+                });
         });
 
         list.appendChild(div);
@@ -8816,6 +9118,20 @@ function openMerchantMenu() {
     setMerchantNavView('menu');
     merchantMenuScreen.classList.add('active');
     renderMerchantMenuItems();
+    void refreshMerchantMenuFromFirebase();
+}
+
+async function refreshMerchantMenuFromFirebase() {
+    const status = document.getElementById('merchantMenuSyncStatus');
+    try {
+        const { listMerchantMenu } = await import('./modules/customer-auth.js');
+        merchantMenuItems = await listMerchantMenu();
+        renderMerchantMenuItems();
+        if (status) status.textContent = `${merchantMenuItems.length} menu item${merchantMenuItems.length === 1 ? '' : 's'} loaded from Firebase. Pending items stay hidden from customers until approved.`;
+    } catch (error) {
+        console.error('Unable to sync the merchant menu.', error);
+        if (status) status.textContent = error.message || 'The menu could not be loaded from Firebase.';
+    }
 }
 
 function openMerchantNewItem() {
@@ -11132,9 +11448,19 @@ function getSectionActionForm(action, context = {}) {
         adminManualOrder: [
             actionField('customerName', 'Customer name', { required: true }),
             actionField('phone', 'Customer phone', { type: 'tel', required: true, autocomplete: 'tel' }),
-            actionField('store', 'Store name', { required: true }),
-            actionField('items', 'Items and quantities', { type: 'textarea', required: true }),
-            ugxActionField('total', 'Total (UGX)'),
+            selectActionField('merchantId', 'Store', adminVendors.map(vendor => ({
+                value: vendor.id,
+                label: `${vendor.name} · ${vendor.status || 'pending'}`
+            }))),
+            selectActionField('fulfillment', 'Fulfilment', [{ value: 'delivery', label: 'Delivery' }, { value: 'dine-in', label: 'Dine-in' }]),
+            actionField('address', 'Delivery landmark / table reference', { required: true }),
+            actionField('items', 'Menu items and quantities', {
+                type: 'textarea',
+                required: true,
+                placeholder: 'Chicken biryani x 2; Fresh juice x 1',
+                help: 'Use exact approved menu item names, formatted as Dish name x quantity; separate items with semicolons or new lines.'
+            }),
+            ugxActionField('total', 'Expected total (UGX, optional)', false),
             selectActionField('payment', 'Payment', [{ value: 'cod', label: 'Cash on delivery' }, { value: 'momo', label: 'Mobile Money (record only)' }])
         ],
         adminStore: [
@@ -11206,15 +11532,20 @@ function getSectionActionForm(action, context = {}) {
             ugxActionField('walletCredit', 'Initial wallet credit (UGX)')
         ],
         adminProduct: [
-            selectActionField('vendorName', 'Store', (adminVendors.filter(vendor => String(vendor.status || '').toLowerCase() === 'active').length
-                ? adminVendors.filter(vendor => String(vendor.status || '').toLowerCase() === 'active')
-                : adminVendors).map(vendor => ({ value: vendor.name, label: vendor.name }))),
+            selectActionField('merchantId', 'Store', adminVendors.map(vendor => ({
+                value: vendor.id,
+                label: `${vendor.name} · ${vendor.status || 'pending'}`
+            }))),
             actionField('name', 'Menu item name', { required: true }),
             actionField('category', 'Category', { required: true }),
             ugxActionField('price', 'Price (UGX)'),
             actionField('addons', 'Modifiers / add-ons (name=price; …)', { placeholder: 'Rice=0; Matooke=1,000' }),
             actionField('image', 'Photo URL', { type: 'url', autocomplete: 'url' }),
-            actionField('photo', 'Dish photo', { type: 'file', accept: 'image/jpeg,image/png,image/webp' }),
+            actionField('photo', 'Dish photo', {
+                type: 'file',
+                accept: 'image/jpeg,image/png,image/webp',
+                help: 'Center-cropped to 4:3 and resized to 1080 px max for low-data uploads.'
+            }),
             actionField('description', 'Description', { type: 'textarea' })
         ],
         adminCategory: [
@@ -11234,7 +11565,7 @@ function getSectionActionForm(action, context = {}) {
             actionField('recipient', 'Recipient', { required: true }),
             ugxActionField('amount', 'Payout amount (UGX)'),
             selectActionField('method', 'Payout method', [{ value: 'momo', label: 'Mobile Money' }, { value: 'bank', label: 'Bank transfer' }]),
-            actionField('reference', 'Payment reference'),
+            actionField('reference', 'Payment reference', { required: true }),
             actionField('note', 'Note')
         ],
         adminCategoryBulk: [
@@ -11245,8 +11576,13 @@ function getSectionActionForm(action, context = {}) {
             actionField('phone', 'Customer phone', { type: 'tel', required: true }),
             selectActionField('fulfillment', 'Fulfilment', [{ value: 'dine-in', label: 'Dine-in' }, { value: 'delivery', label: 'Delivery' }]),
             actionField('address', 'Landmark / delivery address', { required: true }),
-            actionField('items', 'Items and quantities', { type: 'textarea', required: true }),
-            ugxActionField('total', 'Total (UGX)'),
+            actionField('items', 'Menu items and quantities', {
+                type: 'textarea',
+                required: true,
+                placeholder: 'Chicken biryani x 2; Fresh juice x 1',
+                help: 'Use exact approved menu item names, formatted as Dish name x quantity; separate items with semicolons or new lines.'
+            }),
+            ugxActionField('total', 'Expected total (UGX, optional)', false),
             selectActionField('payment', 'Payment', [{ value: 'cash_on_delivery', label: 'Cash' }, { value: 'momo', label: 'Mobile Money' }])
         ],
         merchantCategory: [actionField('name', 'Category name', { required: true })],
@@ -11255,7 +11591,11 @@ function getSectionActionForm(action, context = {}) {
             actionField('category', 'Category', { required: true }),
             ugxActionField('price', 'Price (UGX)'),
             actionField('addons', 'Add-on groups (name=price; …)'),
-            actionField('photo', 'Dish photo', { type: 'file', accept: 'image/jpeg,image/png,image/webp' }),
+            actionField('photo', 'Dish photo', {
+                type: 'file',
+                accept: 'image/jpeg,image/png,image/webp',
+                help: 'Center-cropped to 4:3 and resized to 1080 px max for low-data uploads.'
+            }),
             actionField('image', 'Photo URL', { type: 'url' }),
             actionField('description', 'Description', { type: 'textarea' })
         ],
@@ -11289,9 +11629,13 @@ function getSectionActionForm(action, context = {}) {
         ],
         riderWallet: [
             selectActionField('requestType', 'Request type', [{ value: 'withdrawal', label: 'Request MoMo withdrawal' }, { value: 'settle-cod', label: 'Submit COD settlement' }]),
+            selectActionField('method', 'Payout / settlement method', [{ value: 'momo', label: 'Mobile Money' }, { value: 'bank', label: 'Bank transfer' }]),
             ugxActionField('amount', 'Amount (UGX)'),
-            actionField('transactionId', 'Mobile Money transaction ID', { placeholder: 'Required for COD settlement' }),
-            actionField('phone', 'MoMo phone number', { type: 'tel' })
+            actionField('orderId', 'Delivered COD order ID', { placeholder: 'Required for COD settlement' }),
+            actionField('transactionId', 'Settlement transaction / reference', { placeholder: 'Required for COD settlement' }),
+            actionField('phone', 'MoMo phone number', { type: 'tel' }),
+            actionField('account', 'Bank account number'),
+            actionField('accountName', 'Registered account name')
         ],
         riderKyc: [
             selectActionField('documentType', 'Document type', [
@@ -11395,7 +11739,22 @@ async function uploadRiderKycDocument(values) {
     return { ...values, document: undefined, storagePath: path };
 }
 
-async function saveToolbarAction(action, values, container, recordKey, title) {
+function parseManualOrderItems(value) {
+    const lines = String(value || '').split(/[;\r\n]+/).map(line => line.trim()).filter(Boolean);
+    if (!lines.length || lines.length > 30) {
+        throw new Error('Enter between 1 and 30 menu item lines.');
+    }
+    return lines.map((line, index) => {
+        const match = line.match(/^(.+?)\s+x\s*(\d+)$/i);
+        const quantity = Number(match?.[2]);
+        if (!match || !match[1].trim() || !Number.isSafeInteger(quantity) || quantity < 1 || quantity > 30) {
+            throw new Error(`Menu item line ${index + 1} must be formatted as Dish name x quantity.`);
+        }
+        return { name: match[1].trim(), quantity };
+    });
+}
+
+async function saveToolbarAction(action, values, container, recordKey, title, context = {}) {
     const trimmed = Object.fromEntries(Object.entries(values).map(([key, value]) =>
         [key, typeof value === 'string' ? value.trim() : value]
     ));
@@ -11439,16 +11798,77 @@ async function saveToolbarAction(action, values, container, recordKey, title) {
         showToast('Store ordering activation completed.');
         return true;
     }
-    if (action === 'adminManualOrder') {
-        const total = Number(trimmed.total);
-        if (!Number.isSafeInteger(total) || total < 1) throw new Error('Enter a positive whole UGX order total.');
-        saveLocalActionCollection('kiryaAdminManualOrders', {
-            ...trimmed,
-            total,
-            status: 'draft',
-            createdAt: new Date().toISOString()
-        }, container, 'Manual order draft saved on this device');
-        showToast('Manual order saved on this device; it has not been submitted to the live delivery queue.');
+    if (action === 'adminManualOrder' || action === 'merchantWalkIn') {
+        const requestId = context.requestId;
+        if (!requestId) throw new Error('This form could not be assigned a safe request ID. Close it and try again.');
+        const expectedTotal = trimmed.total === '' || trimmed.total === undefined
+            ? undefined
+            : Number(trimmed.total);
+        if (expectedTotal !== undefined &&
+            (!Number.isSafeInteger(expectedTotal) || expectedTotal < 0)) {
+            throw new Error('Enter an expected total as a whole UGX amount.');
+        }
+        const { createStaffManualOrder } = await import('./modules/customer-auth.js');
+        const result = await createStaffManualOrder({
+            ...(action === 'adminManualOrder' ? { merchantId: trimmed.merchantId } : {}),
+            requestId,
+            customerName: trimmed.customerName,
+            phone: trimmed.phone,
+            fulfillment: trimmed.fulfillment,
+            address: trimmed.address,
+            items: parseManualOrderItems(trimmed.items),
+            payment: trimmed.payment === 'cod' ? 'cash_on_delivery' : trimmed.payment,
+            ...(expectedTotal === undefined ? {} : { expectedTotal })
+        });
+        if (action === 'adminManualOrder') await refreshAdminLiveOperations();
+        else await refreshMerchantLiveOrders();
+        showToast(`Order ${result.id} created · ${formatMerchantCurrency(result.total)}.`);
+        return true;
+    }
+    if (action === 'merchantPayout' || action === 'riderWallet') {
+        const amount = Number(trimmed.amount);
+        if (!Number.isSafeInteger(amount) || amount < 1) {
+            throw new Error('Enter a whole UGX amount greater than zero.');
+        }
+        const requestId = context.requestId;
+        if (!requestId) throw new Error('This form could not be assigned a safe request ID. Close it and try again.');
+        const requestType = action === 'merchantPayout'
+            ? 'payout'
+            : trimmed.requestType === 'settle-cod' ? 'cod-settlement' : 'withdrawal';
+        const result = await (await import('./modules/customer-auth.js')).createStaffPayoutRequest({
+            requestId,
+            requestType,
+            amount,
+            method: trimmed.method,
+            account: trimmed.account || '',
+            accountName: trimmed.accountName || '',
+            phone: trimmed.phone || '',
+            orderId: trimmed.orderId || '',
+            transactionId: trimmed.transactionId || ''
+        });
+        showToast(result.repeated
+            ? 'This payout request was already received by Admin.'
+            : 'Payout request sent to Admin for manual review; no transfer has been initiated.');
+        return true;
+    }
+    if (action === 'adminPayout') {
+        const amount = Number(trimmed.amount);
+        if (!Number.isSafeInteger(amount) || amount < 1) {
+            throw new Error('Enter a whole UGX payout amount greater than zero.');
+        }
+        const { recordAdminManualPayout } = await import('./modules/customer-auth.js');
+        const result = await recordAdminManualPayout({
+            requestId: context.requestId,
+            recipient: trimmed.recipient,
+            amount,
+            method: trimmed.method,
+            reference: trimmed.reference,
+            note: trimmed.note || ''
+        });
+        const refreshed = await loadAdminStaffPayoutRequests();
+        showToast(refreshed
+            ? result.repeated ? 'This manual payout record was already saved to Firebase.' : 'Manual payout record saved to Firebase.'
+            : 'Manual payout was saved to Firebase, but the list could not be refreshed.');
         return true;
     }
     if (action === 'adminCategory') {
@@ -11547,9 +11967,20 @@ async function saveToolbarAction(action, values, container, recordKey, title) {
     }
     if (action === 'adminProduct' || action === 'merchantDish') {
         let image = trimmed.image || '';
+        let photoDataUrl = '';
+        const price = Number(trimmed.price);
+        if (!Number.isSafeInteger(price) || price < 1) {
+            throw new Error('Enter a whole UGX price greater than zero.');
+        }
         if (values.photo instanceof Blob && values.photo.size) {
-            const compressed = await prepareImageForUpload(values.photo);
-            image = await readImageAsDataUrl(compressed);
+            const compressed = await prepareImageForUpload(values.photo, {
+                forceResize: true,
+                maxDimension: 1080,
+                aspectRatio: 4 / 3,
+                targetBytes: 150_000
+            });
+            photoDataUrl = await readImageAsDataUrl(compressed);
+            image = '';
         }
         const addons = String(trimmed.addons || '').split(';').map(value => value.trim()).filter(Boolean).map(value => {
             const separator = value.lastIndexOf('=');
@@ -11559,75 +11990,60 @@ async function saveToolbarAction(action, values, container, recordKey, title) {
             return { name, price };
         });
         if (action === 'adminProduct') {
-            const vendor = trimmed.vendorName;
-            const product = {
-                id: `admin-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-                vendorName: vendor,
+            const { saveMerchantMenuItem, listAdminMerchantMenu } =
+                await import('./modules/customer-auth.js');
+            await saveMerchantMenuItem({
+                merchantId: trimmed.merchantId,
+                ...(context.itemId ? { itemId: context.itemId } : {}),
                 name: trimmed.name,
                 category: trimmed.category,
                 description: trimmed.description || '',
-                price: Number(trimmed.price),
+                price,
                 image,
-                addons,
-                active: false,
-                sample: false,
-                source: 'admin'
-            };
-            if (!Number.isSafeInteger(product.price) || product.price < 1) throw new Error('Enter a whole UGX price greater than zero.');
-            const products = [...getAdminVendorProducts(), product];
-            if (!saveAdminVendorProducts(products)) throw new Error('The menu item could not be saved.');
+                photoDataUrl,
+                addons
+            });
+            adminVendorProducts = await listAdminMerchantMenu();
             renderAdminProducts();
+            showToast('Menu item saved to Firebase.');
         } else {
-            const item = {
-                id: Math.max(0, ...merchantMenuItems.map(record => record.id)) + 1,
+            const { saveMerchantMenuItem, listMerchantMenu } =
+                await import('./modules/customer-auth.js');
+            const product = await saveMerchantMenuItem({
+                ...(context.itemId ? { itemId: context.itemId } : {}),
                 name: trimmed.name,
                 category: trimmed.category,
-                price: Number(trimmed.price),
+                price,
                 addons,
                 image,
-                img: '',
-                description: trimmed.description || '',
-                ingredients: '',
-                active: true
-            };
-            if (!Number.isSafeInteger(item.price) || item.price < 1) throw new Error('Enter a whole UGX price greater than zero.');
-            merchantMenuItems = [...merchantMenuItems, item];
-            if (!saveMerchantCollection('kiryaMerchantMenu', merchantMenuItems)) throw new Error('The dish could not be saved.');
+                photoDataUrl,
+                description: trimmed.description || ''
+            });
+            merchantMenuItems = await listMerchantMenu();
             renderMerchantMenuItems();
+            updateMerchantMenuCount();
+            renderMerchantKioskProducts();
             updateMerchantAnalytics();
+            showToast(product.approvalStatus === 'approved'
+                ? 'Dish saved to Firebase.'
+                : 'Dish saved to Firebase and sent for admin approval.');
         }
-        saveSectionActionRecord(container, recordKey, 'Menu item saved', trimmed);
-        showToast('Menu item saved.');
         return true;
     }
     if (action === 'merchantCategory') {
         const categories = JSON.parse(localStorage.getItem('kiryaMerchantCategories') || '[]');
         if (!Array.isArray(categories)) throw new Error('Saved menu categories are invalid.');
         const next = [...new Set([...categories, trimmed.name])];
-        localStorage.setItem('kiryaMerchantCategories', JSON.stringify(next));
+        await (await import('./modules/customer-auth.js')).saveMerchantMenuCategory(trimmed.name);
+        try {
+            localStorage.setItem('kiryaMerchantCategories', JSON.stringify(next));
+        } catch (error) {
+            console.error('Unable to cache the saved menu categories.', error);
+        }
         const select = document.getElementById('editItemCategory');
         if (select && ![...select.options].some(option => option.value === trimmed.name)) {
             select.add(new Option(trimmed.name, trimmed.name));
         }
-    } else if (action === 'merchantWalkIn') {
-        const order = {
-            id: `walk-in-${Date.now()}`,
-            customer: trimmed.customerName,
-            phone: trimmed.phone,
-            fulfillment: trimmed.fulfillment,
-            deliveryAddress: trimmed.address,
-            items: trimmed.items,
-            total: formatMerchantCurrency(Number(trimmed.total)),
-            received: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-            status: 'new',
-            paymentMethod: trimmed.payment,
-            createdAt: new Date().toISOString()
-        };
-        const amount = Number(trimmed.total);
-        if (!Number.isSafeInteger(amount) || amount < 0) throw new Error('Enter a whole UGX order total.');
-        merchantActiveOrders = [order, ...merchantActiveOrders];
-        if (!saveMerchantCollection('kiryaMerchantActiveOrders', merchantActiveOrders)) throw new Error('The walk-in order could not be saved.');
-        renderMerchantActiveOrders();
     } else if (action === 'merchantHistoryExport') {
         exportMerchantRecords('ingofood-order-history.csv', dummyPastOrders, [
             ['id', 'Order'], ['date', 'Date'], ['customer', 'Customer'], ['total', 'Total UGX'], ['status', 'Status']
@@ -11713,12 +12129,42 @@ async function saveToolbarAction(action, values, container, recordKey, title) {
 }
 
 function openSectionAction(action, title, container, recordKey, description = '', context = {}) {
+    if (action === 'adminPayout') {
+        description = 'Record a transfer completed outside the app. This form does not initiate a Mobile Money or bank payment.';
+    } else if (action === 'merchantPayout') {
+        description = 'Requests are sent to Admin for manual verification and payment. Available balance is not calculated until payout rules are configured; submitting does not initiate a transfer.';
+    } else if (action === 'riderWallet') {
+        description = 'Withdrawal and COD settlement requests are sent to Admin for review. COD settlement must match a delivered order and its full collected amount; no transfer is initiated.';
+    }
+    if (['adminManualOrder', 'merchantWalkIn', 'merchantPayout', 'riderWallet', 'adminPayout'].includes(action) &&
+        !context.requestId) {
+        const requestId = globalThis.crypto?.randomUUID?.();
+        if (!requestId) {
+            showToast('This browser cannot securely identify the request. Update the browser and try again.');
+            return;
+        }
+        context = { ...context, requestId };
+    }
     if (action === 'adminStore' && !adminDeliveryLocationDirectoryLoaded) {
         void loadAdminDeliveryLocationDirectory().then(() => {
             openSectionAction(action, title, container, recordKey, description, context);
         }).catch(error => {
             console.error('Unable to load store onboarding locations.', error);
             showToast(error.message || 'Store locations could not be loaded.');
+        });
+        return;
+    }
+    if (['adminProduct', 'adminManualOrder'].includes(action) && !adminVendors.length) {
+        void refreshAdminVendors().then(loaded => {
+            if (!loaded) {
+                showToast('The production store list could not be loaded. Check the admin status message and retry.');
+                return;
+            }
+            if (!adminVendors.length) {
+                showToast('Add a production restaurant before creating store orders or menu items.');
+                return;
+            }
+            openSectionAction(action, title, container, recordKey, description, context);
         });
         return;
     }
@@ -11735,11 +12181,20 @@ function openSectionAction(action, title, container, recordKey, description = ''
         const type = container.dataset.section.replace(/^location/, '').replace(/s$/, '').toLowerCase();
         context = { ...context, type: type === 'cities' ? 'city' : type === 'towns' ? 'town' : type, label: title.replace(/ directory$/i, '') };
     }
-    const fields = getSectionActionForm(action, context);
+    const fields = getSectionActionForm(action, context).map(field =>
+        context.initialValues && Object.prototype.hasOwnProperty.call(context.initialValues, field.name)
+            ? { ...field, defaultValue: context.initialValues[field.name] }
+            : field
+    );
     if (!fields.length) {
         if (action === 'adminDeliveryRefresh') {
             void renderAdminDeliveries();
             showToast('Delivery records refreshed.');
+        } else if (action === 'adminPayoutRefresh') {
+            void loadAdminStaffPayoutRequests().then(loaded => {
+                if (loaded) showToast('Payout requests refreshed from Firebase.');
+                else showToast('Payout requests could not be refreshed. Check the table for details.');
+            });
         } else if (action === 'riderTaskRefresh') {
             void refreshRiderOperationalWorkspace();
             showToast('Delivery queue refreshed.');
@@ -11750,7 +12205,7 @@ function openSectionAction(action, title, container, recordKey, description = ''
         title,
         description,
         fields,
-        onSave: values => saveToolbarAction(action, values, container, recordKey, title)
+        onSave: values => saveToolbarAction(action, values, container, recordKey, title, context)
     });
 }
 
@@ -11779,6 +12234,7 @@ function addSectionToolbar(container, title, recordKey, actions, subtitle = '') 
 }
 
 function initializeSectionActionToolbars() {
+    bindAdminStaffPayoutRequests();
     const adminActions = {
         overview: [{ action: 'adminManualOrder', label: '+ Create Manual Order' }],
         orders: [{ action: 'adminManualOrder', label: '+ Add Manual Order' }],
@@ -11798,7 +12254,10 @@ function initializeSectionActionToolbars() {
         ],
         approvals: [{ action: 'adminDeliveryRefresh', label: 'Refresh Queue' }],
         deliveries: [{ action: 'adminDeliveryRefresh', label: 'Refresh Deliveries' }],
-        payouts: [{ action: 'adminPayout', label: '+ Record Payout' }],
+        payouts: [
+            { action: 'adminPayout', label: '+ Record Payout' },
+            { action: 'adminPayoutRefresh', label: 'Refresh Payout Requests', variant: 'secondary' }
+        ],
         promotions: [{ action: 'adminPromo', label: '+ Add Promo Code' }],
         settings: [
             { action: 'deliveryZone', label: '+ Add Delivery Zone' },
@@ -11877,4 +12336,5 @@ function initializeSectionActionToolbars() {
 }
 
 initializeSectionActionToolbars();
+initializeOrderSoundAlerts();
 initAdBanner();

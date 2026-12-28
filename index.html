@@ -1137,7 +1137,10 @@
                 <h3 id="adminLiveOperationsHeading">Live order operations</h3>
                 <p class="admin-vendor-description">Server-backed orders and currently available verified riders. Dispatching a ready order creates a five-minute rider offer.</p>
               </div>
-              <button class="mini-btn" id="adminLiveOperationsRefresh" type="button">Refresh live queue</button>
+              <div class="admin-live-operations-actions">
+                <button class="mini-btn" id="adminSoundAlerts" type="button" aria-pressed="false">Sound Alerts: OFF</button>
+                <button class="mini-btn" id="adminLiveOperationsRefresh" type="button">Refresh live queue</button>
+              </div>
             </div>
             <p id="adminLiveOperationsStatus" class="login-status" role="status" aria-live="polite">Loading live orders and rider availability…</p>
             <div id="adminLiveOperationsList" class="admin-live-operations-list" aria-live="polite"></div>
@@ -1307,13 +1310,13 @@
               <span class="tiny-pill" id="adminUserCount">0 users</span>
             </div>
             <form class="admin-vendor-form" id="adminBusinessCatalogForm">
-              <h4>Onboard a real Mbale business</h4>
+              <h4>Onboard a real Ugandan business</h4>
               <p class="admin-vendor-description">New catalog records stay pending and cannot accept orders until a merchant account is linked and an administrator activates ordering. Do not enter sample or unconfirmed business details.</p>
               <div class="admin-vendor-form-grid">
                 <label>Business name<input name="name" type="text" maxlength="120" required /></label>
                 <label>Business WhatsApp phone<input name="phone" type="tel" maxlength="32" autocomplete="tel" /></label>
                 <label>Business category<select name="category" required><option value="Restaurant">Restaurant</option><option value="Grocery">Grocery</option><option value="Retail">Retail</option><option value="Pharmacy">Pharmacy</option></select></label>
-                <label>Mbale street / area address<input name="address" type="text" minlength="8" maxlength="300" required /></label>
+                <label>Street / area address<input name="address" type="text" minlength="8" maxlength="300" required /></label>
                 <label>Nearby landmark<input name="landmark" type="text" maxlength="120" required /></label>
                 <label>Delivery fee (UGX)<input name="deliveryFee" type="number" min="0" max="1000000" step="1" required /></label>
                 <label>Minimum order (UGX)<input name="minimumOrder" type="number" min="0" max="10000000" step="1" required /></label>
@@ -1498,6 +1501,7 @@
 
         <div class="admin-section" data-section="products">
           <div class="dashboard-card">
+            <p id="adminProductSyncStatus" class="login-status" role="status" aria-live="polite">Menu records load from Firebase when the admin workspace opens.</p>
             <div class="section-header">
               <div>
                 <h3>Product catalog</h3>
@@ -1562,7 +1566,10 @@
           <div class="dashboard-card">
             <div class="section-header">
               <div><h3>Live order management</h3><p class="admin-vendor-description">Server-backed order states, rider assignment, WhatsApp dispatch, and append-only action history.</p></div>
-              <span class="tiny-pill" id="adminOrderCount">0 orders</span>
+              <div class="admin-live-operations-actions">
+                <button class="mini-btn" id="adminOrdersSoundAlerts" type="button" aria-pressed="false">Sound Alerts: OFF</button>
+                <span class="tiny-pill" id="adminOrderCount">0 orders</span>
+              </div>
             </div>
             <div class="admin-vendor-controls admin-record-controls">
               <label class="merchant-visually-hidden" for="adminOrderSearch">Search orders</label>
@@ -1623,6 +1630,15 @@
               <table class="admin-table admin-vendor-table">
                 <thead><tr><th>Order / item</th><th>Rider</th><th>Commission</th><th>Payout status</th><th>Actions</th></tr></thead>
                 <tbody id="adminMarketplacePayouts" aria-live="polite"></tbody>
+              </table>
+            </div>
+            <div class="section-header">
+              <div><h3>Merchant and rider payout requests</h3><p class="admin-vendor-description">Requests remain pending until an administrator verifies and records the manual transfer.</p></div>
+            </div>
+            <div class="table-wrap admin-vendor-table-wrap">
+              <table class="admin-table admin-vendor-table">
+                <thead><tr><th>Recipient / request</th><th>Type</th><th>Amount</th><th>Status</th><th>Actions</th></tr></thead>
+                <tbody id="adminStaffPayoutRequests" aria-live="polite"><tr><td colspan="5" class="empty-state">Use “Refresh payout requests” to load cloud requests.</td></tr></tbody>
               </table>
             </div>
           </div>
@@ -1710,7 +1726,10 @@
     <section class="merchant-record-panel" aria-labelledby="merchantLiveOrdersHeading">
       <div class="merchant-section-heading">
         <h2 id="merchantLiveOrdersHeading">Live order inbox</h2>
-        <button class="merchant-button-primary" id="merchantLiveOrderRefresh" type="button">Refresh orders</button>
+        <div class="merchant-live-order-actions">
+          <button class="merchant-button-secondary" id="merchantSoundAlerts" type="button" aria-pressed="false">Sound Alerts: OFF</button>
+          <button class="merchant-button-primary" id="merchantLiveOrderRefresh" type="button">Refresh orders</button>
+        </div>
       </div>
       <p>Server-backed orders assigned to this business. Only its linked merchant account can view or update them.</p>
       <div id="merchantLiveOrderList" class="merchant-active-order-list" aria-live="polite">Loading orders…</div>
@@ -1937,6 +1956,7 @@
     <div class="generic-title">Manage Menu</div>
   </div>
   <div class="generic-content" id="merchantMenuContent">
+    <p id="merchantMenuSyncStatus" role="status" aria-live="polite">Menu items sync with Firebase when this section opens.</p>
     <div class="merchant-record-toolbar"><label class="merchant-visually-hidden" for="merchantMenuSearch">Search menu items</label><input class="merchant-record-search" id="merchantMenuSearch" type="search" placeholder="Search by item or category"></div>
     <div id="merchantMenuList" aria-live="polite"></div>
   </div>

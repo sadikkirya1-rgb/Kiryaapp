@@ -78,6 +78,7 @@ export function openFormModal({ title, description = '', fields, submitLabel = '
                 element.textContent = option.label;
                 control.appendChild(element);
             });
+            if (field.defaultValue !== undefined) control.value = String(field.defaultValue);
         } else if (field.type === 'textarea') {
             control.rows = field.rows || 3;
             control.maxLength = field.maxLength || 1000;

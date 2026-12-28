@@ -1,6 +1,28 @@
 {
   "indexes": [
     {
+      "collectionGroup": "merchants",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "status",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "orderingEnabled",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "orderingOpen",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "sampleData",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
       "collectionGroup": "orders",
       "queryScope": "COLLECTION",
       "fields": [

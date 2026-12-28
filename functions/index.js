@@ -45,6 +45,33 @@ const initialAdminEmail = 'sadikkirya@gmail.com';
 const deliveryLocationCollection = 'deliveryLocationDirectory';
 const categoryCollection = 'customerCategories';
 
+async function uploadMenuImage(merchantId, itemId, dataUrl) {
+    if (typeof dataUrl !== 'string' || dataUrl.length > 250_000) {
+        throw new HttpsError('invalid-argument', 'The compressed menu photo is too large.');
+    }
+    const match = dataUrl.match(/^data:image\/jpeg;base64,([A-Za-z0-9+/]+={0,2})$/);
+    if (!match) throw new HttpsError('invalid-argument', 'Menu photos must be compressed JPEG images.');
+    const image = Buffer.from(match[1], 'base64');
+    if (image.length < 1 || image.length > 150_000) {
+        throw new HttpsError('invalid-argument', 'Menu photos must be no larger than 150 KB.');
+    }
+
+    const token = randomBytes(16).toString('hex');
+    const path = `menu-images/${merchantId}/${itemId}-${token}.jpg`;
+    const bucket = getStorage().bucket();
+    await bucket.file(path).save(image, {
+        resumable: false,
+        metadata: {
+            contentType: 'image/jpeg',
+            metadata: { firebaseStorageDownloadTokens: token }
+        }
+    });
+    return {
+        path,
+        url: `https://firebasestorage.googleapis.com/v0/b/${bucket.name}/o/${encodeURIComponent(path)}?alt=media&token=${token}`
+    };
+}
+
 function normalizeDeliveryLocationNodeSnapshot(snapshot) {
     const node = snapshot.data();
     return {
@@ -370,9 +397,12 @@ function appendOrderActionLog(transaction, orderRef, {
     fromStatus,
     toStatus,
     reason,
-    cashAmount
+    cashAmount,
+    logId
 }) {
-    const actionLogRef = orderRef.collection('actionLogs').doc();
+    const actionLogRef = logId
+        ? orderRef.collection('actionLogs').doc(logId)
+        : orderRef.collection('actionLogs').doc();
     transaction.create(actionLogRef, {
         action,
         performedByRole: actorRole,
@@ -702,8 +732,8 @@ export const createStaffAccount = onCall({ region, maxInstances: 5 }, async requ
                 const merchant = merchantSnapshot.data();
                 const currentOwnerUid = privateSnapshot.data()?.ownerUid;
                 if (!merchantSnapshot.exists || !['pending', 'active'].includes(merchant.status) ||
-                    merchant.town !== 'Mbale City' || merchant.sampleData === true) {
-                    throw new HttpsError('failed-precondition', 'Assign merchant accounts only to a real Mbale business record, not a launch sample.');
+                    merchant.sampleData === true) {
+                    throw new HttpsError('failed-precondition', 'Assign merchant accounts only to a real, non-sample business record.');
                 }
                 if (currentOwnerUid && currentOwnerUid !== user.uid) {
                     throw new HttpsError('already-exists', 'That business already has a merchant account owner.');
@@ -813,7 +843,10 @@ export const bootstrapFirstAdmin = onCall({ region, maxInstances: 2 }, async req
 export const listCustomerCatalog = onCall({ region, maxInstances: 5 }, async () => {
     const db = getFirestore();
     const merchantsSnapshot = await db.collection('merchants')
-        .where('town', '==', 'Mbale City')
+        .where('status', '==', 'active')
+        .where('orderingEnabled', '==', true)
+        .where('orderingOpen', '==', true)
+        .where('sampleData', '==', false)
         .limit(50)
         .get();
     const vendors = await Promise.all(merchantsSnapshot.docs
@@ -847,7 +880,8 @@ export const listCustomerCatalog = onCall({ region, maxInstances: 5 }, async () 
                 deliveryFee: Number.isSafeInteger(merchant.deliveryFee) ? merchant.deliveryFee : null,
                 minimumOrder: Number.isSafeInteger(merchant.minimumOrder) ? merchant.minimumOrder : null,
                 products: productsSnapshot.docs
-                    .filter(productDocument => productDocument.data().sampleData !== true)
+                    .filter(productDocument => productDocument.data().sampleData !== true &&
+                        productDocument.data().inStock === true)
                     .map(productDocument => ({
                         id: productDocument.id,
                         name: String(productDocument.data().name || ''),
@@ -855,12 +889,13 @@ export const listCustomerCatalog = onCall({ region, maxInstances: 5 }, async () 
                         description: String(productDocument.data().description || ''),
                         price: Number.isSafeInteger(productDocument.data().price) ? productDocument.data().price : 0,
                         image: String(productDocument.data().image || ''),
+                        inStock: true,
                         addons: Array.isArray(productDocument.data().addons)
                             ? productDocument.data().addons.filter(addon =>
                                 addon && typeof addon.id === 'string' &&
                                 /^[a-z0-9_-]{1,80}$/.test(addon.id) &&
                                 typeof addon.name === 'string' && addon.name.trim() &&
-                                Number.isSafeInteger(addon.price) && addon.price > 0
+                                Number.isSafeInteger(addon.price) && addon.price >= 0
                             ).map(addon => ({
                                 id: addon.id,
                                 name: addon.name,
@@ -975,7 +1010,7 @@ export const saveMerchantCatalog = onCall({ region, maxInstances: 5 }, async req
         const addons = rawAddons.map(addon => {
             if (!addon || typeof addon !== 'object' ||
                 typeof addon.name !== 'string' || !addon.name.trim() || addon.name.trim().length > 80 ||
-                !Number.isSafeInteger(addon.price) || addon.price < 1 || addon.price > 1000000) {
+                !Number.isSafeInteger(addon.price) || addon.price < 0 || addon.price > 1000000) {
                 throw new HttpsError('invalid-argument', `Catalogue item ${index + 1} has an invalid add-on.`);
             }
             const addonSlug = addon.name.trim().toLowerCase()
@@ -995,7 +1030,9 @@ export const saveMerchantCatalog = onCall({ region, maxInstances: 5 }, async req
             category: product.category.trim(),
             description: (product.description || '').trim().slice(0, 500),
             price: product.price,
-            addons
+            addons,
+            inStock: true,
+            approvalStatus: 'approved'
         };
     });
     if (new Set(normalizedProducts.map(product => product.id)).size !== normalizedProducts.length) {
@@ -1080,6 +1117,306 @@ export const saveMerchantCatalog = onCall({ region, maxInstances: 5 }, async req
     return { merchantId: merchantRef.id, status, orderingEnabled: false };
 });
 
+export const listMerchantMenu = onCall({ region, maxInstances: 5 }, async request => {
+    const staff = await requireStaffAccount(request, 'merchant');
+    if (typeof staff.merchantId !== 'string' || !staff.merchantId) {
+        throw new HttpsError('failed-precondition', 'This merchant account is not linked to a business.');
+    }
+    const snapshot = await getFirestore().collection('merchants').doc(staff.merchantId)
+        .collection('menuItems').limit(500).get();
+    return {
+        items: snapshot.docs.filter(document => document.data().deleted !== true).map(document => ({
+            id: document.id,
+            ...document.data(),
+            source: 'firestore',
+            updatedAt: timestampToIso(document.data().updatedAt),
+            createdAt: timestampToIso(document.data().createdAt)
+        }))
+    };
+});
+
+export const saveMerchantMenuCategory = onCall({ region, maxInstances: 5 }, async request => {
+    const staff = await requireStaffAccount(request, 'merchant');
+    const name = typeof request.data?.name === 'string' ? request.data.name.trim() : '';
+    if (!name || name.length > 80) {
+        throw new HttpsError('invalid-argument', 'Enter a menu category name of 80 characters or fewer.');
+    }
+    if (typeof staff.merchantId !== 'string' || !staff.merchantId) {
+        throw new HttpsError('failed-precondition', 'This merchant account is not linked to a business.');
+    }
+    const merchantRef = getFirestore().collection('merchants').doc(staff.merchantId);
+    const merchantSnapshot = await merchantRef.get();
+    if (!merchantSnapshot.exists || merchantSnapshot.data().sampleData === true) {
+        throw new HttpsError('not-found', 'This production business is not available.');
+    }
+    await merchantRef.update({
+        menuCategories: FieldValue.arrayUnion(name),
+        updatedAt: FieldValue.serverTimestamp()
+    });
+    return { name };
+});
+
+export const listAdminMerchantMenu = onCall({ region, maxInstances: 5 }, async request => {
+    await requireStaffAccount(request, 'admin');
+    const snapshot = await getFirestore().collectionGroup('menuItems').limit(500).get();
+    const records = snapshot.docs.map(document => ({
+        ...document.data(),
+        id: document.id,
+        merchantId: document.ref.parent.parent.id,
+        source: 'firestore'
+    })).filter(item => item.deleted !== true);
+    const merchantIds = [...new Set(records.map(item => item.merchantId))];
+    const merchantSnapshots = await Promise.all(merchantIds.map(id =>
+        getFirestore().collection('merchants').doc(id).get()
+    ));
+    const merchantNames = new Map(merchantSnapshots.map(document => [
+        document.id,
+        String(document.data()?.name || 'Business')
+    ]));
+    return {
+        items: records.map(item => ({
+            ...item,
+            vendorName: merchantNames.get(item.merchantId) || 'Business',
+            updatedAt: timestampToIso(item.updatedAt),
+            createdAt: timestampToIso(item.createdAt)
+        }))
+    };
+});
+
+export const saveMerchantMenuItem = onCall({ region, maxInstances: 10 }, async request => {
+    const isAdmin = request.auth?.token?.role === 'admin';
+    const staff = await requireStaffAccount(request, isAdmin ? 'admin' : 'merchant');
+    const data = request.data;
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+        throw new HttpsError('invalid-argument', 'Menu item details are required.');
+    }
+    const merchantId = isAdmin ? data.merchantId : staff.merchantId;
+    const itemId = typeof data.itemId === 'string' ? data.itemId.trim() : '';
+    const name = typeof data.name === 'string' ? data.name.trim() : '';
+    const category = typeof data.category === 'string' ? data.category.trim() : '';
+    const description = typeof data.description === 'string' ? data.description.trim() : '';
+    const price = data.price;
+    const requestedInStock = data.inStock;
+    const requestedActive = data.active;
+    const rawAddons = data.addons === undefined ? [] : data.addons;
+    const imageUrl = typeof data.image === 'string' ? data.image.trim() : '';
+    if (typeof merchantId !== 'string' || !/^[A-Za-z0-9_-]{1,120}$/.test(merchantId) ||
+        (itemId && !/^[A-Za-z0-9_-]{1,120}$/.test(itemId)) ||
+        !name || name.length > 160 || !category || category.length > 80 ||
+        description.length > 500 || !Number.isSafeInteger(price) || price < 1 || price > 100000000 ||
+        (requestedInStock !== undefined && typeof requestedInStock !== 'boolean') ||
+        (requestedActive !== undefined && typeof requestedActive !== 'boolean') ||
+        !Array.isArray(rawAddons) || rawAddons.length > 10 ||
+        (imageUrl && (!/^https:\/\//i.test(imageUrl) || imageUrl.length > 2000))) {
+        throw new HttpsError('invalid-argument', 'The menu item contains invalid fields or a non-whole UGX price.');
+    }
+    const addons = rawAddons.map((addon, index) => {
+        if (!addon || typeof addon !== 'object' ||
+            typeof addon.name !== 'string' || !addon.name.trim() || addon.name.trim().length > 80 ||
+            !Number.isSafeInteger(addon.price) || addon.price < 0 || addon.price > 1000000) {
+            throw new HttpsError('invalid-argument', `Add-on ${index + 1} must have a name and a whole UGX price.`);
+        }
+        const slug = addon.name.trim().toLowerCase()
+            .replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60);
+        return { id: slug || `option-${index + 1}`, name: addon.name.trim(), price: addon.price };
+    });
+    if (new Set(addons.map(addon => addon.id)).size !== addons.length) {
+        throw new HttpsError('invalid-argument', 'Add-on names must be unique.');
+    }
+
+    const db = getFirestore();
+    const merchantRef = db.collection('merchants').doc(merchantId);
+    const merchantPrivateRef = db.collection('merchantPrivate').doc(merchantId);
+    const itemRef = itemId ? merchantRef.collection('menuItems').doc(itemId) : merchantRef.collection('menuItems').doc();
+    const [merchantSnapshot, privateSnapshot, existingSnapshot] = await Promise.all([
+        merchantRef.get(),
+        merchantPrivateRef.get(),
+        itemRef.get()
+    ]);
+    if (!merchantSnapshot.exists || merchantSnapshot.data().sampleData === true) {
+        throw new HttpsError('not-found', 'This is not an editable production business.');
+    }
+    if (!isAdmin && privateSnapshot.data()?.ownerUid !== request.auth.uid) {
+        throw new HttpsError('permission-denied', 'This menu belongs to another business.');
+    }
+    if (itemId && !existingSnapshot.exists) {
+        throw new HttpsError('not-found', 'This menu item does not exist.');
+    }
+    const inStock = requestedInStock === undefined
+        ? (existingSnapshot.exists ? existingSnapshot.data().inStock === true : true)
+        : requestedInStock;
+    const active = requestedActive === undefined
+        ? (existingSnapshot.exists ? existingSnapshot.data().active === true : true)
+        : requestedActive;
+
+    const photoDataUrl = data.photoDataUrl === undefined ? '' : data.photoDataUrl;
+    const uploadedImage = photoDataUrl
+        ? await uploadMenuImage(merchantId, itemRef.id, photoDataUrl)
+        : null;
+    const image = uploadedImage?.url || imageUrl || String(existingSnapshot.data()?.image || '');
+    const existingApproval = existingSnapshot.data()?.approvalStatus;
+    const approvalStatus = isAdmin ? 'approved' :
+        existingApproval === 'approved' ? 'approved' :
+            existingApproval === 'rejected' ? 'pending_approval' : 'pending_approval';
+    const item = {
+        name,
+        category,
+        description,
+        price,
+        addons,
+        image,
+        active: isAdmin ? active && inStock : approvalStatus === 'approved' && active && inStock,
+        inStock,
+        approvalStatus,
+        sampleData: false,
+        deleted: false,
+        updatedAt: FieldValue.serverTimestamp(),
+        ...(!existingSnapshot.exists ? { createdAt: FieldValue.serverTimestamp() } : {})
+    };
+    try {
+        const actionRef = itemRef.collection('actionLogs').doc();
+        await db.runTransaction(async transaction => {
+            transaction.set(itemRef, item, { merge: true });
+            transaction.create(actionRef, {
+                action: existingSnapshot.exists ? 'menu_item_updated' : 'menu_item_created',
+                performedByRole: isAdmin ? 'admin' : 'merchant',
+                actorUid: request.auth.uid,
+                actorName: String(staff.displayName || ''),
+                approvalStatus,
+                timestamp: FieldValue.serverTimestamp()
+            });
+        });
+    } catch (error) {
+        if (uploadedImage) {
+            try {
+                await getStorage().bucket().file(uploadedImage.path).delete();
+            } catch (cleanupError) {
+                logger.error('Failed to remove an orphaned menu photo.', {
+                    merchantId,
+                    itemId: itemRef.id,
+                    error: cleanupError
+                });
+            }
+        }
+        throw error;
+    }
+    logger.info('Saved a production menu item.', {
+        merchantId,
+        itemId: itemRef.id,
+        actorUid: request.auth.uid,
+        actorRole: isAdmin ? 'admin' : 'merchant'
+    });
+    return {
+        id: itemRef.id,
+        merchantId,
+        vendorName: String(merchantSnapshot.data().name || ''),
+        name,
+        category,
+        description,
+        price,
+        addons,
+        image,
+        approvalStatus,
+        active: item.active,
+        inStock,
+        source: 'firestore'
+    };
+});
+
+export const setMerchantMenuItemAvailability = onCall({ region, maxInstances: 10 }, async request => {
+    const isAdmin = request.auth?.token?.role === 'admin';
+    const staff = await requireStaffAccount(request, isAdmin ? 'admin' : 'merchant');
+    const merchantId = isAdmin ? request.data?.merchantId : staff.merchantId;
+    const itemId = request.data?.itemId;
+    const inStock = request.data?.inStock;
+    if (typeof merchantId !== 'string' || typeof itemId !== 'string' ||
+        !/^[A-Za-z0-9_-]{1,120}$/.test(merchantId) ||
+        !/^[A-Za-z0-9_-]{1,120}$/.test(itemId) || typeof inStock !== 'boolean') {
+        throw new HttpsError('invalid-argument', 'Choose a valid menu item and stock status.');
+    }
+    const db = getFirestore();
+    const merchantRef = db.collection('merchants').doc(merchantId);
+    const itemRef = merchantRef.collection('menuItems').doc(itemId);
+    const [merchantSnapshot, privateSnapshot, itemSnapshot] = await Promise.all([
+        merchantRef.get(),
+        db.collection('merchantPrivate').doc(merchantId).get(),
+        itemRef.get()
+    ]);
+    if (!merchantSnapshot.exists || !itemSnapshot.exists || itemSnapshot.data().deleted === true) {
+        throw new HttpsError('not-found', 'This menu item is not available.');
+    }
+    if (!isAdmin && privateSnapshot.data()?.ownerUid !== request.auth.uid) {
+        throw new HttpsError('permission-denied', 'This menu belongs to another business.');
+    }
+    const approvalStatus = itemSnapshot.data().approvalStatus || 'pending_approval';
+    await itemRef.update({
+        inStock,
+        active: inStock && approvalStatus === 'approved',
+        updatedAt: FieldValue.serverTimestamp()
+    });
+    return { itemId, inStock, active: inStock && approvalStatus === 'approved' };
+});
+
+export const setMerchantMenuItemApproval = onCall({ region, maxInstances: 5 }, async request => {
+    await requireStaffAccount(request, 'admin');
+    const { merchantId, itemId, approvalStatus } = request.data || {};
+    if (typeof merchantId !== 'string' || !/^[A-Za-z0-9_-]{1,120}$/.test(merchantId) ||
+        typeof itemId !== 'string' || !/^[A-Za-z0-9_-]{1,120}$/.test(itemId) ||
+        !['approved', 'rejected'].includes(approvalStatus)) {
+        throw new HttpsError('invalid-argument', 'Choose a valid menu item and approval decision.');
+    }
+    const itemRef = getFirestore().collection('merchants').doc(merchantId)
+        .collection('menuItems').doc(itemId);
+    const snapshot = await itemRef.get();
+    if (!snapshot.exists || snapshot.data().deleted === true) {
+        throw new HttpsError('not-found', 'This menu item does not exist.');
+    }
+    const inStock = snapshot.data().inStock === true;
+    await itemRef.update({
+        approvalStatus,
+        active: approvalStatus === 'approved' && inStock,
+        reviewedBy: request.auth.uid,
+        reviewedAt: FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp()
+    });
+    return { merchantId, itemId, approvalStatus, active: approvalStatus === 'approved' && inStock };
+});
+
+export const deleteMerchantMenuItem = onCall({ region, maxInstances: 10 }, async request => {
+    const isAdmin = request.auth?.token?.role === 'admin';
+    const staff = await requireStaffAccount(request, isAdmin ? 'admin' : 'merchant');
+    const merchantId = isAdmin ? request.data?.merchantId : staff.merchantId;
+    const itemId = request.data?.itemId;
+    if (typeof merchantId !== 'string' || typeof itemId !== 'string' ||
+        !/^[A-Za-z0-9_-]{1,120}$/.test(merchantId) ||
+        !/^[A-Za-z0-9_-]{1,120}$/.test(itemId)) {
+        throw new HttpsError('invalid-argument', 'Choose a valid menu item.');
+    }
+    const db = getFirestore();
+    const [merchantSnapshot, privateSnapshot] = await Promise.all([
+        db.collection('merchants').doc(merchantId).get(),
+        db.collection('merchantPrivate').doc(merchantId).get()
+    ]);
+    if (!merchantSnapshot.exists || merchantSnapshot.data().sampleData === true) {
+        throw new HttpsError('not-found', 'This is not an editable production business.');
+    }
+    if (!isAdmin && privateSnapshot.data()?.ownerUid !== request.auth.uid) {
+        throw new HttpsError('permission-denied', 'This menu belongs to another business.');
+    }
+    const itemRef = db.collection('merchants').doc(merchantId).collection('menuItems').doc(itemId);
+    const snapshot = await itemRef.get();
+    if (!snapshot.exists || snapshot.data().deleted === true) {
+        throw new HttpsError('not-found', 'This menu item does not exist.');
+    }
+    await itemRef.update({
+        active: false,
+        inStock: false,
+        deleted: true,
+        updatedAt: FieldValue.serverTimestamp()
+    });
+    return { merchantId, itemId, deleted: true };
+});
+
 export const activateMerchantOrdering = onCall({ region, maxInstances: 5 }, async request => {
     await requireStaffAccount(request, 'admin');
     const merchantId = request.data?.merchantId;
@@ -1095,10 +1432,10 @@ export const activateMerchantOrdering = onCall({ region, maxInstances: 5 }, asyn
     ]);
     if (!merchantSnapshot.exists) throw new HttpsError('not-found', 'This business record does not exist.');
     const merchant = merchantSnapshot.data();
-    if (merchant.sampleData === true || merchant.town !== 'Mbale City' ||
+    if (merchant.sampleData === true ||
         !privateSnapshot.data()?.ownerUid || productsSnapshot.empty ||
         !Number.isSafeInteger(merchant.deliveryFee) || !Number.isSafeInteger(merchant.minimumOrder)) {
-        throw new HttpsError('failed-precondition', 'A real Mbale business needs an assigned merchant, active catalogue items, and configured UGX fees before activation.');
+        throw new HttpsError('failed-precondition', 'A real business needs an assigned merchant, active catalogue items, and configured UGX fees before activation.');
     }
     await merchantRef.update({
         status: 'active',
@@ -1162,9 +1499,8 @@ export const setMerchantOrderingAvailability = onCall({ region, maxInstances: 5 
 function validateOrderMerchant(merchant, merchantPrivate) {
     if (merchant.status !== 'active' || merchant.orderingEnabled !== true ||
         merchant.orderingOpen !== true || merchant.sampleData === true ||
-        merchant.town !== 'Mbale City' ||
         typeof merchantPrivate.ownerUid !== 'string' || !merchantPrivate.ownerUid) {
-        throw new HttpsError('failed-precondition', 'This restaurant is not accepting Mbale orders.');
+        throw new HttpsError('failed-precondition', 'This restaurant is not accepting orders.');
     }
     if (!Number.isSafeInteger(merchant.deliveryFee) || merchant.deliveryFee < 0 ||
         !Number.isSafeInteger(merchant.minimumOrder) || merchant.minimumOrder < 0) {
@@ -1425,6 +1761,204 @@ export const createCashOnDeliveryOrder = onCall({ region, maxInstances: 10 }, as
         deliveryFee: order.deliveryFee,
         tipAmount: order.tipAmount || 0,
         total: order.total
+    };
+});
+
+export const createStaffManualOrder = onCall({ region, maxInstances: 10 }, async request => {
+    const isAdmin = request.auth?.token?.role === 'admin';
+    const staff = await requireStaffAccount(request, isAdmin ? 'admin' : 'merchant');
+    const data = request.data;
+    const merchantId = isAdmin ? data?.merchantId : staff.merchantId;
+    const requestId = data?.requestId;
+    const fulfillment = data?.fulfillment;
+    const customerName = typeof data?.customerName === 'string' ? data.customerName.trim() : '';
+    const contactPhone = typeof data?.phone === 'string' ? data.phone.trim() : '';
+    const address = typeof data?.address === 'string' ? data.address.trim() : '';
+    const requestedItems = data?.items;
+    const payment = data?.payment;
+    const expectedTotal = data?.expectedTotal;
+    const notes = typeof data?.notes === 'string' ? data.notes.trim() : '';
+    if (typeof merchantId !== 'string' || !/^[A-Za-z0-9_-]{1,120}$/.test(merchantId) ||
+        typeof requestId !== 'string' ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId) ||
+        !['dine-in', 'delivery'].includes(fulfillment) ||
+        !customerName || customerName.length > 100 ||
+        !/^[+0-9()\s-]{8,24}$/.test(contactPhone) ||
+        !normalizePhoneNumber(contactPhone) ||
+        address.length < 3 || address.length > 500 ||
+        !Array.isArray(requestedItems) || requestedItems.length < 1 || requestedItems.length > 30 ||
+        (data.notes !== undefined && typeof data.notes !== 'string') || notes.length > 500 ||
+        (expectedTotal !== undefined && (!Number.isSafeInteger(expectedTotal) || expectedTotal < 0))) {
+        throw new HttpsError('invalid-argument', 'Enter a valid customer, fulfilment, contact, address, menu selection, and UGX total.');
+    }
+    if (payment !== 'cash_on_delivery') {
+        throw new HttpsError('failed-precondition', 'Mobile Money is not configured. Choose cash on delivery until a payment provider is enabled.');
+    }
+    const normalizedInput = requestedItems.map(item => {
+        if (!item || typeof item !== 'object' ||
+            typeof item.name !== 'string' || !item.name.trim() || item.name.trim().length > 160 ||
+            !Number.isSafeInteger(item.quantity) || item.quantity < 1 || item.quantity > 30) {
+            throw new HttpsError('invalid-argument', 'Each item must include an exact menu name and quantity from 1 to 30.');
+        }
+        return { name: item.name.trim(), quantity: item.quantity };
+    });
+    const contactPhoneE164 = normalizePhoneNumber(contactPhone);
+    const payloadHash = createHash('sha256').update(JSON.stringify({
+        merchantId,
+        fulfillment,
+        customerName,
+        contactPhoneE164,
+        address,
+        items: normalizedInput,
+        payment,
+        expectedTotal: expectedTotal ?? null,
+        notes
+    })).digest('hex');
+    const db = getFirestore();
+    const merchantRef = db.collection('merchants').doc(merchantId);
+    const merchantPrivateRef = db.collection('merchantPrivate').doc(merchantId);
+    const requestRef = db.collection('manualOrderRequests').doc(`${request.auth.uid}_${requestId}`);
+    const orderRef = db.collection('orders').doc();
+    const outcome = await db.runTransaction(async transaction => {
+        const previousRequest = await transaction.get(requestRef);
+        if (previousRequest.exists) {
+            const previous = previousRequest.data();
+            if (previous.payloadHash !== payloadHash) {
+                throw new HttpsError('already-exists', 'This manual order request ID was already used.');
+            }
+            return { ...previous, repeated: true };
+        }
+        const [merchantSnapshot, privateSnapshot, menuSnapshot] = await Promise.all([
+            transaction.get(merchantRef),
+            transaction.get(merchantPrivateRef),
+            transaction.get(merchantRef.collection('menuItems').where('active', '==', true).limit(500))
+        ]);
+        if (!merchantSnapshot.exists || !privateSnapshot.exists ||
+            merchantSnapshot.data().status !== 'active' ||
+            merchantSnapshot.data().orderingEnabled !== true ||
+            merchantSnapshot.data().sampleData === true) {
+            throw new HttpsError('failed-precondition', 'This business is not approved for orders.');
+        }
+        if (typeof privateSnapshot.data().ownerUid !== 'string' || !privateSnapshot.data().ownerUid) {
+            throw new HttpsError('failed-precondition', 'This business does not have an assigned merchant owner.');
+        }
+        if (!isAdmin && privateSnapshot.data().ownerUid !== request.auth.uid) {
+            throw new HttpsError('permission-denied', 'This order cannot be created for another business.');
+        }
+        const productsByName = new Map();
+        menuSnapshot.docs
+            .filter(document => document.data().inStock === true &&
+                document.data().approvalStatus === 'approved' && document.data().deleted !== true)
+            .forEach(document => {
+                const key = String(document.data().name || '').trim().toLocaleLowerCase();
+                if (!key) return;
+                const matches = productsByName.get(key) || [];
+                matches.push(document);
+                productsByName.set(key, matches);
+            });
+        const normalizedItems = normalizedInput.map(item => {
+            const matches = productsByName.get(item.name.toLocaleLowerCase()) || [];
+            if (matches.length !== 1) {
+                throw new HttpsError('failed-precondition',
+                    matches.length ? `The menu item “${item.name}” is ambiguous. Use a unique item name.` :
+                        `The menu item “${item.name}” is unavailable or out of stock.`);
+            }
+            return { productId: matches[0].id, quantity: item.quantity };
+        });
+        const merchant = merchantSnapshot.data();
+        const merchantPrivate = privateSnapshot.data();
+        const pricingMerchant = {
+            ...merchant,
+            deliveryFee: fulfillment === 'delivery' ? merchant.deliveryFee : 0
+        };
+        const quote = await priceOrderInTransaction(
+            transaction, merchantRef, pricingMerchant, normalizedItems, 0
+        );
+        if (fulfillment === 'delivery' && !quote.minimumOrderMet) {
+            throw new HttpsError('failed-precondition', 'The delivery minimum order has not been met.');
+        }
+        if (expectedTotal !== undefined && quote.total !== expectedTotal) {
+            throw new HttpsError('failed-precondition', 'The menu total changed. Review the current UGX amount and try again.');
+        }
+        const orderRecord = {
+            customerUid: null,
+            customerName,
+            customerEmail: '',
+            merchantId,
+            merchantOwnerUid: merchantPrivate.ownerUid,
+            merchantName: String(merchant.name || ''),
+            merchantPhone: String(merchant.phone || ''),
+            managementMode: merchant.managementMode === 'admin_managed' ? 'admin_managed' : 'self_serve',
+            merchantAddress: String(merchant.address || ''),
+            merchantCoordinates: merchant.coordinates || null,
+            deliveryAddress: address,
+            fulfillment,
+            contactPhone,
+            contactPhoneE164,
+            recipientName: customerName,
+            notes,
+            items: quote.lines,
+            subtotal: quote.subtotal,
+            deliveryFee: quote.deliveryFee,
+            tipAmount: 0,
+            total: quote.total,
+            currency: 'UGX',
+            paymentMethod: 'cash_on_delivery',
+            source: isAdmin ? 'admin_manual' : 'merchant_walk_in',
+            createdByUid: request.auth.uid,
+            status: 'new',
+            riderUid: null,
+            createdAt: FieldValue.serverTimestamp(),
+            updatedAt: FieldValue.serverTimestamp(),
+            statusHistory: [{
+                status: 'new',
+                at: new Date().toISOString(),
+                actorUid: request.auth.uid,
+                actorRole: isAdmin ? 'admin' : 'merchant'
+            }]
+        };
+        transaction.create(orderRef, orderRecord);
+        transaction.create(requestRef, {
+            orderId: orderRef.id,
+            merchantId,
+            total: quote.total,
+            payloadHash,
+            createdAt: FieldValue.serverTimestamp()
+        });
+        appendOrderActionLog(transaction, orderRef, {
+            action: isAdmin ? 'admin_manual_order_created' : 'merchant_walk_in_order_created',
+            actorUid: request.auth.uid,
+            actorRole: isAdmin ? 'admin' : 'merchant',
+            actorName: staff.displayName,
+            fromStatus: '',
+            toStatus: 'new'
+        });
+        return {
+            orderId: orderRef.id,
+            merchantId,
+            total: quote.total,
+            subtotal: quote.subtotal,
+            deliveryFee: quote.deliveryFee,
+            merchantOwnerUid: merchantPrivate.ownerUid,
+            repeated: false
+        };
+    });
+    if (!outcome.repeated) {
+        await sendOperationalNotification(
+            outcome.merchantOwnerUid,
+            'merchant-new-order',
+            'New manual order',
+            `Order ${outcome.orderId} is waiting in your live order inbox.`,
+            outcome.orderId
+        );
+    }
+    return {
+        id: outcome.orderId,
+        merchantId: outcome.merchantId,
+        total: outcome.total,
+        subtotal: outcome.subtotal,
+        deliveryFee: outcome.deliveryFee,
+        repeated: outcome.repeated
     };
 });
 
@@ -2124,23 +2658,53 @@ export const updateRiderOrderStatus = onCall({ region, maxInstances: 10 }, async
     const riderStaff = await requireStaffAccount(request, 'rider');
     const orderId = validateOrderId(request.data?.orderId);
     const nextStatus = request.data?.status;
-    if (!['arrived', 'picked-up', 'in-transit', 'delivered'].includes(nextStatus)) {
+    const requestId = request.data?.requestId;
+    const cashAmount = request.data?.cashAmount;
+    if (!['arrived', 'picked-up', 'in-transit', 'delivered'].includes(nextStatus) ||
+        typeof requestId !== 'string' ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId)) {
         throw new HttpsError('invalid-argument', 'Choose a valid delivery status.');
+    }
+    if (cashAmount !== undefined &&
+        (!Number.isSafeInteger(cashAmount) || cashAmount < 0 || cashAmount > 100000000)) {
+        throw new HttpsError('invalid-argument', 'The cash amount must be a valid whole UGX amount.');
     }
 
     const db = getFirestore();
     const orderRef = db.collection('orders').doc(orderId);
     const profileRef = db.collection('riderProfiles').doc(request.auth.uid);
+    const actionLogRef = orderRef.collection('actionLogs').doc(requestId);
     const outcome = await db.runTransaction(async transaction => {
-        const [orderSnapshot, profileSnapshot] = await Promise.all([
+        const [orderSnapshot, profileSnapshot, actionLogSnapshot] = await Promise.all([
             transaction.get(orderRef),
-            transaction.get(profileRef)
+            transaction.get(profileRef),
+            transaction.get(actionLogRef)
         ]);
         if (!orderSnapshot.exists) throw new HttpsError('not-found', 'This delivery no longer exists.');
         const order = orderSnapshot.data();
+        if (actionLogSnapshot.exists) {
+            const previousAction = actionLogSnapshot.data();
+            if (previousAction.actorUid !== request.auth.uid || previousAction.action !== nextStatus) {
+                throw new HttpsError('already-exists', 'This offline update ID was already used for another action.');
+            }
+            return {
+                orderId,
+                status: previousAction.toStatus,
+                customerUid: order.customerUid,
+                repeated: true
+            };
+        }
         const profile = profileSnapshot.data() || {};
         if (order.riderUid !== request.auth.uid || profile.activeOrderId !== orderId) {
             throw new HttpsError('permission-denied', 'This delivery is not assigned to your rider account.');
+        }
+        const isCashOnDelivery = order.paymentMethod === 'cash_on_delivery';
+        if (nextStatus === 'delivered' && isCashOnDelivery &&
+            (!Number.isSafeInteger(cashAmount) || cashAmount !== order.total)) {
+            throw new HttpsError('invalid-argument', 'Confirm collection of the full UGX cash-on-delivery amount before completing this delivery.');
+        }
+        if (cashAmount !== undefined && (nextStatus !== 'delivered' || !isCashOnDelivery)) {
+            throw new HttpsError('failed-precondition', 'Cash can only be logged when a cash-on-delivery order is delivered.');
         }
         if (!canTransitionOrderStatus('rider', order.status, nextStatus)) {
             throw new HttpsError('failed-precondition', `A delivery cannot move from ${order.status} to ${nextStatus}.`);
@@ -2148,6 +2712,9 @@ export const updateRiderOrderStatus = onCall({ region, maxInstances: 10 }, async
 
         transaction.update(orderRef, {
             status: nextStatus,
+            ...(nextStatus === 'delivered' && isCashOnDelivery
+                ? { codCashCollected: true, codCashCollectedAt: FieldValue.serverTimestamp() }
+                : {}),
             statusHistory: appendOrderStatusHistory(order, nextStatus, request.auth.uid, 'rider'),
             updatedAt: FieldValue.serverTimestamp()
         });
@@ -2157,7 +2724,9 @@ export const updateRiderOrderStatus = onCall({ region, maxInstances: 10 }, async
             actorRole: 'rider',
             actorName: riderStaff.displayName,
             fromStatus: order.status,
-            toStatus: nextStatus
+            toStatus: nextStatus,
+            ...(nextStatus === 'delivered' && isCashOnDelivery ? { cashAmount } : {}),
+            logId: requestId
         });
         if (nextStatus === 'delivered') {
             transaction.update(profileRef, {
@@ -2165,15 +2734,17 @@ export const updateRiderOrderStatus = onCall({ region, maxInstances: 10 }, async
                 updatedAt: FieldValue.serverTimestamp()
             });
         }
-        return { orderId, status: nextStatus, customerUid: order.customerUid };
+        return { orderId, status: nextStatus, customerUid: order.customerUid, repeated: false };
     });
-    await sendOperationalNotification(
-        outcome.customerUid,
-        'customer-delivery-status',
-        'Delivery update',
-        `Order ${orderId} is now ${nextStatus.replace('-', ' ')}.`,
-        orderId
-    );
+    if (!outcome.repeated) {
+        await sendOperationalNotification(
+            outcome.customerUid,
+            'customer-delivery-status',
+            'Delivery update',
+            `Order ${orderId} is now ${outcome.status.replace('-', ' ')}.`,
+            orderId
+        );
+    }
     return { orderId, status: outcome.status };
 });
 
@@ -2218,6 +2789,253 @@ export const reportRiderIncident = onCall({ region, maxInstances: 10 }, async re
         )
     ));
     return { incidentId: incidentRef.id, status: 'open' };
+});
+
+export const createStaffPayoutRequest = onCall({ region, maxInstances: 10 }, async request => {
+    const role = request.auth?.token?.role;
+    if (!['merchant', 'rider'].includes(role)) {
+        throw new HttpsError('permission-denied', 'Only merchant and rider accounts can request a payout.');
+    }
+    const staff = await requireStaffAccount(request, role);
+    const data = request.data || {};
+    const requestId = data.requestId;
+    const requestType = data.requestType;
+    const amount = data.amount;
+    const method = data.method;
+    const account = typeof data.account === 'string' ? data.account.trim() : '';
+    const accountName = typeof data.accountName === 'string' ? data.accountName.trim() : '';
+    const orderId = typeof data.orderId === 'string' ? data.orderId.trim() : '';
+    const transactionId = typeof data.transactionId === 'string' ? data.transactionId.trim() : '';
+    const phone = typeof data.phone === 'string' ? data.phone.trim() : '';
+    const isCodSettlement = role === 'rider' && requestType === 'cod-settlement';
+    const isWithdrawal = requestType === 'withdrawal';
+    const isMerchantPayout = role === 'merchant' && requestType === 'payout';
+
+    if (typeof requestId !== 'string' ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId) ||
+        !(isCodSettlement || isWithdrawal || isMerchantPayout) ||
+        !Number.isSafeInteger(amount) || amount < 1 || amount > 100000000 ||
+        !['momo', 'bank'].includes(method) ||
+        (isCodSettlement && (!/^[A-Za-z0-9_-]{1,120}$/.test(orderId) || transactionId.length < 3 || transactionId.length > 120 || method !== 'momo')) ||
+        (isWithdrawal && (role !== 'rider' ||
+            (method === 'momo' && (!phone || phone.length > 30)) ||
+            (method === 'bank' && (!account || account.length > 120 || !accountName || accountName.length > 120)))) ||
+        (isMerchantPayout && (!account || account.length > 120 || !accountName || accountName.length > 120))) {
+        throw new HttpsError('invalid-argument', 'Enter valid payout details and a whole UGX amount.');
+    }
+
+    const db = getFirestore();
+    const payoutRef = db.collection('staffPayoutRequests').doc(`${request.auth.uid}_${requestId}`);
+    const codSettlementRef = isCodSettlement
+        ? db.collection('riderCodSettlements').doc(orderId)
+        : null;
+    const orderRef = isCodSettlement ? db.collection('orders').doc(orderId) : null;
+    const payloadHash = createHash('sha256').update(JSON.stringify({
+        role, requestType, amount, method, account, accountName, orderId, transactionId, phone
+    })).digest('hex');
+
+    const result = await db.runTransaction(async transaction => {
+        const requestSnapshot = await transaction.get(payoutRef);
+        if (requestSnapshot.exists) {
+            if (requestSnapshot.data().payloadHash !== payloadHash) {
+                throw new HttpsError('already-exists', 'This payout request ID was already used.');
+            }
+            return { requestId: payoutRef.id, repeated: true };
+        }
+        let orderSnapshot;
+        let settlementSnapshot;
+        if (isCodSettlement) {
+            [orderSnapshot, settlementSnapshot] = await Promise.all([
+                transaction.get(orderRef),
+                transaction.get(codSettlementRef)
+            ]);
+            if (settlementSnapshot.exists) {
+                throw new HttpsError('already-exists', 'This COD order already has a settlement request.');
+            }
+            if (!orderSnapshot.exists) throw new HttpsError('not-found', 'The COD order could not be found.');
+            const order = orderSnapshot.data();
+            if (order.riderUid !== request.auth.uid || order.status !== 'delivered' ||
+                order.paymentMethod !== 'cash_on_delivery' || order.codCashCollected !== true ||
+                order.total !== amount) {
+                throw new HttpsError('failed-precondition', 'Only the full collected COD amount for your delivered order can be settled.');
+            }
+        }
+        if (isMerchantPayout) {
+            if (typeof staff.merchantId !== 'string' || !staff.merchantId) {
+                throw new HttpsError('failed-precondition', 'This merchant account is not linked to a business.');
+            }
+            const privateSnapshot = await transaction.get(db.collection('merchantPrivate').doc(staff.merchantId));
+            if (!privateSnapshot.exists || privateSnapshot.data().ownerUid !== request.auth.uid) {
+                throw new HttpsError('permission-denied', 'This merchant account is not authorized for payouts.');
+            }
+        }
+        const record = {
+            requestId: payoutRef.id,
+            actorUid: request.auth.uid,
+            role,
+            requestType,
+            amount,
+            currency: 'UGX',
+            method,
+            ...(role === 'merchant' ? { merchantId: staff.merchantId } : {}),
+            ...(account ? { account } : {}),
+            ...(accountName ? { accountName } : {}),
+            ...(phone ? { phone } : {}),
+            ...(orderId ? { orderId } : {}),
+            ...(transactionId ? { transactionId } : {}),
+            status: 'pending_admin_review',
+            createdAt: FieldValue.serverTimestamp(),
+            updatedAt: FieldValue.serverTimestamp(),
+            payloadHash
+        };
+        transaction.create(payoutRef, record);
+        if (codSettlementRef) {
+            transaction.create(codSettlementRef, {
+                requestId: payoutRef.id,
+                riderUid: request.auth.uid,
+                orderId,
+                amount,
+                transactionId,
+                status: 'pending_admin_review',
+                createdAt: FieldValue.serverTimestamp()
+            });
+        }
+        return { requestId: payoutRef.id, repeated: false };
+    });
+    if (!result.repeated) {
+        const administrators = await db.collection('staffDirectory')
+            .where('role', '==', 'admin')
+            .where('status', '==', 'active')
+            .limit(50)
+            .get();
+        await Promise.all(administrators.docs.map(administrator =>
+            sendOperationalNotification(
+                administrator.id,
+                'staff-payout-request',
+                'Payout request needs review',
+                `${role === 'merchant' ? 'A merchant' : 'A rider'} submitted a ${requestType.replace(/-/g, ' ')} request for UGX ${amount.toLocaleString('en-UG')}.`,
+                result.requestId
+            )
+        ));
+    }
+    return result;
+});
+
+export const listAdminStaffPayoutRequests = onCall({ region, maxInstances: 5 }, async request => {
+    await requireStaffAccount(request, 'admin');
+    const db = getFirestore();
+    const [requestsSnapshot, recordsSnapshot] = await Promise.all([
+        db.collection('staffPayoutRequests').orderBy('createdAt', 'desc').limit(100).get(),
+        db.collection('manualPayoutRecords').orderBy('createdAt', 'desc').limit(100).get()
+    ]);
+    const requests = [
+        ...requestsSnapshot.docs.map(document => ({
+            id: document.id,
+            ...document.data(),
+            createdAt: timestampToIso(document.data().createdAt),
+            updatedAt: timestampToIso(document.data().updatedAt)
+        })),
+        ...recordsSnapshot.docs.map(document => ({
+            id: document.id,
+            ...document.data(),
+            requestType: 'manual-payment',
+            status: 'recorded',
+            createdAt: timestampToIso(document.data().createdAt),
+            updatedAt: timestampToIso(document.data().updatedAt)
+        }))
+    ].sort((first, second) => Date.parse(second.createdAt || '') - Date.parse(first.createdAt || ''))
+        .slice(0, 100);
+    return {
+        requests
+    };
+});
+
+export const recordAdminManualPayout = onCall({ region, maxInstances: 5 }, async request => {
+    const administrator = await requireStaffAccount(request, 'admin');
+    const data = request.data || {};
+    const requestId = data.requestId;
+    const recipient = typeof data.recipient === 'string' ? data.recipient.trim() : '';
+    const amount = data.amount;
+    const method = data.method;
+    const reference = typeof data.reference === 'string' ? data.reference.trim() : '';
+    const note = typeof data.note === 'string' ? data.note.trim() : '';
+    if (typeof requestId !== 'string' ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId) ||
+        !recipient || recipient.length > 160 ||
+        !Number.isSafeInteger(amount) || amount < 1 || amount > 100000000 ||
+        !['momo', 'bank'].includes(method) ||
+        !reference || reference.length > 120 || note.length > 500) {
+        throw new HttpsError('invalid-argument', 'Enter a recipient, whole UGX amount, method, and payment reference.');
+    }
+    const payloadHash = createHash('sha256').update(JSON.stringify({
+        recipient, amount, method, reference, note
+    })).digest('hex');
+    const record = {
+        recipient,
+        amount,
+        currency: 'UGX',
+        method,
+        paymentReference: reference,
+        note,
+        status: 'recorded',
+        createdByUid: request.auth.uid,
+        createdByName: administrator.displayName || '',
+        createdAt: FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp(),
+        payloadHash
+    };
+    const payoutRef = getFirestore().collection('manualPayoutRecords').doc(`${request.auth.uid}_${requestId}`);
+    const result = await getFirestore().runTransaction(async transaction => {
+        const existing = await transaction.get(payoutRef);
+        if (existing.exists) {
+            if (existing.data().payloadHash !== payloadHash) {
+                throw new HttpsError('already-exists', 'This payout record request ID was already used.');
+            }
+            return { id: payoutRef.id, status: record.status, repeated: true };
+        }
+        transaction.create(payoutRef, record);
+        return { id: payoutRef.id, status: record.status, repeated: false };
+    });
+    return result;
+});
+
+export const reviewStaffPayoutRequest = onCall({ region, maxInstances: 10 }, async request => {
+    const administrator = await requireStaffAccount(request, 'admin');
+    const requestId = request.data?.requestId;
+    const decision = request.data?.decision;
+    const reference = typeof request.data?.reference === 'string' ? request.data.reference.trim() : '';
+    if (typeof requestId !== 'string' || !/^[A-Za-z0-9_-]{1,180}$/.test(requestId) ||
+        !['paid', 'rejected'].includes(decision) ||
+        (decision === 'paid' && (!reference || reference.length > 120))) {
+        throw new HttpsError('invalid-argument', 'Provide a payout request and a payment reference when marking it paid.');
+    }
+    const payoutRef = getFirestore().collection('staffPayoutRequests').doc(requestId);
+    await getFirestore().runTransaction(async transaction => {
+        const snapshot = await transaction.get(payoutRef);
+        if (!snapshot.exists) throw new HttpsError('not-found', 'The payout request could not be found.');
+        const payout = snapshot.data();
+        if (payout.status !== 'pending_admin_review') {
+            if (payout.status === decision && (decision !== 'paid' || payout.paymentReference === reference)) return;
+            throw new HttpsError('failed-precondition', 'This payout request has already been reviewed.');
+        }
+        transaction.update(payoutRef, {
+            status: decision,
+            ...(decision === 'paid' ? { paymentReference: reference } : {}),
+            reviewedByUid: request.auth.uid,
+            reviewedByName: administrator.displayName || '',
+            reviewedAt: FieldValue.serverTimestamp(),
+            updatedAt: FieldValue.serverTimestamp()
+        });
+        if (payout.requestType === 'cod-settlement' && payout.orderId) {
+            transaction.update(getFirestore().collection('riderCodSettlements').doc(payout.orderId), {
+                status: decision,
+                reviewedByUid: request.auth.uid,
+                reviewedAt: FieldValue.serverTimestamp(),
+                updatedAt: FieldValue.serverTimestamp()
+            });
+        }
+    });
+    return { requestId, status: decision };
 });
 
 export const expireRiderOffers = onSchedule({

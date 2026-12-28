@@ -176,6 +176,26 @@ export async function placeCashOnDeliveryOrder(order) {
     return callAppFunction('createCashOnDeliveryOrder', order);
 }
 
+export async function createStaffManualOrder(order) {
+    return callAppFunction('createStaffManualOrder', order);
+}
+
+export async function createStaffPayoutRequest(payoutRequest) {
+    return callAppFunction('createStaffPayoutRequest', payoutRequest);
+}
+
+export async function listAdminStaffPayoutRequests() {
+    return callAppFunction('listAdminStaffPayoutRequests');
+}
+
+export async function recordAdminManualPayout(payout) {
+    return callAppFunction('recordAdminManualPayout', payout);
+}
+
+export async function reviewStaffPayoutRequest(review) {
+    return callAppFunction('reviewStaffPayoutRequest', review);
+}
+
 function clearPhoneRecoveryVerifier() {
     phoneRecoveryVerifier?.clear();
     phoneRecoveryVerifier = null;
@@ -367,6 +387,40 @@ export async function listAdminMerchantCatalog() {
     return result.merchants;
 }
 
+export async function listAdminMerchantMenu() {
+    const result = await callAppFunction('listAdminMerchantMenu');
+    if (!Array.isArray(result?.items)) throw new Error('The business menu response is invalid.');
+    return result.items;
+}
+
+export async function listMerchantMenu() {
+    const result = await callAppFunction('listMerchantMenu');
+    if (!Array.isArray(result?.items)) throw new Error('The merchant menu response is invalid.');
+    return result.items;
+}
+
+export async function saveMerchantMenuCategory(name) {
+    return callAppFunction('saveMerchantMenuCategory', { name });
+}
+
+export async function saveMerchantMenuItem(item) {
+    const result = await callAppFunction('saveMerchantMenuItem', item);
+    if (!result?.id || !result?.merchantId) throw new Error('The saved menu item response is invalid.');
+    return result;
+}
+
+export async function setMerchantMenuItemAvailability(merchantId, itemId, inStock) {
+    return callAppFunction('setMerchantMenuItemAvailability', { merchantId, itemId, inStock });
+}
+
+export async function setMerchantMenuItemApproval(merchantId, itemId, approvalStatus) {
+    return callAppFunction('setMerchantMenuItemApproval', { merchantId, itemId, approvalStatus });
+}
+
+export async function deleteMerchantMenuItem(merchantId, itemId) {
+    return callAppFunction('deleteMerchantMenuItem', { merchantId, itemId });
+}
+
 export async function saveMerchantCatalog(catalog) {
     const [app, functionsSdk] = await Promise.all([
         getFirebaseApp(),
@@ -471,8 +525,15 @@ export async function respondToRiderOffer(orderId, action, reason = '') {
     return callAppFunction('respondToRiderOffer', { orderId, action, reason });
 }
 
-export async function updateRiderOrderStatus(orderId, status) {
-    return callAppFunction('updateRiderOrderStatus', { orderId, status });
+export async function updateRiderOrderStatus(orderId, status, options = {}) {
+    const requestId = options.requestId || globalThis.crypto?.randomUUID?.();
+    if (!requestId) throw new Error('This browser cannot create a secure delivery update ID.');
+    return callAppFunction('updateRiderOrderStatus', {
+        orderId,
+        status,
+        requestId,
+        ...(options.cashAmount === undefined ? {} : { cashAmount: options.cashAmount })
+    });
 }
 
 export async function reportRiderIncident(incident) {

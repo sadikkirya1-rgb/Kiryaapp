@@ -34,13 +34,14 @@ export function priceOrderLines(items, productsById) {
             !product.name.trim() || product.name.length > 160) {
             throw new Error('A menu item is unavailable or has an invalid price.');
         }
+        if (product.inStock !== true) throw new Error('A menu item is out of stock.');
 
         const catalogAddons = Array.isArray(product.addons) ? product.addons : [];
         const addonLookup = new Map(catalogAddons.map(addon => [addon.id, addon]));
         const addons = item.addonIds.map(id => {
             const addon = addonLookup.get(id);
             if (!addon || typeof addon.name !== 'string' || !addon.name.trim() ||
-                !Number.isSafeInteger(addon.price) || addon.price < 1) {
+                !Number.isSafeInteger(addon.price) || addon.price < 0) {
                 throw new Error('A selected add-on is no longer available.');
             }
             return { id, name: addon.name, unitPrice: addon.price };
