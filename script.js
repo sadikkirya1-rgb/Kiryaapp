@@ -12273,7 +12273,7 @@ function getSectionActionForm(action, context = {}) {
             actionField('profilePhoto', 'Store profile photo', { type: 'file', accept: 'image/jpeg,image/png,image/webp', help: 'Square image, 600×600 preferred. JPEG, PNG, or WebP.' }),
             actionField('coverPhoto', 'Store cover photo', { type: 'file', accept: 'image/jpeg,image/png,image/webp', help: 'Landscape image, 16:9 preferred. JPEG, PNG, or WebP.' }),
             actionField('name', 'Store name', { required: true, maxLength: 120 }),
-            selectActionField('category', 'Business type', ['Restaurant', 'Grocery', 'Retail', 'Pharmacy'].map(value => ({ value, label: value }))),
+            selectActionField('category', 'Business type', ['Restaurant', 'Grocery', 'Retail', 'Pharmacy', 'Bar'].map(value => ({ value, label: value }))),
             actionField('phone', 'Owner phone', { type: 'tel', required: true }),
             actionField('address', 'Street / area address', { required: true, maxLength: 300 }),
             selectActionField('regionId', 'Region', [
@@ -12312,11 +12312,15 @@ function getSectionActionForm(action, context = {}) {
             actionField('payoutAccountName', 'Registered payout name'),
             actionField('bankName', 'Bank name'),
             actionField('bankAccount', 'Bank account number'),
-            actionField('menuSetupLater', 'Menu setup', {
-                type: 'checkbox',
-                defaultValue: true,
-                help: 'The merchant will browse global menu items and set store prices after login.'
-            })
+            selectActionField('menuCategoryId', 'First menu category (optional)', [
+                { value: '', label: 'Skip menu setup for now' },
+                ...customerCategories.filter(category => category.kind === 'cuisine')
+                    .map(category => ({ value: category.id, label: `${category.icon || '🍽️'} ${category.name}` }))
+            ], false),
+            selectActionField('menuTemplateId', 'First menu item (optional)', [
+                { value: '', label: 'Choose menu category first' }
+            ], false),
+            ugxActionField('menuStorePrice', 'Store price (UGX, optional)', false)
         ],
         adminActivateMerchant: [
             actionField('merchantId', 'Store / merchant ID', { required: true })
@@ -12730,6 +12734,23 @@ async function saveToolbarAction(action, values, container, recordKey, title, co
     ));
     if (action === 'adminStore') {
         const products = [];
+        const template = globalMenuItems.find(item => item.id === trimmed.menuTemplateId);
+        const customPrice = Number(trimmed.menuStorePrice);
+        if (template) {
+            const price = Number.isSafeInteger(customPrice) && customPrice > 0
+                ? customPrice
+                : (Number.isSafeInteger(template.suggestedPrice) ? template.suggestedPrice : 0);
+            if (!price) throw new Error('Enter a store price for the selected menu item.');
+            products.push({
+                name: template.name,
+                category: template.category,
+                price,
+                description: template.description || '',
+                image: template.image || '',
+                emoji: template.emoji || '',
+                addons: Array.isArray(template.addons) ? template.addons : []
+            });
+        }
         let profilePhotoDataUrl = '';
         let coverPhotoDataUrl = '';
         if (values.profilePhoto instanceof Blob && values.profilePhoto.size) {
@@ -12771,6 +12792,8 @@ async function saveToolbarAction(action, values, container, recordKey, title, co
             bankAccount: trimmed.bankAccount || '',
             profilePhotoDataUrl,
             coverPhotoDataUrl,
+            initialMenuTemplateId: trimmed.menuTemplateId || '',
+            initialMenuStorePrice: trimmed.menuStorePrice ? Number(trimmed.menuStorePrice) : 0,
             products
         });
         await refreshAdminVendors();
@@ -13128,6 +13151,73 @@ async function saveToolbarAction(action, values, container, recordKey, title, co
     return true;
 }
 
+function applyStoreMenuCascade(dialog) {
+    if (!dialog) return;
+    const form = dialog.querySelector('form');
+    if (!form) return;
+    const categorySelect = form.elements.namedItem('menuCategoryId');
+    const itemSelect = form.elements.namedItem('menuTemplateId');
+    const priceInput = form.elements.namedItem('menuStorePrice');
+    if (!(categorySelect instanceof HTMLSelectElement) || !(itemSelect instanceof HTMLSelectElement)) return;
+
+    const preview = document.createElement('div');
+    preview.className = 'store-menu-template-preview';
+    preview.textContent = 'Choose a menu item to preview';
+    itemSelect.closest('label')?.appendChild(preview);
+
+    const updateItems = () => {
+        const category = customerCategories.find(entry =>
+            entry.id === categorySelect.value ||
+            entry.name === categorySelect.value
+        );
+        itemSelect.replaceChildren(new Option(category ? 'Choose menu item' : 'Choose menu category first', ''));
+        preview.replaceChildren(document.createTextNode(category ? 'Choose a menu item to preview' : 'No menu category selected'));
+        if (priceInput) priceInput.value = '';
+        if (!category) {
+            itemSelect.disabled = true;
+            if (priceInput) priceInput.disabled = true;
+            return;
+        }
+        const items = globalMenuItems.filter(item =>
+            item.active !== false &&
+            (item.categoryId === category.id ||
+                item.category === category.name)
+        );
+        items.forEach(item => {
+            const label = `${item.emoji || '🍽️'} ${item.name}${item.suggestedPrice ? ` · UGX ${Number(item.suggestedPrice).toLocaleString('en-UG')}` : ''}`;
+            itemSelect.add(new Option(label, item.id));
+        });
+        itemSelect.disabled = items.length === 0;
+        if (priceInput) priceInput.disabled = items.length === 0;
+    };
+
+    categorySelect.addEventListener('change', updateItems);
+    itemSelect.addEventListener('change', () => {
+        const item = globalMenuItems.find(entry => entry.id === itemSelect.value);
+        preview.replaceChildren();
+        if (!item) {
+            preview.textContent = 'Choose a menu item to preview';
+            if (priceInput) priceInput.value = '';
+            return;
+        }
+        if (item.image) {
+            const image = document.createElement('img');
+            image.src = item.image;
+            image.alt = item.name;
+            preview.appendChild(image);
+        } else {
+            const emoji = document.createElement('strong');
+            emoji.textContent = item.emoji || '🍽️';
+            preview.appendChild(emoji);
+        }
+        const name = document.createElement('span');
+        name.textContent = item.name;
+        preview.appendChild(name);
+        if (priceInput) priceInput.value = item.suggestedPrice ? String(item.suggestedPrice) : '';
+    });
+    updateItems();
+}
+
 function applyStoreLocationCascade(dialog) {
     if (!dialog) return;
     const form = dialog.querySelector('form');
@@ -13281,6 +13371,11 @@ function openSectionAction(action, title, container, recordKey, description = ''
     });
     if (action === 'adminStore') {
         applyStoreLocationCascade(dialog);
+        applyStoreMenuCascade(dialog);
+        void import('./modules/customer-auth.js').then(api => api.listAdminGlobalMenuItems()).then(result => {
+            globalMenuItems = Array.isArray(result.items) ? result.items : [];
+            applyStoreMenuCascade(dialog);
+        }).catch(error => console.warn('Global menu items could not be loaded.', error));
         void loadAdminDeliveryLocationDirectory().then(() => {
             applyStoreLocationCascade(dialog);
         }).catch(error => {

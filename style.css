@@ -3448,6 +3448,9 @@ body.merchant-nav-open .merchant-nav-backdrop { opacity: 1; pointer-events: auto
 .form-modal-step.active { color: #087a67; }
 .form-modal-step.active span { border-color: #087a67; background: #087a67; color: #fff; }
 .form-modal-step.complete span { border-color: #87cbb4; background: #dff3ea; color: #087a67; }
+.store-menu-template-preview { display: flex; min-height: 72px; align-items: center; gap: 10px; margin-top: 8px; padding: 8px; border: 1px dashed #cbd9d2; border-radius: 8px; background: #f7faf8; color: #687570; font-size: .76rem; }
+.store-menu-template-preview img { width: 56px; height: 56px; border-radius: 8px; object-fit: cover; }
+.store-menu-template-preview strong { font-size: 1.25rem; }
 .merchant-menu-catalog-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 14px; }
 .merchant-global-menu-browser { display: grid; gap: 10px; margin-bottom: 14px; }
 .merchant-global-menu-browser[hidden] { display: none; }

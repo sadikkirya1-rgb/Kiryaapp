@@ -1199,6 +1199,10 @@ export const saveMerchantCatalog = onCall({ region, maxInstances: 5 }, async req
     const deliveryFee = data.deliveryFee;
     const minimumOrder = data.minimumOrder;
     const products = data.products;
+    const initialMenuTemplateId = typeof data.initialMenuTemplateId === 'string'
+        ? data.initialMenuTemplateId.trim()
+        : '';
+    const initialMenuStorePrice = data.initialMenuStorePrice;
     const profilePhotoDataUrl = typeof data.profilePhotoDataUrl === 'string' ? data.profilePhotoDataUrl : '';
     const coverPhotoDataUrl = typeof data.coverPhotoDataUrl === 'string' ? data.coverPhotoDataUrl : '';
     if (!name || name.length > 120 || !['Restaurant', 'Grocery', 'Retail', 'Pharmacy', 'Bar'].includes(category) ||
@@ -1231,7 +1235,31 @@ export const saveMerchantCatalog = onCall({ region, maxInstances: 5 }, async req
         throw new HttpsError('invalid-argument', 'A maximum of 100 initial catalogue items is allowed.');
     }
 
-    const normalizedProducts = products.map((product, index) => {
+    let resolvedProducts = Array.isArray(products) ? products : [];
+    if (initialMenuTemplateId) {
+        if (!/^[A-Za-z0-9_-]{1,120}$/.test(initialMenuTemplateId)) {
+            throw new HttpsError('invalid-argument', 'Choose a valid global menu item.');
+        }
+        if (!Number.isSafeInteger(initialMenuStorePrice) || initialMenuStorePrice < 1 || initialMenuStorePrice > 100000000) {
+            throw new HttpsError('invalid-argument', 'Enter a valid whole UGX store price for the selected menu item.');
+        }
+        const templateSnapshot = await getFirestore().collection('globalMenuItems').doc(initialMenuTemplateId).get();
+        if (!templateSnapshot.exists || templateSnapshot.data().active !== true) {
+            throw new HttpsError('failed-precondition', 'The selected global menu item is unavailable.');
+        }
+        const template = templateSnapshot.data();
+        resolvedProducts = [{
+            name: template.name,
+            category: template.category,
+            description: template.description || '',
+            price: initialMenuStorePrice,
+            image: template.image || '',
+            emoji: template.emoji || '',
+            addons: Array.isArray(template.addons) ? template.addons : []
+        }];
+    }
+
+    const normalizedProducts = resolvedProducts.map((product, index) => {
         if (!product || typeof product !== 'object' ||
             typeof product.name !== 'string' || !product.name.trim() || product.name.trim().length > 160 ||
             typeof product.category !== 'string' || !product.category.trim() || product.category.trim().length > 80 ||
@@ -1267,6 +1295,8 @@ export const saveMerchantCatalog = onCall({ region, maxInstances: 5 }, async req
             category: product.category.trim(),
             categoryId: product.category.trim().toLocaleLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''),
             description: (product.description || '').trim().slice(0, 500),
+            image: typeof product.image === 'string' ? product.image.trim().slice(0, 2000) : '',
+            img: typeof product.emoji === 'string' ? product.emoji.trim().slice(0, 8) : '',
             price: product.price,
             addons,
             inStock: true,
