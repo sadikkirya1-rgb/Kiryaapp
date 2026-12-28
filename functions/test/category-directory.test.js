@@ -37,11 +37,11 @@ test('validates category image paths and supported business mappings', () => {
 test('one-time category migration includes all customer browse categories and images', () => {
     const categories = buildDefaultCustomerCategories();
     assert.deepEqual(categories.map(category => category.name), [
-        'Promotions', 'Fast Food', 'Grocery', 'Pharmacy', 'Retail', 'Alcohol',
-        'Chicken', 'Burgers', 'Halal', 'Snacks', 'Grill', 'Pizza',
-        'Local Food', 'Desserts', 'Tea & Coffee', 'International', 'Indians',
-        'Traditional', 'Seafood', 'Asian', 'Italian', 'Chinese', 'Pasta',
-        'Bakery', 'Kebab', 'Mexican'
+        'Promotions', 'Restaurant', 'Grocery', 'Pharmacy', 'Retail', 'Bar',
+        'Fast Food', 'Chicken', 'Burgers', 'Halal', 'Snacks', 'Grill',
+        'Pizza', 'Local Food', 'Desserts', 'Tea & Coffee', 'International',
+        'Indians', 'Traditional', 'Seafood', 'Asian', 'Italian', 'Chinese',
+        'Alcohol', 'Pasta', 'Bakery', 'Kebab', 'Mexican'
     ]);
     assert.ok(categories.every(category => category.image.startsWith('assets/') && category.active));
 });

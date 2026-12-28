@@ -443,6 +443,30 @@ export async function listMerchantMenu() {
     return result.items;
 }
 
+export async function listAdminGlobalMenuItems() {
+    return callAppFunction('listAdminGlobalMenuItems');
+}
+
+export async function saveAdminGlobalMenuItem(item) {
+    return callAppFunction('saveAdminGlobalMenuItem', item);
+}
+
+export async function setAdminGlobalMenuItemStatus(id, active) {
+    return callAppFunction('setAdminGlobalMenuItemStatus', { id, active });
+}
+
+export async function deleteAdminGlobalMenuItem(id) {
+    return callAppFunction('deleteAdminGlobalMenuItem', { id });
+}
+
+export async function listMerchantGlobalMenuCatalog() {
+    return callAppFunction('listMerchantGlobalMenuCatalog');
+}
+
+export async function addMerchantMenuFromGlobalItem(templateId, price, addons = []) {
+    return callAppFunction('addMerchantMenuFromGlobalItem', { templateId, price, addons });
+}
+
 export async function saveMerchantMenuCategory(name) {
     return callAppFunction('saveMerchantMenuCategory', { name });
 }

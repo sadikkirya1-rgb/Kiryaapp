@@ -86,6 +86,8 @@ let adminCategories = [];
 let adminCategoriesLoaded = false;
 let adminCategoryDirectoryError = false;
 let adminCategoryLoadPromise;
+let globalMenuItems = [];
+let merchantGlobalMenuTemplates = [];
 let deliveryLocationNodes = [];
 let deliveryLocationDirectoryLoading = false;
 let deliveryLocationDirectoryLoaded = false;
@@ -1646,9 +1648,8 @@ function renderCustomerCategoryGrid(grid) {
 }
 
 function populateUnifiedCategoryDropdowns(currentValue = '') {
-    const options = customerCategories.length
-        ? customerCategories
-        : [{ id: 'other', name: 'Other', icon: '🏷️' }];
+    const options = customerCategories.filter(category => category.kind === 'cuisine');
+    if (!options.length) options.push({ id: 'other', name: 'Other', icon: '🏷️' });
     ['adminProductCategory', 'editItemCategory'].forEach(id => {
         const select = document.getElementById(id);
         if (!(select instanceof HTMLSelectElement)) return;
@@ -4822,8 +4823,10 @@ const adminNavConfig = [
     { group: 'Management', section: 'merchants', icon: '🏪', label: 'Stores', count: () => adminVendors.length },
     { group: 'Management', section: 'riders', icon: '🛵', label: 'Riders', count: () => adminRiderRecordCount },
     { group: 'Management', section: 'products', icon: '☷', label: 'Menu & Catalog', count: () => getAdminVendorProducts().length },
+    { group: 'Management', section: 'globalMenu', icon: '📋', label: 'Global menu catalog', count: () => globalMenuItems.filter(item => item.active).length },
     { group: 'Management', section: 'users', icon: '👥', label: 'Staff accounts', count: () => null },
-    { group: 'Catalog & locations', section: 'categories', icon: '🏷️', label: 'Categories', count: () => adminCategories.filter(category => category.active).length },
+    { group: 'Catalog & locations', section: 'categories', icon: '🏪', label: 'Store categories', count: () => adminCategories.filter(category => category.kind === 'business' && category.active).length },
+    { group: 'Catalog & locations', section: 'menuCategories', icon: '🍽️', label: 'Menu & cuisine categories', count: () => adminCategories.filter(category => category.kind === 'cuisine' && category.active).length },
     ...adminLocationSectionConfig.map(({ type, section, icon, label }) => ({
         group: 'Catalog & locations',
         section,
@@ -5445,6 +5448,184 @@ function renderAdminLocationSections() {
     host.dataset.generated = 'true';
 }
 
+function renderAdminMenuCategorySection() {
+    const host = document.getElementById('adminMenuCategorySectionHost');
+    if (!host || host.dataset.generated === 'true') return;
+    host.innerHTML = `
+      <div class="admin-section" data-section="menuCategories">
+        <div class="dashboard-card admin-category-card">
+          <div class="section-header admin-category-header">
+            <div><h3>Menu categories</h3><p>Manage cuisine and menu categories used by restaurant item forms and customer filters.</p></div>
+            <div class="admin-category-header-actions">
+              <span class="tiny-pill" id="adminMenuCategoryCount">Loading…</span>
+              <button class="mini-btn" type="button" data-menu-category-add>Add menu category</button>
+            </div>
+          </div>
+          <form class="admin-vendor-form admin-category-form" data-menu-category-form hidden>
+            <div class="admin-vendor-form-grid">
+              <label>Menu category name<input name="name" type="text" maxlength="60" required autocomplete="off"></label>
+              <label>Category icon (emoji)<input name="icon" type="text" maxlength="16" value="🍽️" placeholder="🍽️"></label>
+              <label>Image URL or asset path<input name="image" type="text" maxlength="2048" required placeholder="assets/chicken-biryani.png"></label>
+              <label class="admin-vendor-checkbox"><input name="active" type="checkbox" checked> Active and available for menu items</label>
+              <div class="admin-category-image-preview" data-menu-category-preview aria-live="polite"><span>Category image preview</span></div>
+            </div>
+            <div class="admin-vendor-form-actions">
+              <button class="ghost-btn" type="button" data-menu-category-cancel>Cancel</button>
+              <button class="merchant-button-primary" type="submit">Save menu category</button>
+            </div>
+          </form>
+          <div class="table-wrap admin-category-table-wrap">
+            <table class="admin-table admin-category-table">
+              <thead><tr><th>Picture</th><th>Menu category</th><th>Icon</th><th>Status</th><th>Actions</th></tr></thead>
+              <tbody data-menu-category-table aria-live="polite"><tr><td colspan="5" class="empty-state">Loading menu categories…</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+      </div>`;
+    host.dataset.generated = 'true';
+}
+
+function renderAdminMenuCategoryTable() {
+    const body = document.querySelector('[data-menu-category-table]');
+    const count = document.getElementById('adminMenuCategoryCount');
+    if (!body || !count) return;
+    const categories = adminCategories
+        .filter(category => category.kind === 'cuisine')
+        .sort((first, second) =>
+            (Number(first.order) || 0) - (Number(second.order) || 0) ||
+            first.name.localeCompare(second.name)
+        );
+    count.textContent = `${categories.filter(category => category.active).length} active · ${categories.length} total`;
+    const navBadge = document.querySelector('.admin-nav-item[data-section="menuCategories"] .admin-nav-badge');
+    if (navBadge) navBadge.textContent = String(categories.filter(category => category.active).length);
+    body.innerHTML = categories.length ? categories.map(category => {
+        const image = getProductPhotoSource(category.image);
+        return `
+          <tr>
+            <td>${image ? `<img class="admin-category-table-image" src="${escapeHtml(image)}" alt="${escapeHtml(category.name)}" loading="lazy">` : '—'}</td>
+            <td><strong>${escapeHtml(category.name)}</strong></td>
+            <td>${escapeHtml(category.icon || '🍽️')}</td>
+            <td><span class="status-badge ${category.active ? 'success' : 'danger'}">${category.active ? 'Active' : 'Inactive'}</span></td>
+            <td class="admin-category-actions">
+              <button class="mini-btn" type="button" data-menu-category-action="edit" data-menu-category-id="${escapeHtml(category.id)}">Edit</button>
+              <button class="mini-btn ${category.active ? 'danger' : ''}" type="button" data-menu-category-action="status" data-menu-category-id="${escapeHtml(category.id)}">${category.active ? 'Deactivate' : 'Activate'}</button>
+              <button class="mini-btn danger" type="button" data-menu-category-action="delete" data-menu-category-id="${escapeHtml(category.id)}">Delete</button>
+            </td>
+          </tr>`;
+    }).join('') : '<tr><td colspan="5" class="empty-state">No menu categories found.</td></tr>';
+}
+
+function resetAdminMenuCategoryForm(form) {
+    form.reset();
+    form.elements.namedItem('icon').value = '🍽️';
+    form.dataset.editId = '';
+    form.hidden = true;
+    const preview = form.querySelector('[data-menu-category-preview]');
+    preview.replaceChildren(document.createTextNode('Category image preview'));
+}
+
+function updateAdminMenuCategoryPreview(form) {
+    const preview = form.querySelector('[data-menu-category-preview]');
+    const source = getProductPhotoSource(form.elements.namedItem('image').value);
+    preview.replaceChildren();
+    if (!source) {
+        preview.appendChild(document.createTextNode('Enter a secure image URL or an asset path.'));
+        return;
+    }
+    const image = document.createElement('img');
+    image.src = source;
+    image.alt = 'Menu category preview';
+    preview.appendChild(image);
+}
+
+function bindAdminMenuCategoryManagement() {
+    const host = document.getElementById('adminMenuCategorySectionHost');
+    if (!host || host.dataset.bound === 'true') return;
+    host.dataset.bound = 'true';
+    host.addEventListener('input', event => {
+        if (event.target.name === 'image') updateAdminMenuCategoryPreview(event.target.closest('form'));
+    });
+    host.addEventListener('click', async event => {
+        const button = event.target.closest('button');
+        if (!button) return;
+        const form = host.querySelector('[data-menu-category-form]');
+        if (button.hasAttribute('data-menu-category-add')) {
+            form.reset();
+            form.elements.namedItem('icon').value = '🍽️';
+            form.dataset.editId = '';
+            form.hidden = false;
+            updateAdminMenuCategoryPreview(form);
+            form.elements.namedItem('name').focus();
+            return;
+        }
+        if (button.hasAttribute('data-menu-category-cancel')) {
+            resetAdminMenuCategoryForm(form);
+            return;
+        }
+        const action = button.dataset.menuCategoryAction;
+        const id = button.dataset.menuCategoryId;
+        if (!action || !id) return;
+        const category = adminCategories.find(item => item.id === id);
+        if (!category) return;
+        if (action === 'edit') {
+            form.dataset.editId = id;
+            form.elements.namedItem('name').value = category.name;
+            form.elements.namedItem('icon').value = category.icon || '🍽️';
+            form.elements.namedItem('image').value = category.image;
+            form.elements.namedItem('active').checked = category.active;
+            form.hidden = false;
+            updateAdminMenuCategoryPreview(form);
+            form.elements.namedItem('name').focus();
+            return;
+        }
+        try {
+            const api = await import('./modules/customer-auth.js');
+            if (action === 'status') await api.setCategoryStatus(id, !category.active);
+            if (action === 'delete') {
+                if (!window.confirm(`Delete ${category.name} from menu categories?`)) return;
+                await api.deleteCategory(id);
+            }
+            await loadAdminCategoryDirectory(true);
+            await loadCustomerCategories(true);
+            renderAdminMenuCategoryTable();
+            showToast(action === 'delete' ? 'Menu category deleted.' : 'Menu category status updated.');
+        } catch (error) {
+            showToast(error.message || 'The menu category could not be updated.');
+        }
+    });
+    host.addEventListener('submit', async event => {
+        const form = event.target.closest('form[data-menu-category-form]');
+        if (!form) return;
+        event.preventDefault();
+        if (!form.reportValidity()) return;
+        const payload = {
+            name: form.elements.namedItem('name').value.trim(),
+            icon: form.elements.namedItem('icon').value.trim() || '🍽️',
+            kind: 'cuisine',
+            image: form.elements.namedItem('image').value.trim(),
+            vendorTypes: ['Restaurant'],
+            businessTypes: ['Restaurant'],
+            active: form.elements.namedItem('active').checked
+        };
+        if (form.dataset.editId) payload.id = form.dataset.editId;
+        const isEditing = Boolean(form.dataset.editId);
+        const submitButton = form.querySelector('[type="submit"]');
+        submitButton.disabled = true;
+        try {
+            await (await import('./modules/customer-auth.js')).saveCategory(payload);
+            await loadAdminCategoryDirectory(true);
+            await loadCustomerCategories(true);
+            renderAdminMenuCategoryTable();
+            resetAdminMenuCategoryForm(form);
+            showToast(isEditing ? 'Menu category updated.' : 'Menu category added.');
+        } catch (error) {
+            showToast(error.message || 'The menu category could not be saved.');
+        } finally {
+            submitButton.disabled = false;
+        }
+    });
+}
+
 function renderAdminCategorySection() {
     const host = document.getElementById('adminCategorySectionHost');
     if (!host || host.dataset.generated === 'true') return;
@@ -5452,7 +5633,7 @@ function renderAdminCategorySection() {
       <div class="admin-section" data-section="categories">
         <div class="dashboard-card admin-category-card">
           <div class="section-header admin-category-header">
-            <div><h3>Customer categories</h3><p>Manage the categories and images customers see while browsing.</p></div>
+            <div><h3>Store categories</h3><p>Manage the exact business types shown on the Customer Home screen.</p></div>
             <div class="admin-category-header-actions">
               <span class="tiny-pill" id="adminCategoryCount">Loading…</span>
               <button class="mini-btn" type="button" data-category-add>Add category</button>
@@ -5464,7 +5645,7 @@ function renderAdminCategorySection() {
               <label>Image URL or asset path<input name="image" type="text" maxlength="2048" required placeholder="assets/category-image.png" autocomplete="url"></label>
               <label>Business types
                 <select name="vendorTypes" multiple size="6" aria-describedby="adminCategoryBusinessTypesHelp">
-                  ${['Restaurant', 'Grocery', 'Groceries', 'Retail', 'Pharmacy', 'Bar', 'Other'].map(type => `<option value="${type}">${type}</option>`).join('')}
+                  ${['Restaurant', 'Grocery', 'Pharmacy', 'Retail', 'Bar'].map(type => `<option value="${type}">${type}</option>`).join('')}
                 </select>
                 <small id="adminCategoryBusinessTypesHelp">Choose the business types shown in this category. Leave empty for browse-only categories.</small>
               </label>
@@ -5491,7 +5672,9 @@ function renderAdminCategoryTable() {
     const body = document.querySelector('[data-category-table]');
     const count = document.getElementById('adminCategoryCount');
     if (!body || !count) return;
-    const categories = [...adminCategories].sort((first, second) =>
+    const categories = [...adminCategories]
+        .filter(category => category.kind === 'business')
+        .sort((first, second) =>
         (Number(first.order) || 0) - (Number(second.order) || 0) ||
         first.name.localeCompare(second.name)
     );
@@ -5634,6 +5817,7 @@ function bindAdminCategoryManagement() {
         if (!form.reportValidity()) return;
         const category = {
             name: form.elements.namedItem('name').value.trim(),
+            kind: 'business',
             image: form.elements.namedItem('image').value.trim(),
             vendorTypes: [...form.elements.namedItem('vendorTypes').selectedOptions].map(option => option.value),
             active: form.elements.namedItem('active').checked
@@ -6407,6 +6591,185 @@ async function refreshMerchantLiveOrders() {
     }
 }
 
+function renderAdminGlobalMenuSection() {
+    const host = document.getElementById('adminGlobalMenuSectionHost');
+    if (!host || host.dataset.generated === 'true') return;
+    host.innerHTML = `
+      <div class="admin-section" data-section="globalMenu">
+        <div class="dashboard-card admin-category-card">
+          <div class="section-header admin-category-header">
+            <div><h3>Global menu catalog</h3><p>Manage reusable menu items that merchants can select and price for their own store.</p></div>
+            <div class="admin-category-header-actions">
+              <span class="tiny-pill" id="adminGlobalMenuCount">Loading…</span>
+              <button class="mini-btn" type="button" data-global-menu-add>+ Add menu item</button>
+            </div>
+          </div>
+          <form class="admin-vendor-form admin-category-form" data-global-menu-form hidden>
+            <div class="admin-vendor-form-grid">
+              <label>Item name<input name="name" type="text" maxlength="160" required></label>
+              <label>Menu category<select name="category" required><option value="">Choose category</option></select></label>
+              <label>Suggested price (UGX)<input name="suggestedPrice" type="number" min="0" max="100000000" step="1" value="0"></label>
+              <label>Photo URL<input name="image" type="url" maxlength="2000" placeholder="https://..."></label>
+              <label>Emoji fallback<input name="emoji" type="text" maxlength="8" value="🍽️"></label>
+              <label class="admin-vendor-checkbox"><input name="active" type="checkbox" checked> Available for merchants</label>
+              <label class="admin-product-full-row">Description<textarea name="description" rows="3" maxlength="500"></textarea></label>
+              <label class="admin-product-full-row">Modifiers / add-ons<textarea name="addons" rows="3" maxlength="1000" placeholder="Fries=3000; Cheese=2000"></textarea></label>
+            </div>
+            <div class="admin-vendor-form-actions">
+              <button class="ghost-btn" type="button" data-global-menu-cancel>Cancel</button>
+              <button class="merchant-button-primary" type="submit">Save global item</button>
+            </div>
+          </form>
+          <div class="table-wrap admin-category-table-wrap">
+            <table class="admin-table admin-category-table">
+              <thead><tr><th>Picture</th><th>Menu item</th><th>Category</th><th>Suggested price</th><th>Status</th><th>Actions</th></tr></thead>
+              <tbody data-global-menu-table aria-live="polite"><tr><td colspan="6" class="empty-state">Loading global menu items…</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+      </div>`;
+    host.dataset.generated = 'true';
+}
+
+async function refreshAdminGlobalMenu() {
+    const body = document.querySelector('[data-global-menu-table]');
+    if (body) body.innerHTML = '<tr><td colspan="6" class="empty-state">Loading global menu items…</td></tr>';
+    try {
+        const api = await import('./modules/customer-auth.js');
+        const result = await api.listAdminGlobalMenuItems();
+        globalMenuItems = Array.isArray(result.items) ? result.items : [];
+        const count = document.getElementById('adminGlobalMenuCount');
+        if (count) count.textContent = `${globalMenuItems.filter(item => item.active).length} active · ${globalMenuItems.length} total`;
+        const navBadge = document.querySelector('.admin-nav-item[data-section="globalMenu"] .admin-nav-badge');
+        if (navBadge) navBadge.textContent = String(globalMenuItems.filter(item => item.active).length);
+        if (body) body.innerHTML = globalMenuItems.length ? globalMenuItems.map(item => `
+          <tr>
+            <td>${item.image ? `<img class="admin-category-table-image" src="${escapeHtml(item.image)}" alt="${escapeHtml(item.name)}" loading="lazy">` : escapeHtml(item.emoji || '🍽️')}</td>
+            <td><strong>${escapeHtml(item.name)}</strong><small class="admin-table-area">${escapeHtml(item.description || '')}</small></td>
+            <td>${escapeHtml(item.category)}</td>
+            <td>${formatMerchantCurrency(Number(item.suggestedPrice) || 0)}</td>
+            <td><span class="status-badge ${item.active ? 'success' : 'danger'}">${item.active ? 'Active' : 'Inactive'}</span></td>
+            <td class="admin-category-actions">
+              <button class="mini-btn" type="button" data-global-menu-action="edit" data-global-menu-id="${escapeHtml(item.id)}">Edit</button>
+              <button class="mini-btn ${item.active ? 'danger' : ''}" type="button" data-global-menu-action="status" data-global-menu-id="${escapeHtml(item.id)}">${item.active ? 'Deactivate' : 'Activate'}</button>
+              <button class="mini-btn danger" type="button" data-global-menu-action="delete" data-global-menu-id="${escapeHtml(item.id)}">Delete</button>
+            </td>
+          </tr>`).join('') : '<tr><td colspan="6" class="empty-state">No global menu items yet.</td></tr>';
+        return true;
+    } catch (error) {
+        if (body) body.innerHTML = `<tr><td colspan="6" class="empty-state">${escapeHtml(error.message || 'Global menu items could not be loaded.')}</td></tr>`;
+        return false;
+    }
+}
+
+function populateGlobalMenuCategorySelect(form) {
+    const select = form?.elements.namedItem('category');
+    if (!(select instanceof HTMLSelectElement)) return;
+    select.replaceChildren(new Option('Choose category', ''));
+    customerCategories.filter(category => category.kind === 'cuisine').forEach(category => {
+        select.add(new Option(`${category.icon || '🍽️'} ${category.name}`, category.name));
+    });
+}
+
+function parseGlobalMenuAddons(value) {
+    return String(value || '').split(';').map(part => part.trim()).filter(Boolean).map(part => {
+        const separator = part.lastIndexOf('=');
+        return {
+            name: separator >= 0 ? part.slice(0, separator).trim() : part,
+            price: separator >= 0 ? Number(part.slice(separator + 1).trim()) : 0,
+            required: false
+        };
+    }).filter(addon => addon.name && Number.isSafeInteger(addon.price) && addon.price >= 0);
+}
+
+function bindAdminGlobalMenuManagement() {
+    const host = document.getElementById('adminGlobalMenuSectionHost');
+    if (!host || host.dataset.bound === 'true') return;
+    host.dataset.bound = 'true';
+    host.addEventListener('click', async event => {
+        const button = event.target.closest('button');
+        if (!button) return;
+        const form = host.querySelector('[data-global-menu-form]');
+        if (button.hasAttribute('data-global-menu-add')) {
+            form.reset();
+            form.dataset.editId = '';
+            form.elements.namedItem('emoji').value = '🍽️';
+            form.elements.namedItem('active').checked = true;
+            populateGlobalMenuCategorySelect(form);
+            form.hidden = false;
+            form.elements.namedItem('name').focus();
+            return;
+        }
+        if (button.hasAttribute('data-global-menu-cancel')) {
+            form.reset();
+            form.dataset.editId = '';
+            form.hidden = true;
+            return;
+        }
+        const action = button.dataset.globalMenuAction;
+        const id = button.dataset.globalMenuId;
+        const item = globalMenuItems.find(entry => entry.id === id);
+        if (!action || !item) return;
+        if (action === 'edit') {
+            form.dataset.editId = item.id;
+            populateGlobalMenuCategorySelect(form);
+            form.elements.namedItem('name').value = item.name;
+            form.elements.namedItem('category').value = item.category;
+            form.elements.namedItem('suggestedPrice').value = item.suggestedPrice || 0;
+            form.elements.namedItem('image').value = item.image || '';
+            form.elements.namedItem('emoji').value = item.emoji || '🍽️';
+            form.elements.namedItem('description').value = item.description || '';
+            form.elements.namedItem('addons').value = (item.addons || []).map(addon => `${addon.name}=${addon.price}`).join('; ');
+            form.elements.namedItem('active').checked = item.active;
+            form.hidden = false;
+            return;
+        }
+        try {
+            const api = await import('./modules/customer-auth.js');
+            if (action === 'status') await api.setAdminGlobalMenuItemStatus(id, !item.active);
+            if (action === 'delete') {
+                if (!window.confirm(`Delete ${item.name} from the global menu catalog?`)) return;
+                await api.deleteAdminGlobalMenuItem(id);
+            }
+            await refreshAdminGlobalMenu();
+            showToast(action === 'delete' ? 'Global menu item deleted.' : 'Global menu item status updated.');
+        } catch (error) {
+            showToast(error.message || 'Global menu item could not be updated.');
+        }
+    });
+    host.addEventListener('submit', async event => {
+        const form = event.target.closest('form[data-global-menu-form]');
+        if (!form) return;
+        event.preventDefault();
+        if (!form.reportValidity()) return;
+        const payload = {
+            id: form.dataset.editId || '',
+            name: form.elements.namedItem('name').value.trim(),
+            category: form.elements.namedItem('category').value,
+            suggestedPrice: Number(form.elements.namedItem('suggestedPrice').value),
+            image: form.elements.namedItem('image').value.trim(),
+            emoji: form.elements.namedItem('emoji').value.trim() || '🍽️',
+            description: form.elements.namedItem('description').value.trim(),
+            addons: parseGlobalMenuAddons(form.elements.namedItem('addons').value),
+            active: form.elements.namedItem('active').checked
+        };
+        const submitButton = form.querySelector('[type="submit"]');
+        submitButton.disabled = true;
+        try {
+            await (await import('./modules/customer-auth.js')).saveAdminGlobalMenuItem(payload);
+            await refreshAdminGlobalMenu();
+            form.reset();
+            form.dataset.editId = '';
+            form.hidden = true;
+            showToast('Global menu item saved.');
+        } catch (error) {
+            showToast(error.message || 'Global menu item could not be saved.');
+        } finally {
+            submitButton.disabled = false;
+        }
+    });
+}
+
 function renderAdminNav() {
     const nav = document.getElementById('adminSidebarNav');
     if (!nav) return;
@@ -6415,6 +6778,10 @@ function renderAdminNav() {
     bindAdminLocationManagement();
     renderAdminCategorySection();
     bindAdminCategoryManagement();
+    renderAdminMenuCategorySection();
+    bindAdminMenuCategoryManagement();
+    renderAdminGlobalMenuSection();
+    bindAdminGlobalMenuManagement();
     const activeSection = document.querySelector('.admin-nav-item.active')?.dataset.section || 'overview';
     let lastGroup = '';
     nav.innerHTML = adminNavConfig.map(({ group, section, label, icon, count }) => {
@@ -6506,6 +6873,15 @@ function activateAdminSection(sectionName) {
             console.error('Unable to load admin categories.', error);
             showToast(error.message || 'Categories could not be loaded.');
         });
+    }
+    if (sectionName === 'menuCategories') {
+        loadAdminCategoryDirectory().then(() => renderAdminMenuCategoryTable()).catch(error => {
+            console.error('Unable to load menu categories.', error);
+            showToast(error.message || 'Menu categories could not be loaded.');
+        });
+    }
+    if (sectionName === 'globalMenu') {
+        void refreshAdminGlobalMenu();
     }
 }
 
@@ -9224,6 +9600,34 @@ function renderMerchantMenuItems() {
     });
 }
 
+async function loadMerchantGlobalMenuTemplates() {
+    const select = document.getElementById('editItemTemplate');
+    if (!select) return;
+    select.replaceChildren(new Option('Add custom item', ''));
+    try {
+        const api = await import('./modules/customer-auth.js');
+        const result = await api.listMerchantGlobalMenuCatalog();
+        merchantGlobalMenuTemplates = Array.isArray(result.items) ? result.items : [];
+        merchantGlobalMenuTemplates.forEach(item => {
+            select.add(new Option(`${item.category ? `${item.category} · ` : ''}${item.name}`, item.id));
+        });
+    } catch (error) {
+        console.warn('Global menu templates could not be loaded.', error);
+    }
+}
+
+document.getElementById('editItemTemplate')?.addEventListener('change', event => {
+    const template = merchantGlobalMenuTemplates.find(item => item.id === event.target.value);
+    if (!template) return;
+    document.getElementById('editItemName').value = template.name;
+    document.getElementById('editItemCategory').value = template.category;
+    document.getElementById('editItemPrice').value = template.suggestedPrice || '';
+    document.getElementById('editItemDescription').value = template.description || '';
+    document.getElementById('editItemImage').value = template.image || '';
+    document.getElementById('editItemImg').value = template.emoji || '';
+    updateMerchantImagePreview(template.image || '');
+});
+
 function openEditItemScreen(itemId) {
     const titleEl = document.getElementById('editItemTitle');
     const nameInput = document.getElementById('editItemName');
@@ -9238,6 +9642,7 @@ function openEditItemScreen(itemId) {
     const idInput = document.getElementById('editItemId');
     const deleteBtn = document.getElementById('deleteItemBtn');
     populateUnifiedCategoryDropdowns(categoryInput.value);
+    void loadMerchantGlobalMenuTemplates();
 
     if (itemId === null) { // Add mode
         titleEl.textContent = 'Add New Item';
@@ -9347,7 +9752,7 @@ bindProductPhotoUpload({
     updatePreview: updateMerchantImagePreview
 });
 
-document.getElementById('saveItemBtn').addEventListener('click', () => {
+document.getElementById('saveItemBtn').addEventListener('click', async () => {
     const id = document.getElementById('editItemId').value;
     const name = document.getElementById('editItemName').value;
     const price = parseFloat(document.getElementById('editItemPrice').value);
@@ -9366,11 +9771,71 @@ document.getElementById('saveItemBtn').addEventListener('click', () => {
     }
 
     if (id) { // Update existing
-        const item = merchantMenuItems.find(i => i.id === Number(id));
-        if (item) { Object.assign(item, { name: name.trim(), price, img, image, description, ingredients, category }); }
+        try {
+            const item = merchantMenuItems.find(i => i.id === String(id) || i.id === Number(id));
+            if (item) {
+                const api = await import('./modules/customer-auth.js');
+                await api.saveMerchantMenuItem({
+                    itemId: item.id,
+                    name: name.trim(),
+                    category,
+                    price: Math.round(price),
+                    description,
+                    image,
+                    addons: Array.isArray(item.addons) ? item.addons : [],
+                    inStock: item.inStock !== false,
+                    active: item.active !== false
+                });
+                await refreshMerchantMenuFromFirebase();
+                updateMerchantImagePreview('');
+                document.getElementById('merchantProductPhotoUploadStatus').textContent = 'JPEG, PNG, or WebP. Photos larger than 1 MB are compressed automatically.';
+                merchantEditItemScreen.classList.remove('active');
+                showToast('Menu item updated successfully.');
+                return;
+            }
+        } catch (error) {
+            showToast(error.message || 'The custom menu item could not be updated.');
+            return;
+        }
     } else { // Add new
-        const newId = Math.max(0, ...merchantMenuItems.map(i => i.id)) + 1;
-        merchantMenuItems.push({ id: newId, name: name.trim(), price, category, img, image, description, ingredients, active: true });
+        const templateId = document.getElementById('editItemTemplate')?.value || '';
+        if (templateId) {
+            try {
+                const api = await import('./modules/customer-auth.js');
+                await api.addMerchantMenuFromGlobalItem(templateId, Math.round(price), []);
+                await refreshMerchantMenuFromFirebase();
+                updateMerchantImagePreview('');
+                document.getElementById('merchantProductPhotoUploadStatus').textContent = 'JPEG, PNG, or WebP. Photos larger than 1 MB are compressed automatically.';
+                merchantEditItemScreen.classList.remove('active');
+                showToast('Global menu item added with your store price.');
+                return;
+            } catch (error) {
+                showToast(error.message || 'The global menu item could not be added.');
+                return;
+            }
+        }
+        try {
+            const api = await import('./modules/customer-auth.js');
+            await api.saveMerchantMenuItem({
+                name: name.trim(),
+                category,
+                price: Math.round(price),
+                description,
+                image,
+                addons: [],
+                inStock: true,
+                active: true
+            });
+            await refreshMerchantMenuFromFirebase();
+            updateMerchantImagePreview('');
+            document.getElementById('merchantProductPhotoUploadStatus').textContent = 'JPEG, PNG, or WebP. Photos larger than 1 MB are compressed automatically.';
+            merchantEditItemScreen.classList.remove('active');
+            showToast('Custom menu item submitted for Admin approval.');
+            return;
+        } catch (error) {
+            showToast(error.message || 'The custom menu item could not be submitted.');
+            return;
+        }
     }
     saveMerchantCollection('kiryaMerchantMenu', merchantMenuItems);
     renderMerchantMenuItems();
@@ -9381,14 +9846,18 @@ document.getElementById('saveItemBtn').addEventListener('click', () => {
     showToast('Menu updated successfully!');
 });
 
-document.getElementById('deleteItemBtn').addEventListener('click', () => {
+document.getElementById('deleteItemBtn').addEventListener('click', async () => {
     const id = document.getElementById('editItemId').value;
     if (id && confirm('Are you sure you want to delete this item?')) {
-        merchantMenuItems = merchantMenuItems.filter(i => i.id != id);
-        saveMerchantCollection('kiryaMerchantMenu', merchantMenuItems);
-        renderMerchantMenuItems();
-        merchantEditItemScreen.classList.remove('active');
-        showToast('Item deleted.');
+        try {
+            const api = await import('./modules/customer-auth.js');
+            await api.deleteMerchantMenuItem('', id);
+            await refreshMerchantMenuFromFirebase();
+            merchantEditItemScreen.classList.remove('active');
+            showToast('Item deleted.');
+        } catch (error) {
+            showToast(error.message || 'Item could not be deleted.');
+        }
     }
 });
 
@@ -11808,6 +12277,11 @@ function getSectionActionForm(action, context = {}) {
         adminCategory: [
             actionField('name', 'Category name', { required: true }),
             actionField('icon', 'Category icon (emoji)', { defaultValue: '🏷️', maxLength: 16 }),
+            selectActionField('kind', 'Category level', [
+                { value: 'business', label: 'Home store category' },
+                { value: 'cuisine', label: 'Menu / cuisine category' },
+                { value: 'special', label: 'Special discovery section' }
+            ]),
             actionField('image', 'Image URL or asset path', { required: true }),
             actionField('vendorTypes', 'Business types (comma-separated)', { placeholder: 'Restaurant, Grocery' })
         ],
@@ -12403,6 +12877,7 @@ async function saveToolbarAction(action, values, container, recordKey, title, co
         const category = {
             name: trimmed.name,
             icon: trimmed.icon || '🏷️',
+            kind: trimmed.kind || 'cuisine',
             image: trimmed.image,
             vendorTypes: trimmed.vendorTypes.split(',').map(value => value.trim()).filter(Boolean),
             active: true

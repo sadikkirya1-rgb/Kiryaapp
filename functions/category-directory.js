@@ -29,11 +29,18 @@ export function normalizeCategoryInput(data) {
     if (data.active !== undefined && typeof data.active !== 'boolean') {
         throw new Error('Category status must be active or inactive.');
     }
+    const kind = ['business', 'cuisine', 'special'].includes(data.kind) ? data.kind : 'cuisine';
+    if (kind === 'business') {
+        const allowedBusinessTypes = ['Restaurant', 'Grocery', 'Pharmacy', 'Retail', 'Bar'];
+        if (vendorTypes.length !== 1 || !allowedBusinessTypes.includes(vendorTypes[0])) {
+            throw new Error('A store category must map to exactly one of: Restaurant, Grocery, Pharmacy, Retail, or Bar.');
+        }
+    }
     return {
         name,
         nameKey: name.normalize('NFKC').toLocaleLowerCase(),
         icon: typeof data.icon === 'string' && data.icon.trim() ? data.icon.trim().slice(0, 16) : '🏷️',
-        kind: data.kind === 'business' || data.kind === 'cuisine' ? data.kind : 'cuisine',
+        kind,
         image,
         vendorTypes,
         businessTypes: vendorTypes,

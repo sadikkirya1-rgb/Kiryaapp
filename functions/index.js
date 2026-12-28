@@ -324,9 +324,11 @@ function normalizeCategorySnapshot(snapshot) {
         id: snapshot.id,
         name: String(category.name || ''),
         icon: String(category.icon || '🏷️'),
-        kind: category.kind === 'business' || category.kind === 'cuisine'
+        kind: ['business', 'cuisine', 'special'].includes(category.kind)
             ? category.kind
-            : (['promotions','fast-food','grocery','pharmacy','retail','alcohol'].includes(snapshot.id) ? 'business' : 'cuisine'),
+            : (snapshot.id === 'promotions' ? 'special'
+                : ['restaurant','grocery','pharmacy','retail','bar'].includes(snapshot.id) ? 'business'
+                    : 'cuisine'),
         image: String(category.image || ''),
         vendorTypes: Array.isArray(category.vendorTypes) ? category.vendorTypes : [],
         businessTypes: Array.isArray(category.businessTypes)
@@ -1427,6 +1429,174 @@ export const listAdminMerchantMenu = onCall({ region, maxInstances: 5 }, async r
             createdAt: timestampToIso(item.createdAt)
         }))
     };
+});
+
+export const listAdminGlobalMenuItems = onCall({ region, maxInstances: 5 }, async request => {
+    await requireStaffAccount(request, 'admin');
+    const snapshot = await getFirestore().collection('globalMenuItems').orderBy('name').limit(500).get();
+    return {
+        items: snapshot.docs.map(document => ({
+            id: document.id,
+            ...document.data(),
+            createdAt: timestampToIso(document.data().createdAt),
+            updatedAt: timestampToIso(document.data().updatedAt)
+        }))
+    };
+});
+
+export const saveAdminGlobalMenuItem = onCall({ region, maxInstances: 10 }, async request => {
+    const administrator = await requireStaffAccount(request, 'admin');
+    const data = request.data || {};
+    const id = typeof data.id === 'string' ? data.id.trim() : '';
+    const name = typeof data.name === 'string' ? data.name.trim() : '';
+    const category = typeof data.category === 'string' ? data.category.trim() : '';
+    const description = typeof data.description === 'string' ? data.description.trim() : '';
+    const image = typeof data.image === 'string' ? data.image.trim() : '';
+    const emoji = typeof data.emoji === 'string' ? data.emoji.trim().slice(0, 8) : '';
+    const suggestedPrice = data.suggestedPrice;
+    const active = data.active !== false;
+    const rawAddons = Array.isArray(data.addons) ? data.addons : [];
+    if (!name || name.length > 160 || !category || category.length > 80 ||
+        description.length > 500 ||
+        (!Number.isSafeInteger(suggestedPrice) || suggestedPrice < 0 || suggestedPrice > 100000000) ||
+        (image && !/^https?:\/\//i.test(image)) ||
+        rawAddons.length > 10) {
+        throw new HttpsError('invalid-argument', 'Enter valid global menu item details and category.');
+    }
+    const addons = rawAddons.map((addon, index) => {
+        if (!addon || typeof addon !== 'object' ||
+            typeof addon.name !== 'string' || !addon.name.trim() || addon.name.trim().length > 80 ||
+            !Number.isSafeInteger(addon.price) || addon.price < 0 || addon.price > 1000000 ||
+            (addon.required !== undefined && typeof addon.required !== 'boolean')) {
+            throw new HttpsError('invalid-argument', `Modifier ${index + 1} is invalid.`);
+        }
+        return {
+            id: addon.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60),
+            name: addon.name.trim(),
+            price: addon.price,
+            required: addon.required === true
+        };
+    });
+    const db = getFirestore();
+    const collection = db.collection('globalMenuItems');
+    const ref = id && /^[A-Za-z0-9_-]{1,120}$/.test(id) ? collection.doc(id) : collection.doc();
+    await ref.set({
+        name,
+        nameKey: name.normalize('NFKC').toLocaleLowerCase(),
+        category,
+        categoryId: category.toLocaleLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''),
+        description,
+        image,
+        emoji,
+        suggestedPrice,
+        addons,
+        active,
+        updatedByUid: request.auth.uid,
+        updatedByName: administrator.displayName || '',
+        updatedAt: FieldValue.serverTimestamp(),
+        ...(!id ? { createdAt: FieldValue.serverTimestamp() } : {})
+    }, { merge: true });
+    return { id: ref.id, name, category, active };
+});
+
+export const setAdminGlobalMenuItemStatus = onCall({ region, maxInstances: 10 }, async request => {
+    await requireStaffAccount(request, 'admin');
+    const id = request.data?.id;
+    const active = request.data?.active;
+    if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,120}$/.test(id) || typeof active !== 'boolean') {
+        throw new HttpsError('invalid-argument', 'Choose a valid menu item and status.');
+    }
+    const ref = getFirestore().collection('globalMenuItems').doc(id);
+    const snapshot = await ref.get();
+    if (!snapshot.exists) throw new HttpsError('not-found', 'This global menu item no longer exists.');
+    await ref.update({ active, updatedAt: FieldValue.serverTimestamp() });
+    return { id, active };
+});
+
+export const deleteAdminGlobalMenuItem = onCall({ region, maxInstances: 10 }, async request => {
+    await requireStaffAccount(request, 'admin');
+    const id = request.data?.id;
+    if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,120}$/.test(id)) {
+        throw new HttpsError('invalid-argument', 'A valid global menu item ID is required.');
+    }
+    await getFirestore().collection('globalMenuItems').doc(id).delete();
+    return { id, deleted: true };
+});
+
+export const listMerchantGlobalMenuCatalog = onCall({ region, maxInstances: 10 }, async request => {
+    await requireStaffAccount(request, 'merchant');
+    const snapshot = await getFirestore().collection('globalMenuItems')
+        .where('active', '==', true)
+        .orderBy('name')
+        .limit(500)
+        .get();
+    return {
+        items: snapshot.docs.map(document => ({ id: document.id, ...document.data() }))
+    };
+});
+
+export const addMerchantMenuFromGlobalItem = onCall({ region, maxInstances: 10 }, async request => {
+    const staff = await requireStaffAccount(request, 'merchant');
+    if (typeof staff.merchantId !== 'string' || !staff.merchantId) {
+        throw new HttpsError('failed-precondition', 'This merchant account is not linked to a business.');
+    }
+    const data = request.data || {};
+    const templateId = data.templateId;
+    const price = data.price;
+    const rawAddons = Array.isArray(data.addons) ? data.addons : [];
+    if (typeof templateId !== 'string' || !/^[A-Za-z0-9_-]{1,120}$/.test(templateId) ||
+        !Number.isSafeInteger(price) || price < 1 || price > 100000000 ||
+        rawAddons.length > 10) {
+        throw new HttpsError('invalid-argument', 'Choose a global menu item and enter a valid store price.');
+    }
+    const db = getFirestore();
+    const templateRef = db.collection('globalMenuItems').doc(templateId);
+    const templateSnapshot = await templateRef.get();
+    if (!templateSnapshot.exists || templateSnapshot.data().active !== true) {
+        throw new HttpsError('not-found', 'This global menu item is unavailable.');
+    }
+    const template = templateSnapshot.data();
+    const addons = rawAddons.map((addon, index) => {
+        if (!addon || typeof addon !== 'object' ||
+            typeof addon.name !== 'string' || !addon.name.trim() ||
+            !Number.isSafeInteger(addon.price) || addon.price < 0 || addon.price > 1000000 ||
+            (addon.required !== undefined && typeof addon.required !== 'boolean')) {
+            throw new HttpsError('invalid-argument', `Modifier ${index + 1} is invalid.`);
+        }
+        return {
+            id: addon.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60),
+            name: addon.name.trim(),
+            price: addon.price,
+            required: addon.required === true
+        };
+    });
+    const merchantRef = db.collection('merchants').doc(staff.merchantId);
+    const privateRef = db.collection('merchantPrivate').doc(staff.merchantId);
+    const [merchantSnapshot, privateSnapshot] = await Promise.all([merchantRef.get(), privateRef.get()]);
+    if (!merchantSnapshot.exists || merchantSnapshot.data().sampleData === true ||
+        privateSnapshot.data()?.ownerUid !== request.auth.uid) {
+        throw new HttpsError('permission-denied', 'This merchant account is not authorized to edit this menu.');
+    }
+    const itemRef = merchantRef.collection('menuItems').doc();
+    await itemRef.set({
+        name: template.name,
+        category: template.category,
+        categoryId: template.categoryId || '',
+        description: template.description || '',
+        image: template.image || '',
+        img: template.emoji || '',
+        price,
+        addons,
+        templateId,
+        active: true,
+        inStock: true,
+        approvalStatus: 'approved',
+        sampleData: false,
+        deleted: false,
+        createdAt: FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp()
+    });
+    return { id: itemRef.id, templateId, merchantId: staff.merchantId };
 });
 
 export const saveMerchantMenuItem = onCall({ region, maxInstances: 10 }, async request => {
