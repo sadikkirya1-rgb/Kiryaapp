@@ -71,9 +71,6 @@ let allergyNotes = appState.allergyNotes;
 let recipientDetails = appState.recipientDetails;
 let userPhoneNumber = appState.userPhoneNumber;
 let selectedPaymentMethod = appState.selectedPaymentMethod;
-if (selectedPaymentMethod.value !== 'cod') {
-    selectedPaymentMethod = { value: 'cod', icon: '💵', text: 'Cash on Delivery' };
-}
 let tipPercentage = appState.tipPercentage;
 let dailySalesChartInstance = appState.dailySalesChartInstance;
 let topItemsChartInstance = appState.topItemsChartInstance;
@@ -137,19 +134,7 @@ const defaultAdminSettings = {
     requireRiderVerification: true
 };
 let adminSettings = (() => {
-    try {
-        const saved = JSON.parse(localStorage.getItem(adminSettingsStorageKey) || 'null');
-        if (!saved || typeof saved !== 'object') return { ...defaultAdminSettings };
-        return {
-            deliveryFee: Number.isFinite(saved.deliveryFee) && saved.deliveryFee >= 0 ? saved.deliveryFee : defaultAdminSettings.deliveryFee,
-            minimumOrder: Number.isFinite(saved.minimumOrder) && saved.minimumOrder >= 0 ? saved.minimumOrder : defaultAdminSettings.minimumOrder,
-            requireRiderVerification: typeof saved.requireRiderVerification === 'boolean'
-                ? saved.requireRiderVerification : defaultAdminSettings.requireRiderVerification
-        };
-    } catch (error) {
-        console.warn('Unable to read platform settings; using defaults.', error);
-        return { ...defaultAdminSettings };
-    }
+    return { ...defaultAdminSettings };
 })();
 function isRiderVerificationRequired() {
     return adminSettings.requireRiderVerification !== false;
@@ -3101,6 +3086,15 @@ if (placeOrderBtn) {
             const contactPhone = userPhoneNumber || recipientDetails.phone;
             const tipAmount = Math.round(checkoutOrderQuote.subtotal * (tipPercentage / 100));
             const expectedTotal = checkoutOrderQuote.subtotal + checkoutOrderQuote.deliveryFee + tipAmount;
+            const manualPaymentPhone = document.getElementById('manualPaymentPhone')?.value.trim() || '';
+            const manualPaymentReference = document.getElementById('manualPaymentReference')?.value.trim() || '';
+            if (['mtn', 'airtel'].includes(selectedPaymentMethod.value) &&
+                (!manualPaymentPhone || !manualPaymentReference)) {
+                showToast(`Enter the ${selectedPaymentMethod.text} phone number and transaction reference.`);
+                placeOrderBtn.disabled = false;
+                placeOrderBtn.textContent = 'Place order';
+                return;
+            }
             const orderInput = {
                 merchantId: cart[0].merchantId,
                 items: orderItems,
@@ -3116,7 +3110,14 @@ if (placeOrderBtn) {
                 notes: allergyNotes || '',
                 tipAmount,
                 expectedTotal,
-                needsCutlery: Boolean(document.getElementById('cutlerySwitch')?.checked)
+                needsCutlery: Boolean(document.getElementById('cutlerySwitch')?.checked),
+                paymentMethod: selectedPaymentMethod.value === 'mtn'
+                    ? 'mtn_manual'
+                    : selectedPaymentMethod.value === 'airtel'
+                        ? 'airtel_manual'
+                        : 'cash_on_delivery',
+                manualPaymentPhone,
+                manualPaymentReference
             };
             const fingerprint = JSON.stringify(orderInput);
             if (!orderRequestId || orderRequestFingerprint !== fingerprint) {
@@ -3445,6 +3446,8 @@ if (paymentSheet) {
                 const textSpan = paymentSection.querySelector('.address-details span:last-of-type');
                 if (textSpan) textSpan.textContent = selectedPaymentMethod.text;
             }
+            const manualDetails = document.getElementById('manualPaymentDetails');
+            if (manualDetails) manualDetails.hidden = !['mtn', 'airtel'].includes(radio.value);
             
             setTimeout(closePaymentSheet, 200);
         }
@@ -4220,6 +4223,23 @@ function bindAdminLiveOperations() {
         refreshButton.dataset.bound = 'true';
         refreshButton.addEventListener('click', refreshAdminLiveOperations);
         list.addEventListener('click', async event => {
+            const manualButton = event.target.closest('[data-admin-confirm-payment]');
+            if (manualButton) {
+                const orderId = manualButton.dataset.adminConfirmPayment;
+                const reference = window.prompt('Enter the verified MTN/Airtel transaction reference:');
+                if (!reference?.trim()) return;
+                manualButton.disabled = true;
+                try {
+                    const auth = await import('./modules/customer-auth.js');
+                    await auth.confirmManualPayment(orderId, 'confirmed', reference.trim());
+                    showToast('Manual Mobile Money payment confirmed.');
+                    await refreshAdminLiveOperations();
+                } catch (error) {
+                    manualButton.disabled = false;
+                    showToast(error.message || 'Manual payment could not be confirmed.');
+                }
+                return;
+            }
             const button = event.target.closest('[data-admin-dispatch-order]');
             if (!button) return;
             const orderId = button.dataset.adminDispatchOrder;
@@ -4338,6 +4358,9 @@ function renderAdminLiveOperations(orders, riders) {
           <p>${escapeMerchantText(order.customerName || 'Customer')} · ${escapeMerchantText(order.contactPhone || 'No contact number')}</p>
           <p>${items}</p>
           <p><strong>${formatMerchantCurrency(order.total)}</strong> · ${escapeMerchantText(order.paymentMethod || 'Payment method pending')}</p>
+          ${order.paymentStatus === 'pending_manual_confirmation'
+              ? `<p>Manual payment: ${escapeMerchantText(order.manualPayment?.reference || 'Reference missing')}<br><button class="mini-btn" type="button" data-admin-confirm-payment="${escapeMerchantText(order.id)}">Confirm payment</button></p>`
+              : ''}
           <p>${escapeMerchantText(order.deliveryAddress || 'Delivery address missing')}</p>
           ${order.status === 'offered' && order.riderUid ? `<p>Assigned rider account: ${escapeMerchantText(order.riderUid)}</p>` : ''}
           ${riderControls}
@@ -4384,7 +4407,7 @@ function renderAdminOrderTable() {
           <td>${escapeMerchantText(order.paymentMethod || '—')}</td>
           <td><span class="status-badge ${order.status === 'delivered' ? 'success' : ['cancelled', 'failed'].includes(order.status) ? 'danger' : 'pending'}">${escapeMerchantText(order.status)}</span></td>
           <td>${escapeMerchantText(createdAt)}</td>
-          <td class="admin-vendor-actions"><button class="mini-btn" type="button" data-admin-view-order="${escapeMerchantText(order.id)}">View &amp; override</button></td>
+          <td class="admin-vendor-actions"><button class="mini-btn" type="button" data-admin-view-order="${escapeMerchantText(order.id)}">View &amp; override</button>${order.paymentStatus === 'pending_manual_confirmation' ? `<button class="mini-btn" type="button" data-admin-confirm-payment="${escapeMerchantText(order.id)}">Confirm payment</button>` : ''}</td>
         </tr>`;
     }).join('') : '<tr><td colspan="10" class="empty-state">No live orders match these filters.</td></tr>';
 }
@@ -4541,7 +4564,22 @@ function bindAdminOrderManagement() {
             const control = document.getElementById(id);
             control?.addEventListener(id === 'adminOrderSearch' ? 'input' : 'change', renderAdminOrderTable);
         });
-        table.addEventListener('click', event => {
+        table.addEventListener('click', async event => {
+            const paymentButton = event.target.closest('[data-admin-confirm-payment]');
+            if (paymentButton) {
+                const reference = window.prompt('Enter the verified MTN/Airtel transaction reference:');
+                if (!reference?.trim()) return;
+                try {
+                    const auth = await import('./modules/customer-auth.js');
+                    await auth.confirmManualPayment(paymentButton.dataset.adminConfirmPayment, 'confirmed', reference.trim());
+                    showToast('Manual Mobile Money payment confirmed.');
+                    await refreshAdminLiveOperations();
+                    renderAdminOrderTable();
+                } catch (error) {
+                    showToast(error.message || 'Manual payment could not be confirmed.');
+                }
+                return;
+            }
             const button = event.target.closest('[data-admin-view-order]');
             if (button) void openAdminOrderDetail(button.dataset.adminViewOrder);
         });
@@ -4679,15 +4717,36 @@ function saveAdminVendorProducts(products) {
 }
 
 function renderAdminDemoMetrics() {
-    const metricValues = {
-        revenue: '—',
-        riders: '—',
-        orders: '—',
-        alerts: '—'
-    };
-    Object.entries(metricValues).forEach(([key, value]) => {
-        const metric = document.querySelector(`[data-metric="${key}"]`);
-        if (metric) metric.textContent = value;
+    import('./modules/customer-auth.js').then(async auth => {
+        try {
+            const [ordersResult, ridersResult] = await Promise.all([
+                auth.listAdminOperationalOrders(),
+                auth.listAdminOperationalRiders()
+            ]);
+            const orders = Array.isArray(ordersResult?.orders) ? ordersResult.orders : [];
+            const riders = Array.isArray(ridersResult?.riders) ? ridersResult.riders : [];
+            const deliveredValue = orders
+                .filter(order => order.status === 'delivered')
+                .reduce((sum, order) => sum + (Number(order.total) || 0), 0);
+            const activeAlerts = orders.filter(order =>
+                ['cancelled', 'incident', 'failed'].includes(order.status)
+            ).length;
+            const metricValues = {
+                revenue: formatMerchantCurrency(deliveredValue),
+                riders: String(riders.filter(rider => rider.availability === 'online').length),
+                orders: String(orders.length),
+                alerts: String(activeAlerts)
+            };
+            Object.entries(metricValues).forEach(([key, value]) => {
+                const metric = document.querySelector(`[data-metric="${key}"]`);
+                if (metric) metric.textContent = value;
+            });
+        } catch (error) {
+            ['revenue', 'riders', 'orders', 'alerts'].forEach(key => {
+                const metric = document.querySelector(`[data-metric="${key}"]`);
+                if (metric) metric.textContent = 'Unavailable';
+            });
+        }
     });
 }
 
@@ -7456,46 +7515,62 @@ function bindAdminSettingsManagement() {
     const form = document.getElementById('adminSettingsForm');
     if (!form || form.dataset.bound === 'true') return;
     form.dataset.bound = 'true';
-    document.getElementById('adminSettingDeliveryFee').value = adminSettings.deliveryFee;
-    document.getElementById('adminSettingMinimumOrder').value = adminSettings.minimumOrder;
-    document.getElementById('adminSettingRiderVerification').checked = adminSettings.requireRiderVerification;
+    const deliveryFeeInput = document.getElementById('adminSettingDeliveryFee');
+    const minimumOrderInput = document.getElementById('adminSettingMinimumOrder');
+    const verificationInput = document.getElementById('adminSettingRiderVerification');
     const savedAt = document.getElementById('adminSettingsSavedAt');
-    try {
-        const updatedAt = localStorage.getItem(`${adminSettingsStorageKey}:updatedAt`);
-        if (updatedAt && savedAt) savedAt.textContent = `Saved ${new Date(updatedAt).toLocaleString()}`;
-    } catch (error) {
-        console.error('Unable to read platform settings update time.', error);
-    }
-    form.addEventListener('submit', event => {
+    const applySettings = settings => {
+        adminSettings = {
+            deliveryFee: settings.deliveryFee,
+            minimumOrder: settings.minimumOrder,
+            requireRiderVerification: settings.requireRiderVerification
+        };
+        if (deliveryFeeInput) deliveryFeeInput.value = adminSettings.deliveryFee;
+        if (minimumOrderInput) minimumOrderInput.value = adminSettings.minimumOrder;
+        if (verificationInput) verificationInput.checked = adminSettings.requireRiderVerification;
+    };
+    applySettings(adminSettings);
+    import('./modules/customer-auth.js').then(async auth => {
+        try {
+            const result = await auth.getPlatformSettings();
+            applySettings(result.settings);
+            if (savedAt) savedAt.textContent = result.updatedAt
+                ? `Saved ${new Date(result.updatedAt).toLocaleString()}`
+                : 'Using production defaults';
+        } catch (error) {
+            if (savedAt) savedAt.textContent = 'Cloud settings unavailable';
+            showToast(error.message || 'Platform settings could not be loaded.');
+        }
+    }).catch(error => showToast(error.message || 'Cloud settings could not be initialized.'));
+    form.addEventListener('submit', async event => {
         event.preventDefault();
         if (!form.reportValidity()) return;
         const nextSettings = {
-            deliveryFee: Number(document.getElementById('adminSettingDeliveryFee').value),
-            minimumOrder: Number(document.getElementById('adminSettingMinimumOrder').value),
-            requireRiderVerification: document.getElementById('adminSettingRiderVerification').checked
+            deliveryFee: Number(deliveryFeeInput?.value),
+            minimumOrder: Number(minimumOrderInput?.value),
+            requireRiderVerification: Boolean(verificationInput?.checked)
         };
-        if (![nextSettings.deliveryFee, nextSettings.minimumOrder].every(value => Number.isFinite(value) && value >= 0)) {
+        if (![nextSettings.deliveryFee, nextSettings.minimumOrder].every(value => Number.isSafeInteger(value) && value >= 0)) {
             showToast('Delivery fee and minimum order must be zero or greater.');
             return;
         }
-        const updatedAt = new Date().toISOString();
         try {
-            localStorage.setItem(adminSettingsStorageKey, JSON.stringify(nextSettings));
-            localStorage.setItem(`${adminSettingsStorageKey}:updatedAt`, updatedAt);
+            const auth = await import('./modules/customer-auth.js');
+            const result = await auth.savePlatformSettings(nextSettings);
+            applySettings(result);
+            if (savedAt) savedAt.textContent = `Saved ${new Date().toLocaleString()}`;
         } catch (error) {
             console.error('Unable to save platform settings.', error);
-            showToast('Platform settings could not be saved in this browser.');
+            showToast(error.message || 'Platform settings could not be saved.');
             return;
         }
-        adminSettings = nextSettings;
-        if (savedAt) savedAt.textContent = `Saved ${new Date(updatedAt).toLocaleString()}`;
         renderRiderAvailability();
         renderAdminRiderReview();
         renderMerchantPartners();
         populateMerchantAssignmentOptions();
         renderAdminMarketplaceMap();
         renderAdminDemoMetrics();
-        showToast('Platform settings saved.');
+        showToast('Platform settings saved to Firebase.');
     });
 }
 
@@ -12426,6 +12501,7 @@ function addSectionToolbar(container, title, recordKey, actions, subtitle = '') 
 function initializeSectionActionToolbars() {
     bindAdminStaffPayoutRequests();
     bindAdminCloudRiderReviews();
+    bindAdminSettingsManagement();
     const adminActions = {
         overview: [{ action: 'adminManualOrder', label: '+ Create Manual Order' }],
         orders: [{ action: 'adminManualOrder', label: '+ Add Manual Order' }],

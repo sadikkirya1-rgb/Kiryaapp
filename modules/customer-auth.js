@@ -192,6 +192,14 @@ export async function listAdminPromotions() {
     return callAppFunction('listAdminPromotions');
 }
 
+export async function getPlatformSettings() {
+    return callAppFunction('getPlatformSettings');
+}
+
+export async function savePlatformSettings(settings) {
+    return callAppFunction('savePlatformSettings', settings);
+}
+
 export async function saveMerchantSpecialHours(hours) {
     return callAppFunction('saveMerchantSpecialHours', hours);
 }
@@ -503,6 +511,10 @@ export async function getMerchantOperationalStatus() {
 
 export async function setMerchantOrderingAvailability(isOpen) {
     return callAppFunction('setMerchantOrderingAvailability', { isOpen });
+}
+
+export async function confirmManualPayment(orderId, decision, reference = '') {
+    return callAppFunction('confirmManualPayment', { orderId, decision, reference });
 }
 
 export async function listAdminOperationalOrders() {

@@ -890,17 +890,22 @@
     <label class="payment-option-item">
       <div class="payment-option-info">
         <span class="payment-icon" style="color: #ffcb00;">●</span>
-        <span>MTN Mobile Money <small>Not configured for launch</small></span>
+        <span>MTN Mobile Money <small>Manual confirmation at settlement</small></span>
       </div>
-      <input type="radio" name="paymentMethod" value="mtn" data-icon="📱" data-text="MTN Mobile Money" disabled>
+      <input type="radio" name="paymentMethod" value="mtn" data-icon="📱" data-text="MTN Mobile Money">
     </label>
     <label class="payment-option-item">
       <div class="payment-option-info">
         <span class="payment-icon" style="color: #ed1c24;">●</span>
-        <span>Airtel Money <small>Not configured for launch</small></span>
+        <span>Airtel Money <small>Manual confirmation at settlement</small></span>
       </div>
-      <input type="radio" name="paymentMethod" value="airtel" data-icon="📱" data-text="Airtel Money" disabled>
+      <input type="radio" name="paymentMethod" value="airtel" data-icon="📱" data-text="Airtel Money">
     </label>
+    <div id="manualPaymentDetails" hidden>
+      <label>Mobile Money number<input id="manualPaymentPhone" type="tel" autocomplete="tel" maxlength="24" placeholder="+256 7XX XXX XXX"></label>
+      <label>Payment reference<input id="manualPaymentReference" type="text" maxlength="120" placeholder="MTN/Airtel transaction ID"></label>
+      <small>Send the exact order total, then enter the provider transaction reference. Admin review does not guarantee funds until confirmed.</small>
+    </div>
   </div>
 </div>
 
@@ -950,7 +955,7 @@
     <section id="riderWalletPortalView" class="rider-portal-view" aria-labelledby="riderWalletHeading" hidden>
       <span class="rider-portal-kicker">EARNINGS &amp; CASH</span>
       <h2 id="riderWalletHeading">Wallet</h2>
-      <p class="rider-portal-empty">Rider payout and cash-float policies are not configured yet. No wallet balance or payout amount is available.</p>
+      <p class="rider-portal-empty">COD settlements and approved mobile-money payouts are recorded in Firebase. Bank/Mobile Money payout execution requires an operator-approved settlement reference.</p>
     </section>
     <section id="riderProfilePortalView" class="rider-portal-view" aria-labelledby="riderProfileHeading" hidden>
       <span class="rider-portal-kicker">RIDER ACCOUNT</span>
@@ -1039,7 +1044,7 @@
   </section>
   <section id="riderEarningsView" class="rider-secondary-view" hidden>
     <header><span>PERFORMANCE</span><h2>Earnings</h2></header>
-    <div class="rider-earnings-summary"><span>Rider payout today</span><strong id="riderEarningsSummary">Payout not configured</strong><small id="riderCompletedSummary">0 completed deliveries</small></div>
+    <div class="rider-earnings-summary"><span>Rider settlement today</span><strong id="riderEarningsSummary">Pending operator settlement</strong><small id="riderCompletedSummary">0 completed deliveries</small></div>
     <div id="riderEarningsList" class="rider-earnings-list"></div>
   </section>
   <section id="riderAccountView" class="rider-secondary-view" hidden>
@@ -1167,9 +1172,9 @@
 
           <div class="admin-summary-grid" id="adminSummaryGrid">
             <div class="dashboard-card stat-card accent">
-              <div class="stat-label">Sample order value</div>
+              <div class="stat-label">Delivered order value</div>
               <div class="stat-value" data-metric="revenue">UGX 0</div>
-              <div class="stat-trend neutral" id="adminRevenueSampleNote">Demo records only</div>
+              <div class="stat-trend neutral" id="adminRevenueSampleNote">Live delivered orders</div>
             </div>
             <div class="dashboard-card stat-card">
               <div class="stat-label">Rider partners</div>
@@ -1177,9 +1182,9 @@
               <div class="stat-trend neutral" id="adminRiderSampleNote">0 available now</div>
             </div>
             <div class="dashboard-card stat-card">
-              <div class="stat-label">Demo orders and jobs</div>
+              <div class="stat-label">Operational orders</div>
               <div class="stat-value" data-metric="orders">0</div>
-              <div class="stat-trend neutral" id="adminOrderSampleNote">Sample records across Uganda</div>
+              <div class="stat-trend neutral" id="adminOrderSampleNote">Live records from Firebase</div>
             </div>
             <div class="dashboard-card stat-card warning">
               <div class="stat-label">Open alerts</div>
@@ -1352,7 +1357,7 @@
               <p id="adminActivateMerchantStatus" class="login-status" role="status" aria-live="polite">Activation requires a real business, assigned merchant account, active menu, and confirmed UGX fees.</p>
             </form>
             <form class="admin-vendor-form" id="adminUserForm">
-              <h4 id="adminUserFormTitle">Demo directory entry (not a sign-in account)</h4>
+              <h4 id="adminUserFormTitle">Cloud staff directory entry</h4>
               <div class="admin-vendor-form-grid">
                 <label>Full name<input id="adminUserName" name="name" type="text" autocomplete="name" required /></label>
                 <label>Email<input id="adminUserEmail" name="email" type="email" autocomplete="email" /></label>
@@ -1362,7 +1367,7 @@
                 <label>Account status<select id="adminUserStatus" name="status"><option value="Active">Active</option><option value="Inactive">Inactive</option><option value="Suspended">Suspended</option></select></label>
               </div>
               <div class="admin-vendor-form-actions">
-                <button class="mini-btn" id="adminUserSubmit" type="submit">Save demo entry</button>
+                <button class="mini-btn" id="adminUserSubmit" type="submit">Save directory entry</button>
                 <button class="ghost-btn" id="adminUserCancel" type="button" hidden>Cancel edit</button>
               </div>
             </form>
@@ -1687,7 +1692,7 @@
         <div class="admin-section" data-section="settings">
           <div class="dashboard-card">
             <div class="section-header">
-              <div><h3>Platform settings</h3><p class="admin-vendor-description">Save administrative policy values for this browser prototype; no payment or authentication provider is connected.</p></div>
+              <div><h3>Platform settings</h3><p class="admin-vendor-description">Cloud-synchronized administrative policies. COD remains the standard checkout method.</p></div>
               <span class="tiny-pill" id="adminSettingsSavedAt">Not saved</span>
             </div>
             <form class="admin-vendor-form" id="adminSettingsForm">

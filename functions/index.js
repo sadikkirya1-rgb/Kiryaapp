@@ -72,6 +72,43 @@ async function uploadMenuImage(merchantId, itemId, dataUrl) {
     };
 }
 
+export const getPlatformSettings = onCall({ region, maxInstances: 5 }, async request => {
+    await requireStaffAccount(request, 'admin');
+    const snapshot = await getFirestore().collection('configuration').doc('platform').get();
+    const settings = snapshot.data() || {};
+    return {
+        settings: {
+            deliveryFee: Number.isSafeInteger(settings.deliveryFee) && settings.deliveryFee >= 0 ? settings.deliveryFee : 0,
+            minimumOrder: Number.isSafeInteger(settings.minimumOrder) && settings.minimumOrder >= 0 ? settings.minimumOrder : 0,
+            requireRiderVerification: settings.requireRiderVerification !== false
+        },
+        updatedAt: timestampToIso(settings.updatedAt),
+        updatedByName: typeof settings.updatedByName === 'string' ? settings.updatedByName : ''
+    };
+});
+
+export const savePlatformSettings = onCall({ region, maxInstances: 5 }, async request => {
+    const administrator = await requireStaffAccount(request, 'admin');
+    const data = request.data || {};
+    const deliveryFee = data.deliveryFee;
+    const minimumOrder = data.minimumOrder;
+    const requireRiderVerification = data.requireRiderVerification;
+    if (!Number.isSafeInteger(deliveryFee) || deliveryFee < 0 || deliveryFee > 1000000 ||
+        !Number.isSafeInteger(minimumOrder) || minimumOrder < 0 || minimumOrder > 10000000 ||
+        typeof requireRiderVerification !== 'boolean') {
+        throw new HttpsError('invalid-argument', 'Enter valid platform fee, minimum-order, and rider-verification settings.');
+    }
+    await getFirestore().collection('configuration').doc('platform').set({
+        deliveryFee,
+        minimumOrder,
+        requireRiderVerification,
+        updatedByUid: request.auth.uid,
+        updatedByName: administrator.displayName || '',
+        updatedAt: FieldValue.serverTimestamp()
+    }, { merge: true });
+    return { deliveryFee, minimumOrder, requireRiderVerification };
+});
+
 function normalizeDeliveryLocationNodeSnapshot(snapshot) {
     const node = snapshot.data();
     return {
@@ -1774,6 +1811,19 @@ export const createCashOnDeliveryOrder = onCall({ region, maxInstances: 10 }, as
     if (!Number.isSafeInteger(data.expectedTotal) || data.expectedTotal < 0) {
         throw new HttpsError('invalid-argument', 'Review the current price before placing your order.');
     }
+    const paymentMethod = data.paymentMethod || 'cash_on_delivery';
+    const manualPaymentPhone = typeof data.manualPaymentPhone === 'string' ? data.manualPaymentPhone.trim() : '';
+    const manualPaymentReference = typeof data.manualPaymentReference === 'string' ? data.manualPaymentReference.trim() : '';
+    if (!['cash_on_delivery', 'mtn_manual', 'airtel_manual'].includes(paymentMethod)) {
+        throw new HttpsError('invalid-argument', 'Choose a supported payment method.');
+    }
+    if (paymentMethod !== 'cash_on_delivery' &&
+        (!/^[+0-9()\s-]{8,24}$/.test(manualPaymentPhone) ||
+            manualPaymentPhone.replace(/\D/g, '').length < 8 ||
+            manualPaymentReference.length < 3 ||
+            manualPaymentReference.length > 120)) {
+        throw new HttpsError('invalid-argument', 'Enter a valid Mobile Money number and transaction reference.');
+    }
     const normalizedItems = normalizeRequestedOrderItems(items);
     const contactPhoneE164 = normalizePhoneNumber(contactPhone);
     if (!contactPhoneE164) throw new HttpsError('invalid-argument', 'Enter a valid contact number.');
@@ -1788,7 +1838,10 @@ export const createCashOnDeliveryOrder = onCall({ region, maxInstances: 10 }, as
         notes,
         tipAmount,
         needsCutlery: data.needsCutlery === true,
-        expectedTotal: data.expectedTotal
+        expectedTotal: data.expectedTotal,
+        paymentMethod,
+        manualPaymentPhone: paymentMethod === 'cash_on_delivery' ? '' : manualPaymentPhone,
+        manualPaymentReference: paymentMethod === 'cash_on_delivery' ? '' : manualPaymentReference
     };
     const payloadHash = createHash('sha256').update(JSON.stringify(orderInput)).digest('hex');
     const db = getFirestore();
@@ -1857,7 +1910,18 @@ export const createCashOnDeliveryOrder = onCall({ region, maxInstances: 10 }, as
             tipAmount,
             total: quote.total,
             currency: 'UGX',
-            paymentMethod: 'cash_on_delivery',
+            paymentMethod,
+            manualPayment: paymentMethod === 'cash_on_delivery' ? null : {
+                provider: paymentMethod === 'mtn_manual' ? 'mtn' : 'airtel',
+                phone: manualPaymentPhone,
+                reference: manualPaymentReference,
+                status: 'pending_admin_confirmation',
+                confirmedAt: null,
+                confirmedByUid: null
+            },
+            paymentStatus: paymentMethod === 'cash_on_delivery'
+                ? 'pay_on_delivery'
+                : 'pending_manual_confirmation',
             status: 'new',
             riderUid: null,
             createdAt: FieldValue.serverTimestamp(),
@@ -2349,6 +2413,41 @@ export const listAdminOrderActionLogs = onCall({ region, maxInstances: 5 }, asyn
             };
         })
     };
+});
+
+export const confirmManualPayment = onCall({ region, maxInstances: 10 }, async request => {
+    const administrator = await requireStaffAccount(request, 'admin');
+    const orderId = request.data?.orderId;
+    const decision = request.data?.decision;
+    const reference = typeof request.data?.reference === 'string' ? request.data.reference.trim() : '';
+    if (typeof orderId !== 'string' || !/^[A-Za-z0-9_-]{1,120}$/.test(orderId) ||
+        !['confirmed', 'rejected'].includes(decision) ||
+        (decision === 'confirmed' && (!reference || reference.length > 120))) {
+        throw new HttpsError('invalid-argument', 'Choose a manual payment order and provide an approved provider reference.');
+    }
+    const orderRef = getFirestore().collection('orders').doc(orderId);
+    await getFirestore().runTransaction(async transaction => {
+        const snapshot = await transaction.get(orderRef);
+        if (!snapshot.exists) throw new HttpsError('not-found', 'The order could not be found.');
+        const order = snapshot.data();
+        if (!['mtn_manual', 'airtel_manual'].includes(order.paymentMethod) ||
+            order.paymentStatus !== 'pending_manual_confirmation') {
+            throw new HttpsError('failed-precondition', 'This order does not have a pending manual payment.');
+        }
+        transaction.update(orderRef, {
+            paymentStatus: decision === 'confirmed' ? 'confirmed_manual' : 'rejected_manual',
+            manualPayment: {
+                ...(order.manualPayment || {}),
+                status: decision,
+                confirmedAt: decision === 'confirmed' ? FieldValue.serverTimestamp() : null,
+                confirmedByUid: decision === 'confirmed' ? request.auth.uid : null,
+                confirmedByName: decision === 'confirmed' ? (administrator.displayName || '') : '',
+                adminReference: decision === 'confirmed' ? reference : ''
+            },
+            updatedAt: FieldValue.serverTimestamp()
+        });
+    });
+    return { orderId, paymentStatus: decision === 'confirmed' ? 'confirmed_manual' : 'rejected_manual' };
 });
 
 export const adminOverrideOrder = onCall({ region, maxInstances: 5 }, async request => {
