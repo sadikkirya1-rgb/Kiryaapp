@@ -474,3 +474,7 @@ export async function respondToRiderOffer(orderId, action, reason = '') {
 export async function updateRiderOrderStatus(orderId, status) {
     return callAppFunction('updateRiderOrderStatus', { orderId, status });
 }
+
+export async function reportRiderIncident(incident) {
+    return callAppFunction('reportRiderIncident', incident);
+}

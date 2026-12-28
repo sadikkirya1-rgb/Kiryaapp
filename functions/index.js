@@ -914,19 +914,46 @@ export const saveMerchantCatalog = onCall({ region, maxInstances: 5 }, async req
     const category = data.category;
     const address = typeof data.address === 'string' ? data.address.trim() : '';
     const landmark = typeof data.landmark === 'string' ? data.landmark.trim() : '';
+    const regionId = typeof data.regionId === 'string' ? data.regionId.trim() : '';
+    const districtId = typeof data.districtId === 'string' ? data.districtId.trim() : '';
+    const townId = typeof data.townId === 'string' ? data.townId.trim() : '';
+    const landmarkId = typeof data.landmarkId === 'string' ? data.landmarkId.trim() : '';
+    const managementMode = data.managementMode === undefined ? 'self_serve' : data.managementMode;
+    const commissionPercent = data.commissionPercent === undefined ? 0 : data.commissionPercent;
+    const payoutMethod = data.payoutMethod === undefined ? '' : data.payoutMethod;
+    const payoutPhone = typeof data.payoutPhone === 'string' ? data.payoutPhone.trim() : '';
+    const payoutAccountName = typeof data.payoutAccountName === 'string' ? data.payoutAccountName.trim() : '';
+    const bankName = typeof data.bankName === 'string' ? data.bankName.trim() : '';
+    const bankAccount = typeof data.bankAccount === 'string' ? data.bankAccount.trim() : '';
     const merchantId = typeof data.merchantId === 'string' ? data.merchantId.trim() : '';
     const deliveryFee = data.deliveryFee;
     const minimumOrder = data.minimumOrder;
     const products = data.products;
     if (!name || name.length > 120 || !['Restaurant', 'Grocery', 'Retail', 'Pharmacy'].includes(category) ||
         address.length < 8 || address.length > 300 || !landmark || landmark.length > 120 ||
+        !['self_serve', 'admin_managed'].includes(managementMode) ||
         phone.length > 32 ||
         (merchantId && !/^[A-Za-z0-9_-]{1,120}$/.test(merchantId))) {
-        throw new HttpsError('invalid-argument', 'Business name, category, Mbale address, landmark, or business ID is invalid.');
+        throw new HttpsError('invalid-argument', 'Business name, category, address, landmark, management mode, or business ID is invalid.');
     }
     if (!Number.isSafeInteger(deliveryFee) || deliveryFee < 0 || deliveryFee > 1000000 ||
-        !Number.isSafeInteger(minimumOrder) || minimumOrder < 0 || minimumOrder > 10000000) {
+        !Number.isSafeInteger(minimumOrder) || minimumOrder < 0 || minimumOrder > 10000000 ||
+        !Number.isSafeInteger(commissionPercent) || commissionPercent < 0 || commissionPercent > 100) {
         throw new HttpsError('invalid-argument', 'Delivery fee and minimum order must be valid UGX whole amounts.');
+    }
+    if (payoutMethod && !['momo', 'bank'].includes(payoutMethod)) {
+        throw new HttpsError('invalid-argument', 'Choose a valid payout method.');
+    }
+    if (payoutPhone.length > 24 || payoutAccountName.length > 100 || bankName.length > 100 || bankAccount.length > 80) {
+        throw new HttpsError('invalid-argument', 'Payout details are too long.');
+    }
+    if (payoutMethod === 'momo' && (!payoutPhone || !payoutAccountName) ||
+        payoutMethod === 'bank' && (!bankName || !bankAccount || !payoutAccountName)) {
+        throw new HttpsError('invalid-argument', 'Complete the selected payout method details.');
+    }
+    const locationIds = [regionId, districtId, townId, landmarkId];
+    if (!locationIds.every(id => /^[A-Za-z0-9_-]{1,120}$/.test(id))) {
+        throw new HttpsError('invalid-argument', 'Choose a complete Uganda region, district, town, and landmark.');
     }
     if (!Array.isArray(products) || products.length < 1 || products.length > 100) {
         throw new HttpsError('invalid-argument', 'Add between 1 and 100 menu or catalogue items.');
@@ -976,6 +1003,28 @@ export const saveMerchantCatalog = onCall({ region, maxInstances: 5 }, async req
     }
 
     const db = getFirestore();
+    const locationSnapshots = await Promise.all(locationIds.map(id =>
+        db.collection(deliveryLocationCollection).doc(id).get()
+    ));
+    const [regionSnapshot, districtSnapshot, townSnapshot, landmarkSnapshot] = locationSnapshots;
+    const regionNode = regionSnapshot.data();
+    const districtNode = districtSnapshot.data();
+    const townNode = townSnapshot.data();
+    const landmarkNode = landmarkSnapshot.data();
+    if (!regionSnapshot.exists || regionNode.type !== 'region' || regionNode.active !== true ||
+        !districtSnapshot.exists || districtNode.type !== 'district' || districtNode.active !== true ||
+        districtNode.parentId !== regionSnapshot.id ||
+        !townSnapshot.exists || !['town', 'city'].includes(townNode.type) || townNode.active !== true ||
+        townNode.parentId !== districtSnapshot.id ||
+        !landmarkSnapshot.exists || landmarkNode.type !== 'landmark' || landmarkNode.active !== true ||
+        landmarkNode.parentId !== townSnapshot.id) {
+        throw new HttpsError('failed-precondition', 'Choose a valid active Uganda location hierarchy.');
+    }
+    const locationNames = {
+        region: regionNode.name,
+        district: districtNode.name,
+        town: townNode.name
+    };
     const merchantRef = merchantId
         ? db.collection('merchants').doc(merchantId)
         : db.collection('merchants').doc();
@@ -1003,10 +1052,12 @@ export const saveMerchantCatalog = onCall({ region, maxInstances: 5 }, async req
         ...(phone ? { phone } : {}),
         category,
         address,
-        region: 'Eastern',
-        district: 'Mbale District',
-        town: 'Mbale City',
+        region: locationNames.region,
+        district: locationNames.district,
+        town: locationNames.town,
         landmark,
+        managementMode,
+        commissionPercent,
         currency: 'UGX',
         deliveryFee,
         minimumOrder,
@@ -1017,6 +1068,14 @@ export const saveMerchantCatalog = onCall({ region, maxInstances: 5 }, async req
         updatedAt: FieldValue.serverTimestamp(),
         ...(!existingSnapshot.exists ? { createdAt: FieldValue.serverTimestamp() } : {})
     }, { merge: true });
+    if (payoutMethod) {
+        batch.set(db.collection('merchantPrivate').doc(merchantRef.id), {
+            payoutDetails: payoutMethod === 'momo'
+                ? { method: 'momo', phone: payoutPhone, accountName: payoutAccountName }
+                : { method: 'bank', bankName, accountNumber: bankAccount, accountName: payoutAccountName },
+            updatedAt: FieldValue.serverTimestamp()
+        }, { merge: true });
+    }
     await batch.commit();
     return { merchantId: merchantRef.id, status, orderingEnabled: false };
 });
@@ -2116,6 +2175,49 @@ export const updateRiderOrderStatus = onCall({ region, maxInstances: 10 }, async
         orderId
     );
     return { orderId, status: outcome.status };
+});
+
+export const reportRiderIncident = onCall({ region, maxInstances: 10 }, async request => {
+    const rider = await requireStaffAccount(request, 'rider');
+    const data = request.data;
+    const issue = data?.issue;
+    const details = typeof data?.details === 'string' ? data.details.trim() : '';
+    const orderId = typeof data?.orderId === 'string' ? data.orderId.trim() : '';
+    if (!['customer-unreachable', 'bike-issue', 'store-delay', 'sos'].includes(issue) ||
+        details.length < 3 || details.length > 1000) {
+        throw new HttpsError('invalid-argument', 'Choose an incident type and enter details between 3 and 1,000 characters.');
+    }
+    if (orderId && !/^[A-Za-z0-9_-]{1,120}$/.test(orderId)) {
+        throw new HttpsError('invalid-argument', 'The delivery ID is invalid.');
+    }
+
+    const db = getFirestore();
+    const incidentRef = db.collection('riderIncidents').doc();
+    await incidentRef.create({
+        riderUid: request.auth.uid,
+        riderName: String(rider.displayName || 'Rider').slice(0, 100),
+        issue,
+        details,
+        ...(orderId ? { orderId } : {}),
+        status: 'open',
+        createdAt: FieldValue.serverTimestamp()
+    });
+
+    const administrators = await db.collection('staffDirectory')
+        .where('role', '==', 'admin')
+        .where('status', '==', 'active')
+        .limit(50)
+        .get();
+    await Promise.all(administrators.docs.map(administrator =>
+        sendOperationalNotification(
+            administrator.id,
+            'rider-incident',
+            issue === 'sos' ? 'Rider SOS' : 'Rider incident reported',
+            `${rider.displayName || 'A rider'} reported ${issue.replace(/-/g, ' ')}${orderId ? ` for order ${orderId}` : ''}.`,
+            orderId || incidentRef.id
+        )
+    ));
+    return { incidentId: incidentRef.id, status: 'open' };
 });
 
 export const expireRiderOffers = onSchedule({

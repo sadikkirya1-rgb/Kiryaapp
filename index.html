@@ -1628,6 +1628,25 @@
           </div>
         </div>
 
+        <div class="admin-section" data-section="promotions">
+          <div class="dashboard-card">
+            <div class="section-header">
+              <div><h3>Promotions &amp; marketing</h3><p class="admin-vendor-description">Create locally tracked promo codes, home banners, and push-message drafts. Delivery and discount enforcement require campaign services.</p></div>
+            </div>
+            <div class="admin-vendor-controls admin-record-controls" role="tablist" aria-label="Promotion type">
+              <button class="admin-chip active" type="button" data-promotion-tab="discount" role="tab" aria-selected="true">Promo Codes</button>
+              <button class="admin-chip" type="button" data-promotion-tab="banner" role="tab" aria-selected="false">Home Banners</button>
+              <button class="admin-chip" type="button" data-promotion-tab="push" role="tab" aria-selected="false">Push Alerts</button>
+            </div>
+            <div class="table-wrap admin-vendor-table-wrap">
+              <table class="admin-table admin-vendor-table">
+                <thead><tr><th>Code / title</th><th>Type</th><th>Discount</th><th>Message</th><th>Expiry</th></tr></thead>
+                <tbody id="adminPromotionTableBody" aria-live="polite"><tr><td colspan="5" class="empty-state">Campaign drafts saved from this browser will appear here.</td></tr></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
         <div id="adminLocationSections"></div>
         <div id="adminCategorySectionHost"></div>
 
@@ -1916,7 +1935,6 @@
     <button class="merchant-back-button" type="button" data-merchant-back aria-label="Back to vendor dashboard">←</button>
     <button class="merchant-mobile-nav-toggle" type="button" data-merchant-nav-toggle aria-controls="merchantSidebar" aria-expanded="false" aria-label="Open merchant navigation"><span aria-hidden="true">☰</span></button>
     <div class="generic-title">Manage Menu</div>
-    <button class="merchant-add-menu-button" type="button" id="merchantAddMenuBtn" aria-label="Add menu item" title="Add menu item">＋</button>
   </div>
   <div class="generic-content" id="merchantMenuContent">
     <div class="merchant-record-toolbar"><label class="merchant-visually-hidden" for="merchantMenuSearch">Search menu items</label><input class="merchant-record-search" id="merchantMenuSearch" type="search" placeholder="Search by item or category"></div>

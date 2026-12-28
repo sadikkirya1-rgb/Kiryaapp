@@ -3018,7 +3018,7 @@ body.merchant-nav-open .merchant-nav-backdrop { opacity: 1; pointer-events: auto
   .pwa-push-card { top: max(12px, env(safe-area-inset-top)); right: 12px; max-width: calc(100vw - 24px); }
 }
 
-.admin-section[data-section="overview"] > :not(.admin-live-operations) {
+.admin-section[data-section="overview"] > :not(.admin-live-operations):not(.page-header-toolbar):not(.page-action-records) {
   display: none !important;
 }
 .admin-section[data-section="users"] #adminUserForm,
@@ -3027,6 +3027,16 @@ body.merchant-nav-open .merchant-nav-backdrop { opacity: 1; pointer-events: auto
 .admin-section[data-section="users"] #adminUserList {
   display: none !important;
 }
+#adminScreen #adminBusinessCatalogForm,
+#adminScreen #adminStaffAccountForm,
+#adminScreen #adminActivateMerchantForm,
+#adminScreen #adminRiderForm,
+#toggleAdminProductForm,
+[data-category-add] { display: none !important; }
+#adminProductForm:not([hidden]) { display: grid; }
+#adminProductForm[hidden] { display: none !important; }
+#adminProductForm.legacy-form-modal { display: grid; }
+.legacy-form-modal .form-modal-panel > form { min-height: 0; overflow-y: auto; }
 #merchantPortalContent > :not(.merchant-record-panel) {
   display: none !important;
 }
@@ -3334,4 +3344,83 @@ body.merchant-nav-open .merchant-nav-backdrop { opacity: 1; pointer-events: auto
   .admin-order-force-assign { align-items: stretch; flex-direction: column; }
   .admin-order-force-assign select,
   .admin-order-force-assign .mini-btn { width: 100%; }
+}
+.page-header-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  width: 100%;
+  margin: 0 0 16px;
+  padding: 14px 16px;
+  border: 1px solid #e2ebe6;
+  border-radius: 10px;
+  background: #fff;
+}
+.page-header-toolbar-copy { min-width: 0; }
+.page-header-toolbar-copy h2 { margin: 0; color: #203b33; font-size: 1.08rem; font-weight: 850; }
+.page-header-toolbar-copy p { margin: 4px 0 0; color: #687570; font-size: .78rem; line-height: 1.45; }
+.page-header-toolbar-actions { display: flex; flex: 0 0 auto; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.page-header-action {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 9px 16px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  font: inherit;
+  font-size: .82rem;
+  font-weight: 750;
+  text-align: center;
+  cursor: pointer;
+}
+.page-header-action.primary { background: #087a67; color: #fff; box-shadow: 0 2px 5px rgba(8, 122, 103, .16); }
+.page-header-action.primary:hover { background: #066a59; }
+.page-header-action.secondary { border-color: #dce7e2; background: #fff; color: #087a67; }
+.page-header-action:focus-visible, .form-modal-close:focus-visible { outline: 2px solid #15966f; outline-offset: 2px; }
+.form-modal {
+  width: min(620px, calc(100vw - 32px));
+  max-width: none;
+  max-height: min(90dvh, 850px);
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 14px;
+  background: transparent;
+  color: #203b33;
+  box-shadow: 0 24px 80px rgba(13, 34, 25, .28);
+}
+.form-modal::backdrop { background: rgba(16, 31, 25, .55); backdrop-filter: blur(2px); }
+.form-modal-panel { display: grid; max-height: min(90dvh, 850px); grid-template-rows: auto minmax(0, 1fr); overflow: hidden; border-radius: inherit; background: #fff; }
+.form-modal-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 18px 20px; border-bottom: 1px solid #e8eeeb; }
+.form-modal-header h2 { margin: 0; font-size: 1.12rem; }
+.form-modal-close { display: grid; width: 40px; height: 40px; flex: 0 0 auto; place-items: center; border: 0; border-radius: 8px; background: #f2f6f4; color: #40554b; font-size: 1.5rem; cursor: pointer; }
+.form-modal-form { display: grid; min-height: 0; grid-template-rows: minmax(0, 1fr) auto auto; overflow: auto; }
+.form-modal-description { margin: 0; padding: 16px 20px 0; color: #687570; font-size: .82rem; line-height: 1.5; }
+.form-modal-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; padding: 18px 20px; }
+.form-modal-fields label { display: grid; min-width: 0; align-content: start; gap: 6px; color: #40554b; font-size: .78rem; font-weight: 700; }
+.form-modal-fields label:has(textarea), .form-modal-fields label:has(input[type="file"]) { grid-column: 1 / -1; }
+.form-modal-fields input:not([type="checkbox"]), .form-modal-fields input[type="file"], .form-modal-fields select, .form-modal-fields textarea { width: 100%; min-height: 44px; box-sizing: border-box; padding: 10px 11px; border: 1px solid #dce7e2; border-radius: 7px; background: #fff; color: #203b33; font: inherit; font-size: .84rem; }
+.form-modal-fields textarea { min-height: 88px; resize: vertical; }
+.form-modal-fields input:focus-visible, .form-modal-fields select:focus-visible, .form-modal-fields textarea:focus-visible { outline: 2px solid #15966f; outline-offset: 1px; }
+.form-modal-fields label small { color: #687570; font-size: .7rem; font-weight: 500; line-height: 1.45; }
+.form-modal-fields .form-modal-checkbox { display: flex; align-items: center; gap: 8px; }
+.form-modal-checkbox input { width: 18px; height: 18px; }
+.form-modal-status { min-height: 0; margin: 0; padding: 0 20px; color: #a7352d; font-size: .78rem; }
+.form-modal-footer { display: flex; justify-content: flex-end; gap: 9px; padding: 14px 20px max(14px, env(safe-area-inset-bottom)); border-top: 1px solid #e8eeeb; background: #fff; }
+.form-modal-footer button { min-height: 44px; padding: 9px 15px; }
+.page-action-records { display: grid; gap: 8px; margin: 0 0 16px; }
+.page-action-record { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 14px; padding: 10px 13px; border: 1px solid #cde5d9; border-radius: 8px; background: #f3faf6; color: #27473a; font-size: .8rem; }
+.page-action-record small { color: #687570; }
+@media (max-width: 640px) {
+  .page-header-toolbar { align-items: stretch; flex-direction: column; gap: 11px; padding: 12px; }
+  .page-header-toolbar-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); justify-content: stretch; }
+  .page-header-action { width: 100%; }
+  .form-modal { position: fixed; inset: 0; width: 100%; height: 100dvh; max-width: none; max-height: none; margin: 0; border-radius: 0; }
+  .form-modal-panel { height: 100dvh; max-height: 100dvh; border-radius: 0; }
+  .form-modal-fields { grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 16px; }
+  .form-modal-header { padding: 14px 16px; }
+  .form-modal-footer { position: sticky; bottom: 0; }
 }

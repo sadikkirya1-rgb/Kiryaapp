@@ -8,6 +8,7 @@ import {
 } from './modules/cartHelpers.js';
 import { initializeFirebase } from './modules/firebase.js';
 import { MAX_IMAGE_UPLOAD_BYTES, prepareImageForUpload } from './modules/image-optimization.js';
+import { openFormModal, renderPageHeaderToolbar } from './modules/page-header-toolbar.js';
 
 const appVersion = document.querySelector('meta[name="application-version"]')?.content;
 if (appVersion) {
@@ -4560,6 +4561,7 @@ const adminNavConfig = [
     { section: 'users', icon: '👥', label: 'Staff accounts', count: () => null },
     { section: 'deliveries', icon: '🚚', label: 'Deliveries', count: () => null },
     { section: 'payouts', icon: '＄', label: 'Finance & payouts', count: () => null },
+    { section: 'promotions', icon: '🏷️', label: 'Promotions', count: () => null },
     { section: 'settings', icon: '⚙', label: 'Settings', count: () => null },
     { section: 'categories', icon: '🏷️', label: 'Categories', count: () => adminCategories.filter(category => category.active).length },
     ...adminLocationSectionConfig.map(({ type, section, icon, label }) => ({
@@ -4843,10 +4845,14 @@ function bindAdminVendorManagement() {
 function setAdminProductFormVisible(visible) {
     const form = document.getElementById('adminProductForm');
     const toggle = document.getElementById('toggleAdminProductForm');
-    if (!form || !toggle) return;
+    if (!form) return;
     form.hidden = !visible;
-    toggle.setAttribute('aria-expanded', String(visible));
-    toggle.textContent = visible ? 'Close form' : 'Add product';
+    if (toggle) {
+        toggle.setAttribute('aria-expanded', String(visible));
+        toggle.textContent = visible ? 'Close form' : 'Add product';
+    }
+    if (visible) openLegacyFormDialog(form);
+    else closeLegacyFormDialog(form);
 }
 
 function resetAdminProductForm() {
@@ -4985,7 +4991,7 @@ function bindAdminProductManagement() {
         showToast(existing ? 'Product updated.' : 'Product added to the catalog.');
     });
 
-    document.getElementById('toggleAdminProductForm').addEventListener('click', () => {
+    document.getElementById('toggleAdminProductForm')?.addEventListener('click', () => {
         if (form.hidden) {
             resetAdminProductForm();
             setAdminProductFormVisible(true);
@@ -5567,6 +5573,7 @@ function resetAdminUserForm() {
     document.getElementById('adminUserFormTitle').textContent = 'Register a user';
     document.getElementById('adminUserSubmit').textContent = 'Register user';
     document.getElementById('adminUserCancel').hidden = true;
+    closeLegacyFormDialog(form);
 }
 
 function renderAdminUsers() {
@@ -5706,6 +5713,7 @@ function bindAdminUserManagement() {
             document.getElementById('adminUserFormTitle').textContent = `Edit ${user.name}`;
             document.getElementById('adminUserSubmit').textContent = 'Save changes';
             document.getElementById('adminUserCancel').hidden = false;
+            openLegacyFormDialog(form);
             document.getElementById('adminUserName').focus();
             return;
         }
@@ -6969,6 +6977,7 @@ function resetAdminRiderForm() {
     document.getElementById('adminRiderFormTitle').textContent = 'Register a rider';
     document.getElementById('adminRiderSubmit').textContent = 'Register rider';
     document.getElementById('adminRiderCancel').hidden = true;
+    closeLegacyFormDialog(form);
 }
 
 function renderAdminRiderReview() {
@@ -7085,6 +7094,7 @@ function bindAdminRiderManagement() {
             document.getElementById('adminRiderFormTitle').textContent = `Edit ${rider.name}`;
             document.getElementById('adminRiderSubmit').textContent = 'Save changes';
             document.getElementById('adminRiderCancel').hidden = false;
+            openLegacyFormDialog(form);
             document.getElementById('adminRiderName').focus();
             return;
         }
@@ -11012,4 +11022,859 @@ function initAdBanner() {
         banners[currentIndex].classList.add('active');
     }, 5000); // Change every 5 seconds
 }
+
+const legacyFormDialogByForm = new WeakMap();
+
+function openLegacyFormDialog(form) {
+    if (!form) return;
+    let dialog = legacyFormDialogByForm.get(form);
+    if (!dialog) {
+        dialog = document.createElement('dialog');
+        dialog.className = 'form-modal legacy-form-modal';
+        dialog.setAttribute('aria-label', form.querySelector('h3, h4')?.textContent || 'Edit record');
+        const panel = document.createElement('div');
+        panel.className = 'form-modal-panel';
+        const header = document.createElement('header');
+        header.className = 'form-modal-header';
+        const heading = document.createElement('h2');
+        heading.textContent = form.querySelector('h3, h4')?.textContent || 'Edit record';
+        const close = document.createElement('button');
+        close.type = 'button';
+        close.className = 'form-modal-close';
+        close.setAttribute('aria-label', 'Close form');
+        close.textContent = '×';
+        close.addEventListener('click', () => dialog.close());
+        header.append(heading, close);
+        panel.append(header, form);
+        dialog.appendChild(panel);
+        dialog.addEventListener('click', event => {
+            if (event.target === dialog) dialog.close();
+        });
+        document.body.appendChild(dialog);
+        legacyFormDialogByForm.set(form, dialog);
+    }
+    form.hidden = false;
+    if (!dialog.open) dialog.showModal();
+}
+
+function closeLegacyFormDialog(form) {
+    const dialog = form && legacyFormDialogByForm.get(form);
+    if (dialog?.open) dialog.close();
+}
+
+const sectionActionStorageKey = 'kiryaSectionActionsV1';
+
+function getSectionActionRecords() {
+    try {
+        const records = JSON.parse(localStorage.getItem(sectionActionStorageKey) || '{}');
+        if (!records || typeof records !== 'object' || Array.isArray(records)) {
+            throw new Error('Saved section records have an invalid format.');
+        }
+        return records;
+    } catch (error) {
+        console.error('Unable to load saved section action records.', error);
+        throw new Error('Saved records could not be loaded. Check this browser’s storage and try again.');
+    }
+}
+
+function renderSectionActionRecords(container, recordKey) {
+    const shelfId = `section-action-records-${recordKey.replace(/[^a-z0-9_-]/gi, '-')}`;
+    container.querySelector(`[data-action-records="${shelfId}"]`)?.remove();
+    let records;
+    try {
+        records = getSectionActionRecords()[recordKey] || [];
+    } catch (error) {
+        showToast(error.message || 'Saved section records could not be loaded.');
+        return;
+    }
+    if (!records.length) return;
+    const shelf = document.createElement('div');
+    shelf.className = 'page-action-records';
+    shelf.dataset.actionRecords = shelfId;
+    records.slice(-5).reverse().forEach(record => {
+        const row = document.createElement('article');
+        row.className = 'page-action-record';
+        const title = document.createElement('strong');
+        title.textContent = record.title;
+        const date = document.createElement('small');
+        date.textContent = new Date(record.createdAt).toLocaleString();
+        row.append(title, date);
+        shelf.appendChild(row);
+    });
+    const toolbar = container.querySelector(':scope > .page-header-toolbar');
+    if (toolbar) toolbar.after(shelf);
+}
+
+function saveSectionActionRecord(container, recordKey, title, values = {}) {
+    const records = getSectionActionRecords();
+    const summary = Object.entries(values)
+        .filter(([key, value]) => !['image', 'photo', 'document', 'file'].includes(key.toLowerCase()) &&
+            typeof value !== 'object' && value !== '')
+        .map(([, value]) => String(value))
+        .slice(0, 2)
+        .join(' · ');
+    records[recordKey] = [
+        ...(Array.isArray(records[recordKey]) ? records[recordKey] : []),
+        { title: summary ? `${title}: ${summary}` : title, createdAt: new Date().toISOString() }
+    ].slice(-25);
+    localStorage.setItem(sectionActionStorageKey, JSON.stringify(records));
+    renderSectionActionRecords(container, recordKey);
+}
+
+const actionField = (name, label, options = {}) => ({ name, label, ...options });
+const selectActionField = (name, label, options, required = true) =>
+    actionField(name, label, { type: 'select', options, required });
+const ugxActionField = (name, label, required = true) =>
+    actionField(name, label, { type: 'number', min: 0, max: 100000000, step: 1, required });
+
+function getSectionActionForm(action, context = {}) {
+    const common = {
+        adminManualOrder: [
+            actionField('customerName', 'Customer name', { required: true }),
+            actionField('phone', 'Customer phone', { type: 'tel', required: true, autocomplete: 'tel' }),
+            actionField('store', 'Store name', { required: true }),
+            actionField('items', 'Items and quantities', { type: 'textarea', required: true }),
+            ugxActionField('total', 'Total (UGX)'),
+            selectActionField('payment', 'Payment', [{ value: 'cod', label: 'Cash on delivery' }, { value: 'momo', label: 'Mobile Money (record only)' }])
+        ],
+        adminStore: [
+            actionField('name', 'Store name', { required: true, maxLength: 120 }),
+            selectActionField('category', 'Business type', ['Restaurant', 'Grocery', 'Retail', 'Pharmacy'].map(value => ({ value, label: value }))),
+            actionField('phone', 'Owner phone', { type: 'tel', required: true }),
+            actionField('address', 'Street / area address', { required: true, maxLength: 300 }),
+            selectActionField('regionId', 'Region', [
+                { value: '', label: 'Choose region' },
+                ...adminDeliveryLocationNodes.filter(node => node.type === 'region' && node.active)
+                    .map(node => ({ value: node.id, label: node.name }))
+            ]),
+            selectActionField('districtId', 'District', [
+                { value: '', label: 'Choose district' },
+                ...adminDeliveryLocationNodes.filter(node => node.type === 'district' && node.active)
+                    .map(node => ({ value: node.id, label: node.name }))
+            ]),
+            selectActionField('townId', 'Town / city', [
+                { value: '', label: 'Choose town / city' },
+                ...adminDeliveryLocationNodes.filter(node => ['town', 'city'].includes(node.type) && node.active)
+                    .map(node => ({ value: node.id, label: node.name }))
+            ]),
+            selectActionField('landmarkId', 'Landmark', [
+                { value: '', label: 'Choose landmark' },
+                ...adminDeliveryLocationNodes.filter(node => node.type === 'landmark' && node.active)
+                    .map(node => ({ value: node.id, label: node.name }))
+            ]),
+            selectActionField('managementMode', 'Management mode', [
+                { value: 'self_serve', label: 'Self-Serve' },
+                { value: 'admin_managed', label: 'Admin-Managed' }
+            ]),
+            actionField('commissionPercent', 'Commission (%)', { type: 'number', min: 0, max: 100, step: 1, required: true, defaultValue: 0 }),
+            ugxActionField('deliveryFee', 'Delivery fee (UGX)'),
+            ugxActionField('minimumOrder', 'Minimum order (UGX)'),
+            selectActionField('payoutMethod', 'Payout details', [
+                { value: '', label: 'Add payout details later' },
+                { value: 'momo', label: 'MTN / Airtel MoMo' },
+                { value: 'bank', label: 'Bank' }
+            ], false),
+            actionField('payoutPhone', 'MoMo number'),
+            actionField('payoutAccountName', 'Registered payout name'),
+            actionField('bankName', 'Bank name'),
+            actionField('bankAccount', 'Bank account number'),
+            actionField('productName', 'First menu item name', { required: true }),
+            actionField('productCategory', 'First menu item category', { required: true }),
+            ugxActionField('productPrice', 'First menu item price (UGX)')
+        ],
+        adminActivateMerchant: [
+            actionField('merchantId', 'Store / merchant ID', { required: true })
+        ],
+        adminRider: [
+            actionField('name', 'Full name', { required: true, autocomplete: 'name' }),
+            actionField('phone', 'Phone', { type: 'tel', required: true, autocomplete: 'tel' }),
+            actionField('email', 'Email', { type: 'email', autocomplete: 'email' }),
+            selectActionField('vehicle', 'Vehicle type', [
+                { value: 'Motorcycle', label: 'Boda-Boda' },
+                { value: 'Car', label: 'Car' },
+                { value: 'Bicycle', label: 'Bicycle' }
+            ]),
+            actionField('plate', 'Number plate'),
+            actionField('area', 'Service area', { required: true }),
+            ugxActionField('cashFloatLimit', 'COD cash float limit (UGX)')
+        ],
+        adminCustomer: [
+            actionField('name', 'Customer name', { required: true, autocomplete: 'name' }),
+            actionField('phone', 'Phone (+256)', { type: 'tel', required: true, autocomplete: 'tel' }),
+            actionField('email', 'Email', { type: 'email', autocomplete: 'email' }),
+            actionField('address', 'Saved landmark / address', { required: true }),
+            ugxActionField('walletCredit', 'Initial wallet credit (UGX)')
+        ],
+        adminProduct: [
+            selectActionField('vendorName', 'Store', (adminVendors.filter(vendor => String(vendor.status || '').toLowerCase() === 'active').length
+                ? adminVendors.filter(vendor => String(vendor.status || '').toLowerCase() === 'active')
+                : adminVendors).map(vendor => ({ value: vendor.name, label: vendor.name }))),
+            actionField('name', 'Menu item name', { required: true }),
+            actionField('category', 'Category', { required: true }),
+            ugxActionField('price', 'Price (UGX)'),
+            actionField('addons', 'Modifiers / add-ons (name=price; …)', { placeholder: 'Rice=0; Matooke=1,000' }),
+            actionField('image', 'Photo URL', { type: 'url', autocomplete: 'url' }),
+            actionField('photo', 'Dish photo', { type: 'file', accept: 'image/jpeg,image/png,image/webp' }),
+            actionField('description', 'Description', { type: 'textarea' })
+        ],
+        adminCategory: [
+            actionField('name', 'Category name', { required: true }),
+            actionField('image', 'Image URL or asset path', { required: true }),
+            actionField('vendorTypes', 'Business types (comma-separated)', { placeholder: 'Restaurant, Grocery' })
+        ],
+        adminPromo: [
+            actionField('name', 'Promo code or title', { required: true }),
+            selectActionField('type', 'Promotion type', [{ value: 'discount', label: 'Promo code' }, { value: 'banner', label: 'Home banner' }, { value: 'push', label: 'Push alert' }]),
+            actionField('discount', 'Discount (%)', { type: 'number', min: 0, max: 100, step: 1 }),
+            actionField('link', 'Banner link / audience'),
+            actionField('message', 'Message', { type: 'textarea', required: true }),
+            actionField('expiry', 'Expiry date', { type: 'date' })
+        ],
+        adminPayout: [
+            actionField('recipient', 'Recipient', { required: true }),
+            ugxActionField('amount', 'Payout amount (UGX)'),
+            selectActionField('method', 'Payout method', [{ value: 'momo', label: 'Mobile Money' }, { value: 'bank', label: 'Bank transfer' }]),
+            actionField('reference', 'Payment reference'),
+            actionField('note', 'Note')
+        ],
+        adminCategoryBulk: [
+            actionField('file', 'Menu CSV file', { type: 'file', accept: 'text/csv,.csv', required: true, help: 'Columns: name, category, whole UGX price, store name, description.' })
+        ],
+        merchantWalkIn: [
+            actionField('customerName', 'Customer name', { required: true }),
+            actionField('phone', 'Customer phone', { type: 'tel', required: true }),
+            selectActionField('fulfillment', 'Fulfilment', [{ value: 'dine-in', label: 'Dine-in' }, { value: 'delivery', label: 'Delivery' }]),
+            actionField('address', 'Landmark / delivery address', { required: true }),
+            actionField('items', 'Items and quantities', { type: 'textarea', required: true }),
+            ugxActionField('total', 'Total (UGX)'),
+            selectActionField('payment', 'Payment', [{ value: 'cash_on_delivery', label: 'Cash' }, { value: 'momo', label: 'Mobile Money' }])
+        ],
+        merchantCategory: [actionField('name', 'Category name', { required: true })],
+        merchantDish: [
+            actionField('name', 'Dish name', { required: true }),
+            actionField('category', 'Category', { required: true }),
+            ugxActionField('price', 'Price (UGX)'),
+            actionField('addons', 'Add-on groups (name=price; …)'),
+            actionField('photo', 'Dish photo', { type: 'file', accept: 'image/jpeg,image/png,image/webp' }),
+            actionField('image', 'Photo URL', { type: 'url' }),
+            actionField('description', 'Description', { type: 'textarea' })
+        ],
+        merchantPayout: [
+            ugxActionField('amount', 'Requested amount (UGX)'),
+            selectActionField('method', 'Payout method', [{ value: 'momo', label: 'Mobile Money' }, { value: 'bank', label: 'Bank transfer' }]),
+            actionField('account', 'MoMo number / bank account', { required: true }),
+            actionField('accountName', 'Registered account name', { required: true })
+        ],
+        merchantHours: [
+            actionField('date', 'Date', { type: 'date', required: true }),
+            actionField('open', 'Opening time', { type: 'time' }),
+            actionField('close', 'Closing time', { type: 'time' }),
+            actionField('note', 'Reason / note')
+        ],
+        merchantOffer: [
+            actionField('name', 'Offer title', { required: true }),
+            actionField('discount', 'Discount (%)', { type: 'number', min: 1, max: 100, step: 1 }),
+            ugxActionField('minimumSpend', 'Minimum spend (UGX)', false),
+            actionField('details', 'Offer details', { type: 'textarea', required: true })
+        ],
+        riderIssue: [
+            selectActionField('issue', 'Issue type', [
+                { value: 'customer-unreachable', label: 'Customer unreachable' },
+                { value: 'bike-issue', label: 'Bike issue' },
+                { value: 'store-delay', label: 'Store delay' },
+                { value: 'sos', label: 'SOS / safety issue' }
+            ]),
+            actionField('orderId', 'Order ID (if applicable)'),
+            actionField('details', 'What happened?', { type: 'textarea', required: true })
+        ],
+        riderWallet: [
+            selectActionField('requestType', 'Request type', [{ value: 'withdrawal', label: 'Request MoMo withdrawal' }, { value: 'settle-cod', label: 'Submit COD settlement' }]),
+            ugxActionField('amount', 'Amount (UGX)'),
+            actionField('transactionId', 'Mobile Money transaction ID', { placeholder: 'Required for COD settlement' }),
+            actionField('phone', 'MoMo phone number', { type: 'tel' })
+        ],
+        riderKyc: [
+            selectActionField('documentType', 'Document type', [
+                { value: 'nin', label: 'National ID (NIN)' },
+                { value: 'permit', label: 'Class A riding permit' },
+                { value: 'selfie', label: 'Live selfie' }
+            ]),
+            actionField('expiry', 'Permit expiry date', { type: 'date' }),
+            actionField('document', 'Photo', { type: 'file', accept: 'image/jpeg,image/png,image/webp', required: true })
+        ],
+        adminStaff: [
+            actionField('displayName', 'Full name', { required: true }),
+            actionField('email', 'Work email', { type: 'email', required: true }),
+            actionField('phoneNumber', 'Phone', { type: 'tel' }),
+            selectActionField('role', 'Staff role', [{ value: 'admin', label: 'Admin' }, { value: 'merchant', label: 'Merchant' }, { value: 'rider', label: 'Rider' }]),
+            actionField('merchantId', 'Merchant ID (required for merchant role)')
+        ],
+        deliveryZone: [
+            actionField('name', 'Zone name', { required: true }),
+            actionField('region', 'Region', { required: true }),
+            actionField('district', 'District', { required: true }),
+            ugxActionField('baseFee', 'Base delivery fee (UGX)'),
+            ugxActionField('perKmFee', 'Per-km fee (UGX)')
+        ]
+    };
+    if (action === 'deliveryLocation') {
+        const parentType = {
+            district: ['region'],
+            town: ['district'],
+            city: ['district'],
+            landmark: ['town', 'city']
+        }[context.type] || [];
+        const parents = adminDeliveryLocationNodes.filter(node => parentType.includes(node.type) && node.active);
+        return [
+            actionField('name', `${context.label || 'Location'} name`, { required: true, maxLength: 100 }),
+            ...(parentType.length ? [selectActionField('parentId', 'Parent location', [
+                { value: '', label: 'Select a parent' },
+                ...parents.map(node => ({ value: node.id, label: `${node.name} (${node.type})` }))
+            ])] : [])
+        ];
+    }
+    const fields = common[action] || [];
+    if (action === 'adminPromo' && context.type) {
+        const typeField = fields.find(field => field.name === 'type');
+        if (typeField) typeField.defaultValue = context.type;
+    }
+    return fields;
+}
+
+function renderAdminPromotionRecords(activeType = 'discount') {
+    const body = document.getElementById('adminPromotionTableBody');
+    if (!body) return;
+    let records = [];
+    try {
+        records = JSON.parse(localStorage.getItem('kiryaSection:adminPromo') || '[]');
+        if (!Array.isArray(records)) throw new Error('Saved promotion records are invalid.');
+    } catch (error) {
+        console.error('Unable to load promotion drafts.', error);
+        showToast('Promotion drafts could not be loaded from this browser.');
+        return;
+    }
+    const selected = records.filter(record => record.type === activeType);
+    body.innerHTML = selected.length ? selected.map(record => `
+      <tr>
+        <td>${escapeHtml(record.name || '—')}</td>
+        <td>${escapeHtml(record.type || '—')}</td>
+        <td>${Number(record.discount) ? `${escapeHtml(record.discount)}%` : '—'}</td>
+        <td>${escapeHtml(record.message || '')}</td>
+        <td>${escapeHtml(record.expiry || '—')}</td>
+      </tr>`).join('') : `<tr><td colspan="5" class="empty-state">No ${activeType === 'discount' ? 'promo codes' : activeType === 'banner' ? 'home banners' : 'push alerts'} are saved on this device yet.</td></tr>`;
+}
+
+function saveLocalActionCollection(key, record, container, actionTitle) {
+    const current = JSON.parse(localStorage.getItem(key) || '[]');
+    if (!Array.isArray(current)) throw new Error('Saved records have an invalid format.');
+    localStorage.setItem(key, JSON.stringify([...current, record]));
+    saveSectionActionRecord(container, key, actionTitle, record);
+}
+
+async function uploadRiderKycDocument(values) {
+    const file = values.document;
+    if (!(file instanceof Blob) || !file.size) throw new Error('Choose a document photo to upload.');
+    const image = await prepareImageForUpload(file);
+    const [{ getCurrentOrderCustomer, getCurrentAppRole }, { getFirebaseApp, firebaseSdkUrl }] =
+        await Promise.all([import('./modules/customer-auth.js'), import('./modules/firebase.js')]);
+    const user = await getCurrentOrderCustomer();
+    if (!user || await getCurrentAppRole(user) !== 'rider') {
+        throw new Error('Sign in with a verified rider account before uploading KYC documents.');
+    }
+    const [app, storageSdk] = await Promise.all([
+        getFirebaseApp(),
+        import(`${firebaseSdkUrl}/firebase-storage.js`)
+    ]);
+    const storage = storageSdk.getStorage(app);
+    const extension = image.type === 'image/png' ? 'png' : image.type === 'image/webp' ? 'webp' : 'jpg';
+    const path = `rider-kyc/${user.uid}/${values.documentType}-${Date.now()}.${extension}`;
+    await storageSdk.uploadBytes(storageSdk.ref(storage, path), image, {
+        contentType: image.type,
+        customMetadata: { documentType: values.documentType }
+    });
+    return { ...values, document: undefined, storagePath: path };
+}
+
+async function saveToolbarAction(action, values, container, recordKey, title) {
+    const trimmed = Object.fromEntries(Object.entries(values).map(([key, value]) =>
+        [key, typeof value === 'string' ? value.trim() : value]
+    ));
+    if (action === 'adminStore') {
+        const productPrice = Number(trimmed.productPrice);
+        const result = await (await import('./modules/customer-auth.js')).saveMerchantCatalog({
+            name: trimmed.name,
+            phone: trimmed.phone,
+            category: trimmed.category,
+            address: trimmed.address,
+            landmark: adminDeliveryLocationNodes.find(node => node.id === trimmed.landmarkId)?.name || '',
+            regionId: trimmed.regionId,
+            districtId: trimmed.districtId,
+            townId: trimmed.townId,
+            landmarkId: trimmed.landmarkId,
+            managementMode: trimmed.managementMode,
+            commissionPercent: Number(trimmed.commissionPercent),
+            deliveryFee: Number(trimmed.deliveryFee),
+            minimumOrder: Number(trimmed.minimumOrder),
+            payoutMethod: trimmed.payoutMethod || '',
+            payoutPhone: trimmed.payoutPhone || '',
+            payoutAccountName: trimmed.payoutAccountName || '',
+            bankName: trimmed.bankName || '',
+            bankAccount: trimmed.bankAccount || '',
+            products: [{
+                name: trimmed.productName,
+                category: trimmed.productCategory,
+                price: productPrice,
+                description: ''
+            }]
+        });
+        await refreshAdminVendors();
+        saveSectionActionRecord(container, recordKey, `Restaurant saved · ${result.merchantId}`, trimmed);
+        showToast('Restaurant saved to the pending Firebase catalog.');
+        return true;
+    }
+    if (action === 'adminActivateMerchant') {
+        await (await import('./modules/customer-auth.js')).activateMerchantOrdering(trimmed.merchantId);
+        await refreshAdminVendors();
+        saveSectionActionRecord(container, recordKey, `Ordering activated · ${trimmed.merchantId}`, trimmed);
+        showToast('Store ordering activation completed.');
+        return true;
+    }
+    if (action === 'adminManualOrder') {
+        const total = Number(trimmed.total);
+        if (!Number.isSafeInteger(total) || total < 1) throw new Error('Enter a positive whole UGX order total.');
+        saveLocalActionCollection('kiryaAdminManualOrders', {
+            ...trimmed,
+            total,
+            status: 'draft',
+            createdAt: new Date().toISOString()
+        }, container, 'Manual order draft saved on this device');
+        showToast('Manual order saved on this device; it has not been submitted to the live delivery queue.');
+        return true;
+    }
+    if (action === 'adminCategory') {
+        const category = {
+            name: trimmed.name,
+            image: trimmed.image,
+            vendorTypes: trimmed.vendorTypes.split(',').map(value => value.trim()).filter(Boolean),
+            active: true
+        };
+        await (await import('./modules/customer-auth.js')).saveCategory(category);
+        await loadAdminCategoryDirectory(true);
+        await loadCustomerCategories(true);
+        saveSectionActionRecord(container, recordKey, 'Category saved to Firebase', category);
+        showToast('Category added to the cloud catalog.');
+        return true;
+    }
+    if (action === 'deliveryLocation') {
+        const type = container.dataset.section.replace(/^location/, '').replace(/s$/, '').toLowerCase();
+        const normalizedType = type === 'cities' ? 'city' : type === 'towns' ? 'town' : type;
+        await (await import('./modules/customer-auth.js')).saveDeliveryLocation({
+            type: normalizedType,
+            name: trimmed.name,
+            parentId: trimmed.parentId || '',
+            active: true
+        });
+        await loadAdminDeliveryLocationDirectory(true);
+        await loadCustomerDeliveryLocationDirectory(true);
+        saveSectionActionRecord(container, recordKey, 'Delivery location saved to Firebase', trimmed);
+        showToast('Delivery location added to the cloud directory.');
+        return true;
+    }
+    if (action === 'adminPromo') {
+        saveLocalActionCollection('kiryaSection:adminPromo', {
+            ...trimmed,
+            createdAt: new Date().toISOString()
+        }, container, title);
+        renderAdminPromotionRecords(trimmed.type);
+        showToast('Promotion draft saved on this device.');
+        return true;
+    }
+    if (action === 'adminRider') {
+        const duplicate = merchantPartners.some(partner =>
+            partner.phone.replace(/\s+/g, '') === trimmed.phone.replace(/\s+/g, '') ||
+            (trimmed.email && partner.email.toLowerCase() === trimmed.email.toLowerCase())
+        );
+        if (duplicate) throw new Error('A rider with this phone number or email is already registered.');
+        const rider = {
+            id: Math.max(0, ...merchantPartners.map(partner => Number(partner.id) || 0)) + 1,
+            name: trimmed.name,
+            phone: trimmed.phone,
+            email: trimmed.email,
+            vehicle: trimmed.vehicle,
+            plate: trimmed.plate,
+            area: trimmed.area,
+            cashFloatLimit: Number(trimmed.cashFloatLimit),
+            status: 'inactive',
+            availability: 'off-duty',
+            verificationStatus: 'pending',
+            adminAudit: [],
+            sample: false
+        };
+        const next = [...merchantPartners, rider];
+        if (!saveMerchantCollection('kiryaMerchantPartners', next)) throw new Error('The rider could not be saved.');
+        merchantPartners = next;
+        renderAdminRiderReview();
+        renderMerchantPartners();
+        renderRiderPartnerOptions();
+        saveSectionActionRecord(container, recordKey, 'Rider registered and awaiting verification', rider);
+        showToast('Rider registered and awaiting verification.');
+        return true;
+    }
+    if (action === 'adminCustomer') {
+        const phoneKey = merchantPhoneKey(trimmed.phone);
+        if (merchantCustomers.some(customer => merchantPhoneKey(customer.phone) === phoneKey)) {
+            throw new Error('A customer with this phone number is already registered.');
+        }
+        const customer = {
+            id: Math.max(0, ...merchantCustomers.map(record => Number(record.id) || 0)) + 1,
+            name: trimmed.name,
+            phone: trimmed.phone,
+            email: trimmed.email,
+            address: trimmed.address,
+            walletCredit: Number(trimmed.walletCredit),
+            orders: 0,
+            lastOrderAt: new Date().toISOString(),
+            demoSample: false
+        };
+        const next = [customer, ...merchantCustomers];
+        if (!saveMerchantCollection('kiryaMerchantCustomers', next)) throw new Error('The customer could not be saved.');
+        merchantCustomers = next;
+        renderMerchantCustomers();
+        renderAdminUsers();
+        saveSectionActionRecord(container, recordKey, 'Customer registered', customer);
+        showToast('Customer added to the customer directory.');
+        return true;
+    }
+    if (action === 'adminProduct' || action === 'merchantDish') {
+        let image = trimmed.image || '';
+        if (values.photo instanceof Blob && values.photo.size) {
+            const compressed = await prepareImageForUpload(values.photo);
+            image = await readImageAsDataUrl(compressed);
+        }
+        const addons = String(trimmed.addons || '').split(';').map(value => value.trim()).filter(Boolean).map(value => {
+            const separator = value.lastIndexOf('=');
+            const name = separator < 0 ? value : value.slice(0, separator).trim();
+            const price = separator < 0 ? 0 : Number(value.slice(separator + 1).trim().replace(/,/g, ''));
+            if (!name || !Number.isSafeInteger(price) || price < 0) throw new Error('Enter add-ons as name=whole UGX price, separated by semicolons.');
+            return { name, price };
+        });
+        if (action === 'adminProduct') {
+            const vendor = trimmed.vendorName;
+            const product = {
+                id: `admin-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+                vendorName: vendor,
+                name: trimmed.name,
+                category: trimmed.category,
+                description: trimmed.description || '',
+                price: Number(trimmed.price),
+                image,
+                addons,
+                active: false,
+                sample: false,
+                source: 'admin'
+            };
+            if (!Number.isSafeInteger(product.price) || product.price < 1) throw new Error('Enter a whole UGX price greater than zero.');
+            const products = [...getAdminVendorProducts(), product];
+            if (!saveAdminVendorProducts(products)) throw new Error('The menu item could not be saved.');
+            renderAdminProducts();
+        } else {
+            const item = {
+                id: Math.max(0, ...merchantMenuItems.map(record => record.id)) + 1,
+                name: trimmed.name,
+                category: trimmed.category,
+                price: Number(trimmed.price),
+                addons,
+                image,
+                img: '',
+                description: trimmed.description || '',
+                ingredients: '',
+                active: true
+            };
+            if (!Number.isSafeInteger(item.price) || item.price < 1) throw new Error('Enter a whole UGX price greater than zero.');
+            merchantMenuItems = [...merchantMenuItems, item];
+            if (!saveMerchantCollection('kiryaMerchantMenu', merchantMenuItems)) throw new Error('The dish could not be saved.');
+            renderMerchantMenuItems();
+            updateMerchantAnalytics();
+        }
+        saveSectionActionRecord(container, recordKey, 'Menu item saved', trimmed);
+        showToast('Menu item saved.');
+        return true;
+    }
+    if (action === 'merchantCategory') {
+        const categories = JSON.parse(localStorage.getItem('kiryaMerchantCategories') || '[]');
+        if (!Array.isArray(categories)) throw new Error('Saved menu categories are invalid.');
+        const next = [...new Set([...categories, trimmed.name])];
+        localStorage.setItem('kiryaMerchantCategories', JSON.stringify(next));
+        const select = document.getElementById('editItemCategory');
+        if (select && ![...select.options].some(option => option.value === trimmed.name)) {
+            select.add(new Option(trimmed.name, trimmed.name));
+        }
+    } else if (action === 'merchantWalkIn') {
+        const order = {
+            id: `walk-in-${Date.now()}`,
+            customer: trimmed.customerName,
+            phone: trimmed.phone,
+            fulfillment: trimmed.fulfillment,
+            deliveryAddress: trimmed.address,
+            items: trimmed.items,
+            total: formatMerchantCurrency(Number(trimmed.total)),
+            received: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            status: 'new',
+            paymentMethod: trimmed.payment,
+            createdAt: new Date().toISOString()
+        };
+        const amount = Number(trimmed.total);
+        if (!Number.isSafeInteger(amount) || amount < 0) throw new Error('Enter a whole UGX order total.');
+        merchantActiveOrders = [order, ...merchantActiveOrders];
+        if (!saveMerchantCollection('kiryaMerchantActiveOrders', merchantActiveOrders)) throw new Error('The walk-in order could not be saved.');
+        renderMerchantActiveOrders();
+    } else if (action === 'merchantHistoryExport') {
+        exportMerchantRecords('ingofood-order-history.csv', dummyPastOrders, [
+            ['id', 'Order'], ['date', 'Date'], ['customer', 'Customer'], ['total', 'Total UGX'], ['status', 'Status']
+        ]);
+        return true;
+    } else if (action === 'riderKyc') {
+        const uploaded = await uploadRiderKycDocument(values);
+        saveLocalActionCollection('kiryaRiderKycDocuments', {
+            documentType: trimmed.documentType,
+            expiry: trimmed.expiry,
+            storagePath: uploaded.storagePath,
+            uploadedAt: new Date().toISOString()
+        }, container, 'KYC document uploaded');
+        showToast('KYC photo uploaded securely.');
+        return true;
+    } else if (action === 'riderIssue') {
+        const result = await (await import('./modules/customer-auth.js')).reportRiderIncident({
+            issue: trimmed.issue,
+            details: trimmed.details,
+            orderId: trimmed.orderId
+        });
+        saveSectionActionRecord(container, recordKey, `Incident sent to dispatch · ${result.incidentId}`, trimmed);
+        showToast('Incident report sent to dispatch. Push delivery depends on administrator notification subscriptions.');
+        return true;
+    } else if (action === 'adminStaff') {
+        if (trimmed.role === 'merchant' && !trimmed.merchantId) {
+            throw new Error('Enter the existing Firestore store ID for a merchant account.');
+        }
+        const { createStaffAccount } = await import('./modules/customer-auth.js');
+        const account = await createStaffAccount({
+            displayName: trimmed.displayName,
+            email: trimmed.email,
+            phoneNumber: trimmed.phoneNumber,
+            role: trimmed.role,
+            merchantId: trimmed.merchantId
+        });
+        saveSectionActionRecord(container, recordKey, `${account.role} staff account created`, { email: account.email });
+        showToast('Staff sign-in account created.');
+        return true;
+    } else if (action === 'adminCategoryBulk') {
+        const file = values.file;
+        if (!(file instanceof Blob) || !file.size) throw new Error('Choose a CSV file.');
+        const text = await file.text();
+        const rows = text.split(/\r?\n/).map(row => row.trim()).filter(Boolean);
+        if (!rows.length) throw new Error('The CSV file is empty.');
+        const imported = [];
+        for (const [index, row] of rows.entries()) {
+            if (index === 0 && /name.*category.*price/i.test(row)) continue;
+            const [name, category, rawPrice, vendorName, description = ''] = row.split(',').map(part => part.trim().replace(/^"|"$/g, ''));
+            const price = Number(rawPrice);
+            if (!name || !category || !vendorName || !Number.isSafeInteger(price) || price < 1) {
+                throw new Error(`CSV row ${index + 1} must contain name, category, whole UGX price, and store name.`);
+            }
+            imported.push({
+                id: `csv-${Date.now()}-${index}`,
+                name, category, price, vendorName, description, image: '', active: false, sample: false, source: 'admin'
+            });
+        }
+        if (!imported.length) throw new Error('No menu items were found in the CSV file.');
+        if (!saveAdminVendorProducts([...getAdminVendorProducts(), ...imported])) throw new Error('The imported menu items could not be saved.');
+        renderAdminProducts();
+        saveSectionActionRecord(container, recordKey, `${imported.length} menu item${imported.length === 1 ? '' : 's'} imported`, {});
+        showToast(`${imported.length} menu item${imported.length === 1 ? '' : 's'} imported.`);
+        return true;
+    } else {
+        const storageKey = `kiryaSection:${action}`;
+        const storedValues = { ...trimmed };
+        delete storedValues.file;
+        delete storedValues.photo;
+        saveLocalActionCollection(storageKey, {
+            ...storedValues,
+            createdAt: new Date().toISOString()
+        }, container, title);
+    }
+
+    if (!['merchantCategory', 'merchantWalkIn'].includes(action)) {
+        saveSectionActionRecord(container, recordKey, title, trimmed);
+    } else {
+        saveSectionActionRecord(container, recordKey, title, trimmed);
+    }
+    showToast(`${title} saved.`);
+    return true;
+}
+
+function openSectionAction(action, title, container, recordKey, description = '', context = {}) {
+    if (action === 'adminStore' && !adminDeliveryLocationDirectoryLoaded) {
+        void loadAdminDeliveryLocationDirectory().then(() => {
+            openSectionAction(action, title, container, recordKey, description, context);
+        }).catch(error => {
+            console.error('Unable to load store onboarding locations.', error);
+            showToast(error.message || 'Store locations could not be loaded.');
+        });
+        return;
+    }
+    if (action === 'deliveryLocation') {
+        if (!adminDeliveryLocationDirectoryLoaded) {
+            void loadAdminDeliveryLocationDirectory().then(() => {
+                openSectionAction(action, title, container, recordKey, description, context);
+            }).catch(error => {
+                console.error('Unable to open the delivery location form.', error);
+                showToast(error.message || 'Delivery locations could not be loaded.');
+            });
+            return;
+        }
+        const type = container.dataset.section.replace(/^location/, '').replace(/s$/, '').toLowerCase();
+        context = { ...context, type: type === 'cities' ? 'city' : type === 'towns' ? 'town' : type, label: title.replace(/ directory$/i, '') };
+    }
+    const fields = getSectionActionForm(action, context);
+    if (!fields.length) {
+        if (action === 'adminDeliveryRefresh') {
+            void renderAdminDeliveries();
+            showToast('Delivery records refreshed.');
+        } else if (action === 'riderTaskRefresh') {
+            void refreshRiderOperationalWorkspace();
+            showToast('Delivery queue refreshed.');
+        }
+        return;
+    }
+    openFormModal({
+        title,
+        description,
+        fields,
+        onSave: values => saveToolbarAction(action, values, container, recordKey, title)
+    });
+}
+
+function addSectionToolbar(container, title, recordKey, actions, subtitle = '') {
+    if (!container) return;
+    const toolbar = renderPageHeaderToolbar(container, {
+        title,
+        subtitle,
+        actions: actions.map(({ action, label, modalTitle = label, variant, description }) => ({
+            label,
+            variant,
+            onClick: event => {
+                let contextualTitle = modalTitle;
+                let context = {};
+                if (action === 'adminPromo') {
+                    const type = container.querySelector('[data-promotion-tab].active')?.dataset.promotionTab || 'discount';
+                    const labels = { discount: '+ Add Promo Code', banner: '+ Add Home Banner', push: '+ Send Push Alert' };
+                    contextualTitle = labels[type];
+                    context = { type };
+                }
+                openSectionAction(action, contextualTitle, container, recordKey, description, context);
+            }
+        }))
+    });
+    if (toolbar) renderSectionActionRecords(container, recordKey);
+}
+
+function initializeSectionActionToolbars() {
+    const adminActions = {
+        overview: [{ action: 'adminManualOrder', label: '+ Create Manual Order' }],
+        orders: [{ action: 'adminManualOrder', label: '+ Add Manual Order' }],
+        merchants: [
+            { action: 'adminStore', label: '+ Add Restaurant' },
+            { action: 'adminActivateMerchant', label: 'Activate Store', variant: 'secondary' }
+        ],
+        riders: [{ action: 'adminRider', label: '+ Add Rider' }],
+        products: [
+            { action: 'adminCategory', label: '+ Add Category' },
+            { action: 'adminProduct', label: '+ Add Menu Item' },
+            { action: 'adminCategoryBulk', label: 'Bulk CSV', variant: 'secondary' }
+        ],
+        users: [
+            { action: 'adminCustomer', label: '+ Add Customer' },
+            { action: 'adminStaff', label: '+ Add Admin Staff', variant: 'secondary' }
+        ],
+        approvals: [{ action: 'adminDeliveryRefresh', label: 'Refresh Queue' }],
+        deliveries: [{ action: 'adminDeliveryRefresh', label: 'Refresh Deliveries' }],
+        payouts: [{ action: 'adminPayout', label: '+ Record Payout' }],
+        promotions: [{ action: 'adminPromo', label: '+ Add Promo Code' }],
+        settings: [
+            { action: 'deliveryZone', label: '+ Add Delivery Zone' },
+            { action: 'adminStaff', label: '+ Add Admin Staff', variant: 'secondary' }
+        ],
+        categories: [{ action: 'adminCategory', label: '+ Add Category' }]
+    };
+    const adminTitles = {
+        overview: 'Dashboard', orders: 'Orders', merchants: 'Restaurants / Stores', riders: 'Riders / Fleet',
+        products: 'Menu & Catalog', users: 'Customers & Staff', approvals: 'Marketplace approvals',
+        deliveries: 'Deliveries', payouts: 'Finance & payouts', promotions: 'Promotions & Marketing', settings: 'Finance & Settings',
+        categories: 'Customer categories'
+    };
+    document.querySelectorAll('#adminScreen .admin-section').forEach(section => {
+        const key = section.dataset.section;
+        const config = adminActions[key] || (key?.startsWith('location')
+            ? [{ action: 'deliveryLocation', label: `+ Add ${key.replace(/^location/, '').replace(/s$/, '')}` }]
+            : []);
+        if (!config.length) return;
+        const target = section.querySelector(':scope > .dashboard-card') ? section : section;
+        addSectionToolbar(target, adminTitles[key] || key, `admin-${key}`, config);
+    });
+    const promotionSection = document.querySelector('#adminScreen [data-section="promotions"]');
+    if (promotionSection && promotionSection.dataset.actionTabsBound !== 'true') {
+        promotionSection.dataset.actionTabsBound = 'true';
+        promotionSection.querySelectorAll('[data-promotion-tab]').forEach(tab => {
+            tab.addEventListener('click', () => {
+                const type = tab.dataset.promotionTab;
+                promotionSection.querySelectorAll('[data-promotion-tab]').forEach(item => {
+                    const active = item === tab;
+                    item.classList.toggle('active', active);
+                    item.setAttribute('aria-selected', String(active));
+                });
+                const addButton = promotionSection.querySelector('.page-header-action');
+                if (addButton) addButton.textContent = {
+                    discount: '+ Add Promo Code', banner: '+ Add Home Banner', push: '+ Send Push Alert'
+                }[type];
+                renderAdminPromotionRecords(type);
+            });
+        });
+        renderAdminPromotionRecords();
+    }
+    document.querySelectorAll('#adminLocationSections .admin-section').forEach(section => {
+        const type = section.dataset.section.replace(/^location/, '').toLowerCase();
+        const label = type.replace(/s$/, '');
+        addSectionToolbar(section, `${label[0]?.toUpperCase() || ''}${label.slice(1)} directory`, `admin-${type}`, [
+            { action: 'deliveryLocation', label: `+ Add ${label}` }
+        ]);
+    });
+    const merchantActions = [
+        ['#shopPortalScreen .merchant-record-panel[aria-labelledby="merchantLiveOrdersHeading"]', 'Live Orders', 'merchant-live', [{ action: 'merchantWalkIn', label: '+ Add Walk-in / Phone Order' }]],
+        ['#merchantActiveOrdersScreen .generic-content', 'Live Orders', 'merchant-live', [{ action: 'merchantWalkIn', label: '+ Add Walk-in / Phone Order' }]],
+        ['#merchantMenuScreen .generic-content', 'Menu & Modifiers', 'merchant-menu', [
+            { action: 'merchantCategory', label: '+ Add Category' },
+            { action: 'merchantDish', label: '+ Add Dish' }
+        ]],
+        ['#merchantOrdersScreen .generic-content', 'Order History', 'merchant-history', [{ action: 'merchantHistoryExport', label: '+ Export CSV Report' }]],
+        ['#merchantEarningsScreen .generic-content', 'Earnings & Payouts', 'merchant-earnings', [{ action: 'merchantPayout', label: '+ Request MoMo / Bank Payout' }]],
+        ['#merchantProfileScreen .generic-content', 'Store & Hours', 'merchant-hours', [{ action: 'merchantHours', label: '+ Add Special / Holiday Hours' }]],
+        ['#merchantReviewsScreen .generic-content', 'Reviews & Offers', 'merchant-reviews', [{ action: 'merchantOffer', label: '+ Create Store Offer' }]]
+    ];
+    merchantActions.forEach(([selector, title, key, actions]) => {
+        const target = document.querySelector(selector);
+        if (target) addSectionToolbar(target, title, key, actions);
+    });
+    const riderActions = [
+        ['#riderActivePortalView', 'Active Delivery', 'rider-issues', [{ action: 'riderIssue', label: '+ Report Issue / SOS' }]],
+        ['#riderTasksPortalView', 'Task Queue & History', 'rider-tasks', [{ action: 'riderTaskRefresh', label: '+ Refresh / Sync Offline Tasks' }]],
+        ['#riderWalletPortalView', 'Earnings & Wallet', 'rider-wallet', [{ action: 'riderWallet', label: '+ Request Withdrawal / Settle COD' }]],
+        ['#riderProfilePortalView', 'Profile & KYC Documents', 'rider-kyc', [{ action: 'riderKyc', label: '+ Upload KYC Document' }]]
+    ];
+    riderActions.forEach(([selector, title, key, actions]) => {
+        const target = document.querySelector(selector);
+        if (target) addSectionToolbar(target, title, key, actions);
+    });
+}
+
+initializeSectionActionToolbars();
 initAdBanner();

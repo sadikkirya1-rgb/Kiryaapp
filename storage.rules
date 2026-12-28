@@ -9,11 +9,31 @@ service firebase.storage {
         && (!('role' in request.auth.token) || request.auth.token.role == 'user');
     }
 
+    function isRider(uid) {
+      return request.auth != null
+        && request.auth.uid == uid
+        && request.auth.token.firebase.sign_in_provider != 'anonymous'
+        && request.auth.token.role == 'rider';
+    }
+
+    function isAdmin() {
+      return request.auth != null
+        && request.auth.token.role == 'admin';
+    }
+
     match /customer-profile-photos/{uid}/avatar {
       allow read: if isCustomer(uid);
       allow write: if isCustomer(uid)
         && request.resource.size <= 1000000
         && request.resource.contentType.matches('image/(jpeg|png|webp)');
+    }
+
+    match /rider-kyc/{uid}/{documentName} {
+      allow read: if isRider(uid) || isAdmin();
+      allow write: if isRider(uid)
+        && request.resource.size <= 1000000
+        && request.resource.contentType.matches('image/(jpeg|png|webp)')
+        && documentName.matches('(nin|permit|selfie)-[0-9]{10,}.(jpg|png|webp)');
     }
 
     match /{allPaths=**} {
