@@ -200,6 +200,10 @@ export async function savePlatformSettings(settings) {
     return callAppFunction('savePlatformSettings', settings);
 }
 
+export async function saveMerchantBusinessProfile(profile) {
+    return callAppFunction('saveMerchantBusinessProfile', profile);
+}
+
 export async function saveMerchantSpecialHours(hours) {
     return callAppFunction('saveMerchantSpecialHours', hours);
 }
@@ -470,6 +474,10 @@ export async function saveMerchantCatalog(catalog) {
     const saveCatalog = functionsSdk.httpsCallable(functions, 'saveMerchantCatalog');
     const result = await saveCatalog(catalog);
     return result.data;
+}
+
+export async function setMerchantApprovalStatus(merchantId, decision) {
+    return callAppFunction('setMerchantApprovalStatus', { merchantId, decision });
 }
 
 export async function activateMerchantOrdering(merchantId) {

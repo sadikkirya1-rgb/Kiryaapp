@@ -52,17 +52,20 @@ export function openFormModal({ title, description = '', fields, submitLabel = '
 
     const form = document.createElement('form');
     form.className = 'form-modal-form';
+    const body = document.createElement('div');
+    body.className = 'form-modal-body';
     if (description) {
         const detail = document.createElement('p');
         detail.className = 'form-modal-description';
         detail.textContent = description;
-        form.appendChild(detail);
+        body.appendChild(detail);
     }
     const grid = document.createElement('div');
     grid.className = 'form-modal-fields';
     fields.forEach(field => {
         const label = document.createElement('label');
         label.className = field.type === 'checkbox' ? 'form-modal-checkbox' : '';
+        if (field.step) label.dataset.formStep = String(field.step);
         label.textContent = field.label;
         const control = field.type === 'textarea'
             ? document.createElement('textarea')
@@ -124,6 +127,22 @@ export function openFormModal({ title, description = '', fields, submitLabel = '
         }
         grid.appendChild(label);
     });
+    body.appendChild(grid);
+
+    let currentStep = 1;
+    let stepper = null;
+    if (variant === 'store') {
+        stepper = document.createElement('div');
+        stepper.className = 'form-modal-stepper';
+        stepper.innerHTML = `
+          <div class="form-modal-step active" data-step-indicator="1"><span>1</span><strong>Business identity</strong></div>
+          <div class="form-modal-step" data-step-indicator="2"><span>2</span><strong>Operations</strong></div>
+          <div class="form-modal-step" data-step-indicator="3"><span>3</span><strong>Menu</strong></div>`;
+        body.insertBefore(stepper, grid);
+        grid.querySelectorAll('[data-form-step]').forEach(label => {
+            label.hidden = label.dataset.formStep !== '1';
+        });
+    }
 
     const status = document.createElement('p');
     status.className = 'form-modal-status';
@@ -140,8 +159,44 @@ export function openFormModal({ title, description = '', fields, submitLabel = '
     submit.type = 'submit';
     submit.className = 'page-header-action primary';
     submit.textContent = submitLabel;
-    footer.append(cancel, submit);
-    form.append(grid, status, footer);
+    if (variant === 'store') {
+        const back = document.createElement('button');
+        back.type = 'button';
+        back.className = 'merchant-button-secondary';
+        back.textContent = 'Back';
+        back.hidden = true;
+        const next = document.createElement('button');
+        next.type = 'button';
+        next.className = 'page-header-action primary';
+        next.textContent = 'Continue';
+        const showStep = step => {
+            currentStep = step;
+            grid.querySelectorAll('[data-form-step]').forEach(label => {
+                label.hidden = label.dataset.formStep !== String(step);
+            });
+            stepper?.querySelectorAll('[data-step-indicator]').forEach(indicator => {
+                indicator.classList.toggle('active', indicator.dataset.stepIndicator === String(step));
+                indicator.classList.toggle('complete', Number(indicator.dataset.stepIndicator) < step);
+            });
+            back.hidden = step === 1;
+            next.hidden = step === 3;
+            submit.hidden = step !== 3;
+            body.scrollTo({ top: 0, behavior: 'smooth' });
+        };
+        back.addEventListener('click', () => showStep(Math.max(1, currentStep - 1)));
+        next.addEventListener('click', () => {
+            const controls = [...grid.querySelectorAll('[data-form-step]')]
+                .filter(label => label.dataset.formStep === String(currentStep))
+                .flatMap(label => [...label.querySelectorAll('input, select, textarea')]);
+            if (!controls.every(control => control.reportValidity())) return;
+            showStep(Math.min(3, currentStep + 1));
+        });
+        footer.append(cancel, back, next, submit);
+        submit.hidden = true;
+    } else {
+        footer.append(cancel, submit);
+    }
+    form.append(body, status, footer);
     form.addEventListener('submit', async event => {
         event.preventDefault();
         if (!form.reportValidity()) return;

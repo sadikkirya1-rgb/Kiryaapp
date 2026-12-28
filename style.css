@@ -3417,7 +3417,8 @@ body.merchant-nav-open .merchant-nav-backdrop { opacity: 1; pointer-events: auto
 .form-modal-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 18px 20px; border-bottom: 1px solid #e8eeeb; }
 .form-modal-header h2 { margin: 0; font-size: 1.12rem; }
 .form-modal-close { display: grid; width: 40px; height: 40px; flex: 0 0 auto; place-items: center; border: 0; border-radius: 8px; background: #f2f6f4; color: #40554b; font-size: 1.5rem; cursor: pointer; }
-.form-modal-form { display: grid; min-height: 0; grid-template-rows: minmax(0, 1fr) auto auto; overflow: auto; }
+.form-modal-form { display: grid; min-height: 0; grid-template-rows: minmax(0, 1fr) auto auto; overflow: hidden; }
+.form-modal-body { min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
 .form-modal-description { margin: 0; padding: 16px 20px 0; color: #687570; font-size: .82rem; line-height: 1.5; }
 .form-modal-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; padding: 18px 20px; }
 .form-modal-fields label { display: grid; min-width: 0; align-content: start; gap: 6px; color: #40554b; font-size: .78rem; font-weight: 700; }
@@ -3431,8 +3432,22 @@ body.merchant-nav-open .merchant-nav-backdrop { opacity: 1; pointer-events: auto
 .form-modal-fields .form-modal-checkbox { display: flex; align-items: center; gap: 8px; }
 .form-modal-checkbox input { width: 18px; height: 18px; }
 .form-modal-status { min-height: 0; margin: 0; padding: 0 20px; color: #a7352d; font-size: .78rem; }
-.form-modal-footer { display: flex; justify-content: flex-end; gap: 9px; padding: 14px 20px max(14px, env(safe-area-inset-bottom)); border-top: 1px solid #e8eeeb; background: #fff; }
+.form-modal-footer { position: relative; z-index: 3; display: flex; justify-content: flex-end; gap: 9px; padding: 14px 20px max(14px, env(safe-area-inset-bottom)); border-top: 1px solid #e8eeeb; background: #fff; box-shadow: 0 -8px 20px rgba(24, 55, 46, .08); }
 .form-modal-footer button { min-height: 44px; padding: 9px 15px; }
+.merchant-profile-operation-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.merchant-profile-operation-grid label { display: grid; gap: 6px; color: #40554b; font-size: .78rem; font-weight: 750; }
+.merchant-profile-operation-grid input { min-height: 44px; box-sizing: border-box; padding: 9px 10px; border: 1px solid #dce7e2; border-radius: 8px; }
+.merchant-weekly-hours { display: grid; gap: 8px; margin-top: 14px; }
+.merchant-weekly-hours > strong { color: #40554b; }
+.merchant-weekly-hours-row { display: grid; grid-template-columns: minmax(90px, 1fr) 100px 100px 100px; align-items: center; gap: 8px; }
+.merchant-weekly-hours-row input, .merchant-weekly-hours-row select { min-height: 40px; box-sizing: border-box; border: 1px solid #dce7e2; border-radius: 7px; background: #fff; }
+.form-modal-stepper { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 14px 20px 8px; background: #fff; border-bottom: 1px solid #edf2ef; }
+.form-modal-step { display: flex; align-items: center; gap: 8px; min-width: 0; color: #89978f; font-size: .72rem; }
+.form-modal-step span { display: grid; width: 28px; height: 28px; flex: 0 0 28px; place-items: center; border: 1px solid #dbe6e0; border-radius: 50%; background: #f8fbf9; font-weight: 850; }
+.form-modal-step strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.form-modal-step.active { color: #087a67; }
+.form-modal-step.active span { border-color: #087a67; background: #087a67; color: #fff; }
+.form-modal-step.complete span { border-color: #87cbb4; background: #dff3ea; color: #087a67; }
 @media (min-width: 641px) {
   .form-modal-store {
     width: min(1440px, calc(100vw - 32px));
@@ -3444,7 +3459,7 @@ body.merchant-nav-open .merchant-nav-backdrop { opacity: 1; pointer-events: auto
     max-height: none;
   }
   .form-modal-store .form-modal-form {
-    grid-template-rows: auto minmax(0, 1fr) auto auto;
+    grid-template-rows: minmax(0, 1fr) auto auto;
   }
   .form-modal-store .form-modal-fields {
     grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -3464,6 +3479,9 @@ body.merchant-nav-open .merchant-nav-backdrop { opacity: 1; pointer-events: auto
 #adminSoundAlerts,
 #merchantSoundAlerts { min-height: 44px; }
 @media (max-width: 640px) {
+  .merchant-profile-operation-grid { grid-template-columns: 1fr; }
+  .merchant-weekly-hours-row { grid-template-columns: 1fr 1fr; }
+  .merchant-weekly-hours-row span { grid-column: 1 / -1; }
   .page-header-toolbar { align-items: stretch; flex-direction: column; gap: 11px; padding: 12px; }
   .page-header-toolbar-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); justify-content: stretch; }
   .page-header-action { width: 100%; }

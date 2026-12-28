@@ -32,8 +32,11 @@ export function normalizeCategoryInput(data) {
     return {
         name,
         nameKey: name.normalize('NFKC').toLocaleLowerCase(),
+        icon: typeof data.icon === 'string' && data.icon.trim() ? data.icon.trim().slice(0, 16) : '🏷️',
+        kind: data.kind === 'business' || data.kind === 'cuisine' ? data.kind : 'cuisine',
         image,
         vendorTypes,
+        businessTypes: vendorTypes,
         active: data.active !== false
     };
 }

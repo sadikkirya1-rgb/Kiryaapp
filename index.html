@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta name="application-version" content="1.1.9">
+<meta name="application-version" content="1.1.12">
 <title>INGOFOOD MULEMBE | Fresh Food Delivery</title>
 <meta name="description" content="INGOFOOD MULEMBE brings your favorite local meals to your door, fresh and delivered with care.">
 <meta name="theme-color" content="#168457">
@@ -36,7 +36,7 @@
       <h1 class="splash-title">INGOFOOD <span>MULEMBE</span></h1>
       <p class="splash-description">Your favorite local meals, made fresh and delivered with care.</p>
       <p class="splash-loading-status" role="status" aria-live="polite"><span aria-hidden="true"></span>Checking your session…</p>
-      <p class="splash-version" id="splashAppVersion">Version 1.1.9</p>
+      <p class="splash-version" id="splashAppVersion">Version 1.1.12</p>
     </div>
   </div>
 </div>
@@ -869,7 +869,7 @@
     </div>
     
     <div style="margin-top: 25px; text-align: center; color: #999; font-size: 0.9em;">
-        <span id="appVersion">Version 1.1.9</span>
+        <span id="appVersion">Version 1.1.12</span>
     </div>
   </div>
 </div>
@@ -1326,7 +1326,7 @@
               <div class="admin-vendor-form-grid">
                 <label>Business name<input name="name" type="text" maxlength="120" required /></label>
                 <label>Business WhatsApp phone<input name="phone" type="tel" maxlength="32" autocomplete="tel" /></label>
-                <label>Business category<select name="category" required><option value="Restaurant">Restaurant</option><option value="Grocery">Grocery</option><option value="Retail">Retail</option><option value="Pharmacy">Pharmacy</option></select></label>
+                <label>Business category<select name="category" required><option value="Restaurant">Restaurant</option><option value="Grocery">Grocery</option><option value="Retail">Retail</option><option value="Pharmacy">Pharmacy</option><option value="Bar">Bar</option></select></label>
                 <label>Street / area address<input name="address" type="text" minlength="8" maxlength="300" required /></label>
                 <label>Nearby landmark<input name="landmark" type="text" maxlength="120" required /></label>
                 <label>Delivery fee (UGX)<input name="deliveryFee" type="number" min="0" max="1000000" step="1" required /></label>
@@ -1352,7 +1352,7 @@
               </div>
               <p id="adminStaffAccountStatus" class="login-status" role="status" aria-live="polite">Staff accounts receive role access from the server. They can set a password using Forgot password on the shared login page.</p>
             </form>
-            <form class="admin-vendor-form" id="adminActivateMerchantForm">
+            <form class="admin-vendor-form" id="adminActivateMerchantForm" hidden>
               <h4>Activate verified ordering</h4>
               <div class="admin-vendor-form-grid">
                 <label>Business ID<input name="merchantId" id="adminActivateMerchantId" type="text" maxlength="120" required /></label>
@@ -1550,7 +1550,7 @@
               <div class="admin-vendor-form-grid admin-product-form-grid">
                 <label>Vendor *<select id="adminProductVendor" name="vendorName" required></select></label>
                 <label>Product name *<input id="adminProductName" name="name" type="text" placeholder="e.g. Chicken biryani" required /></label>
-                <label>Category *<input id="adminProductCategory" name="category" type="text" placeholder="e.g. Main course" required /></label>
+                <label>Category *<select id="adminProductCategory" name="category" required><option value="">Loading categories…</option></select></label>
                 <label>Price (UGX) *<input id="adminProductPrice" name="price" type="number" min="1" step="1" placeholder="e.g. 15,000" required /></label>
                 <section class="admin-product-photo-section">
                   <div class="admin-product-photo-heading">
@@ -1889,6 +1889,15 @@
           <div id="merchantServiceAreaOptions" class="merchant-service-area-options"></div>
         </div>
       </fieldset>
+      <div class="merchant-profile-operation-grid">
+        <label>Delivery fee (UGX)<input id="merchantDeliveryFee" type="number" min="0" step="100" value="0"></label>
+        <label>Minimum order (UGX)<input id="merchantMinimumOrder" type="number" min="0" step="100" value="0"></label>
+        <label>Estimated prep time (minutes)<input id="merchantPrepTime" type="number" min="5" max="180" step="5" value="30"></label>
+      </div>
+      <div class="merchant-weekly-hours" aria-label="Weekly operating hours">
+        <strong>Weekly operating hours</strong>
+        <div id="merchantWeeklyHours"></div>
+      </div>
       <div class="merchant-pickup-setting-row">
         <label class="merchant-visually-hidden" for="merchantPickupAddress">Business pickup address</label>
         <input id="merchantPickupAddress" type="text" maxlength="180" autocomplete="street-address" placeholder="Enter the full store pickup address">
@@ -2009,12 +2018,7 @@
         <input type="number" id="editItemPrice" min="0" step="500" placeholder="e.g., 25,000">
         <label for="editItemCategory">Category</label>
         <select id="editItemCategory">
-          <option>Burgers</option>
-          <option>Chicken</option>
-          <option>Drinks</option>
-          <option>Sides</option>
-          <option>Pizza</option>
-          <option>Other</option>
+          <option value="">Loading categories…</option>
         </select>
         <label for="editItemDescription">Description</label>
         <textarea id="editItemDescription" rows="2" placeholder="A short description of this item"></textarea>

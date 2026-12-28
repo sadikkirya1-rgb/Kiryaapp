@@ -43,7 +43,7 @@ const allTopics = [appUpdateTopic, marketingTopic, ...roleTopics];
 const appUrl = 'https://ingofood.web.app';
 const initialAdminEmail = 'sadikkirya@gmail.com';
 const deliveryLocationCollection = 'deliveryLocationDirectory';
-const categoryCollection = 'customerCategories';
+const categoryCollection = 'global_categories';
 
 async function uploadMenuImage(merchantId, itemId, dataUrl) {
     if (typeof dataUrl !== 'string' || dataUrl.length > 250_000) {
@@ -323,8 +323,15 @@ function normalizeCategorySnapshot(snapshot) {
     return {
         id: snapshot.id,
         name: String(category.name || ''),
+        icon: String(category.icon || '🏷️'),
+        kind: category.kind === 'business' || category.kind === 'cuisine'
+            ? category.kind
+            : (['promotions','fast-food','grocery','pharmacy','retail','alcohol'].includes(snapshot.id) ? 'business' : 'cuisine'),
         image: String(category.image || ''),
         vendorTypes: Array.isArray(category.vendorTypes) ? category.vendorTypes : [],
+        businessTypes: Array.isArray(category.businessTypes)
+            ? category.businessTypes
+            : (Array.isArray(category.vendorTypes) ? category.vendorTypes : []),
         active: category.active === true,
         order: Number.isSafeInteger(category.order) ? category.order : 0
     };
@@ -338,22 +345,35 @@ async function ensureDefaultCategoriesSeeded(db) {
             transaction.get(seedRef),
             transaction.get(categoriesRef.limit(1))
         ]);
-        if (seedSnapshot.exists) return { initialized: false };
+        const categories = buildDefaultCustomerCategories();
         if (!existingCategories.empty) {
-            transaction.create(seedRef, {
+            transaction.set(seedRef, {
                 initialized: true,
                 source: 'existing-cloud-categories',
+                categoryCount: categories.length,
                 initializedAt: FieldValue.serverTimestamp()
+            }, { merge: true });
+            categories.forEach(category => {
+                transaction.set(categoriesRef.doc(category.id), {
+                    name: category.name,
+                    nameKey: category.nameKey,
+                    icon: category.icon,
+                    kind: category.kind,
+                    image: category.image,
+                    vendorTypes: category.vendorTypes,
+                    businessTypes: category.vendorTypes,
+                    active: true,
+                    order: category.order
+                }, { merge: true });
             });
             return { initialized: false };
         }
-        const categories = buildDefaultCustomerCategories();
-        transaction.create(seedRef, {
+        transaction.set(seedRef, {
             initialized: true,
             source: 'legacy-category-migration',
             categoryCount: categories.length,
             initializedAt: FieldValue.serverTimestamp()
-        });
+        }, { merge: true });
         categories.forEach(category => {
             const { id, ...data } = category;
             transaction.create(categoriesRef.doc(id), {
@@ -1096,6 +1116,7 @@ export const listCustomerCatalog = onCall({ region, maxInstances: 5 }, async () 
                         id: productDocument.id,
                         name: String(productDocument.data().name || ''),
                         category: String(productDocument.data().category || 'Menu'),
+                        categoryId: String(productDocument.data().categoryId || '').toLocaleLowerCase(),
                         description: String(productDocument.data().description || ''),
                         price: Number.isSafeInteger(productDocument.data().price) ? productDocument.data().price : 0,
                         image: String(productDocument.data().image || ''),
@@ -1178,7 +1199,7 @@ export const saveMerchantCatalog = onCall({ region, maxInstances: 5 }, async req
     const products = data.products;
     const profilePhotoDataUrl = typeof data.profilePhotoDataUrl === 'string' ? data.profilePhotoDataUrl : '';
     const coverPhotoDataUrl = typeof data.coverPhotoDataUrl === 'string' ? data.coverPhotoDataUrl : '';
-    if (!name || name.length > 120 || !['Restaurant', 'Grocery', 'Retail', 'Pharmacy'].includes(category) ||
+    if (!name || name.length > 120 || !['Restaurant', 'Grocery', 'Retail', 'Pharmacy', 'Bar'].includes(category) ||
         address.length < 8 || address.length > 300 || !landmark || landmark.length > 120 ||
         !['self_serve', 'admin_managed'].includes(managementMode) ||
         phone.length > 32 ||
@@ -1242,6 +1263,7 @@ export const saveMerchantCatalog = onCall({ region, maxInstances: 5 }, async req
             id: `item-${slug || 'product'}-${index + 1}`,
             name: product.name.trim(),
             category: product.category.trim(),
+            categoryId: product.category.trim().toLocaleLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''),
             description: (product.description || '').trim().slice(0, 500),
             price: product.price,
             addons,
@@ -1485,6 +1507,7 @@ export const saveMerchantMenuItem = onCall({ region, maxInstances: 10 }, async r
     const item = {
         name,
         category,
+        categoryId: category.toLocaleLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''),
         description,
         price,
         addons,
@@ -1672,6 +1695,42 @@ export const activateMerchantOrdering = onCall({ region, maxInstances: 5 }, asyn
     return { merchantId, status: 'active', orderingEnabled: true };
 });
 
+export const setMerchantApprovalStatus = onCall({ region, maxInstances: 5 }, async request => {
+    await requireStaffAccount(request, 'admin');
+    const merchantId = request.data?.merchantId;
+    const decision = request.data?.decision;
+    if (typeof merchantId !== 'string' || !/^[A-Za-z0-9_-]{1,120}$/.test(merchantId) ||
+        !['approve', 'suspend'].includes(decision)) {
+        throw new HttpsError('invalid-argument', 'Choose a valid business and approval action.');
+    }
+    const db = getFirestore();
+    const merchantRef = db.collection('merchants').doc(merchantId);
+    const [merchantSnapshot, privateSnapshot, productsSnapshot] = await Promise.all([
+        merchantRef.get(),
+        db.collection('merchantPrivate').doc(merchantId).get(),
+        merchantRef.collection('menuItems').where('active', '==', true).limit(1).get()
+    ]);
+    if (!merchantSnapshot.exists) throw new HttpsError('not-found', 'This business record does not exist.');
+    if (decision === 'approve' &&
+        (merchantSnapshot.data().sampleData === true ||
+            !privateSnapshot.data()?.ownerUid ||
+            productsSnapshot.empty ||
+            !Number.isSafeInteger(merchantSnapshot.data().deliveryFee) ||
+            !Number.isSafeInteger(merchantSnapshot.data().minimumOrder))) {
+        throw new HttpsError('failed-precondition', 'Link a merchant account, add an active menu, and configure valid UGX fees before approval.');
+    }
+    await merchantRef.update({
+        status: decision === 'approve' ? 'active' : 'suspended',
+        orderingEnabled: decision === 'approve',
+        orderingOpen: false,
+        ...(decision === 'approve'
+            ? { orderingEnabledAt: FieldValue.serverTimestamp() }
+            : { suspendedAt: FieldValue.serverTimestamp(), suspendedByUid: request.auth.uid }),
+        updatedAt: FieldValue.serverTimestamp()
+    });
+    return { merchantId, status: decision === 'approve' ? 'active' : 'suspended', decision };
+});
+
 export const getMerchantOperationalStatus = onCall({ region, maxInstances: 5 }, async request => {
     const staff = await requireStaffAccount(request, 'merchant');
     if (typeof staff.merchantId !== 'string' || !staff.merchantId) {
@@ -1688,6 +1747,71 @@ export const getMerchantOperationalStatus = onCall({ region, maxInstances: 5 }, 
         orderingOpen: merchant.orderingOpen === true && merchant.orderingEnabled === true &&
             merchant.status === 'active' && merchant.sampleData !== true
     };
+});
+
+export const saveMerchantBusinessProfile = onCall({ region, maxInstances: 10 }, async request => {
+    const staff = await requireStaffAccount(request, 'merchant');
+    if (typeof staff.merchantId !== 'string' || !staff.merchantId) {
+        throw new HttpsError('failed-precondition', 'This merchant account is not linked to a business.');
+    }
+    const data = request.data || {};
+    const name = typeof data.name === 'string' ? data.name.trim() : '';
+    const category = typeof data.category === 'string' ? data.category : '';
+    const phone = typeof data.phone === 'string' ? data.phone.trim() : '';
+    const address = typeof data.address === 'string' ? data.address.trim() : '';
+    const deliveryFee = data.deliveryFee;
+    const minimumOrder = data.minimumOrder;
+    const prepTimeMinutes = data.prepTimeMinutes;
+    const serviceAreas = Array.isArray(data.serviceAreas) ? data.serviceAreas : [];
+    const weeklyHours = data.weeklyHours && typeof data.weeklyHours === 'object' ? data.weeklyHours : {};
+    const coordinates = data.coordinates && typeof data.coordinates === 'object' ? data.coordinates : null;
+    const location = data.location && typeof data.location === 'object' ? data.location : null;
+    if (!name || name.length > 120 || !['Restaurant', 'Grocery', 'Retail', 'Pharmacy', 'Bar'].includes(category) ||
+        address.length < 8 || address.length > 300 ||
+        (phone && !/^[+0-9()\s-]{8,24}$/.test(phone)) ||
+        !Number.isSafeInteger(deliveryFee) || deliveryFee < 0 || deliveryFee > 1000000 ||
+        !Number.isSafeInteger(minimumOrder) || minimumOrder < 0 || minimumOrder > 10000000 ||
+        !Number.isSafeInteger(prepTimeMinutes) || prepTimeMinutes < 5 || prepTimeMinutes > 180 ||
+        serviceAreas.length > 100 || serviceAreas.some(area => typeof area !== 'string')) {
+        throw new HttpsError('invalid-argument', 'Enter valid business identity, delivery, and preparation details.');
+    }
+    const normalizedHours = {};
+    const dayNames = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+    for (const day of dayNames) {
+        const hours = weeklyHours[day];
+        if (!hours || typeof hours !== 'object') continue;
+        const open = typeof hours.open === 'string' ? hours.open : '';
+        const close = typeof hours.close === 'string' ? hours.close : '';
+        if (hours.closed !== true &&
+            (!/^([01]\d|2[0-3]):[0-5]\d$/.test(open) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(close) || open >= close)) {
+            throw new HttpsError('invalid-argument', 'Weekly operating hours must contain valid open and close times.');
+        }
+        normalizedHours[day] = hours.closed === true
+            ? { closed: true, open: '', close: '' }
+            : { closed: false, open, close };
+    }
+    await getFirestore().collection('merchants').doc(staff.merchantId).set({
+        name,
+        category,
+        phone,
+        address,
+        deliveryFee,
+        minimumOrder,
+        prepTimeMinutes,
+        serviceAreas,
+        weeklyHours: normalizedHours,
+        ...(coordinates && Number.isFinite(coordinates.latitude) && Number.isFinite(coordinates.longitude)
+            ? { coordinates: { latitude: coordinates.latitude, longitude: coordinates.longitude } }
+            : {}),
+        ...(location ? {
+            region: typeof location.region === 'string' ? location.region : '',
+            district: typeof location.district === 'string' ? location.district : '',
+            town: typeof location.town === 'string' ? location.town : '',
+            landmark: typeof location.landmark === 'string' ? location.landmark : ''
+        } : {}),
+        updatedAt: FieldValue.serverTimestamp()
+    }, { merge: true });
+    return { merchantId: staff.merchantId, status: 'saved' };
 });
 
 export const setMerchantOrderingAvailability = onCall({ region, maxInstances: 5 }, async request => {
