@@ -95,6 +95,9 @@ export async function signOutCurrentUser() {
     const { auth, authSdk } = await getAuthContext();
     await authSdk.signOut(auth);
     window.dispatchEvent(new Event('ingofood:auth-state-changed'));
+    if (window.parent && window.parent !== window) {
+        window.parent.dispatchEvent(new Event('ingofood:auth-state-changed'));
+    }
 }
 
 export async function sendCustomerPasswordReset(email) {
@@ -306,6 +309,9 @@ export async function confirmCustomerPhoneRecoveryCode(code) {
         phoneRecoveryConfirmation = null;
         clearPhoneRecoveryVerifier();
         window.dispatchEvent(new Event('ingofood:auth-state-changed'));
+        if (window.parent && window.parent !== window) {
+            window.parent.dispatchEvent(new Event('ingofood:auth-state-changed'));
+        }
         return { phoneNumber: result.user.phoneNumber };
     } catch (error) {
         if (error.code === 'auth/invalid-verification-code') {
@@ -340,6 +346,18 @@ export async function createStaffAccount(account) {
     const createAccount = functionsSdk.httpsCallable(functions, 'createStaffAccount');
     const result = await createAccount(account);
     return result.data;
+}
+
+export async function getNotificationPreferences() {
+    return callAppFunction('getNotificationPreferences');
+}
+
+export async function saveNotificationPreferences(preferences) {
+    return callAppFunction('saveNotificationPreferences', preferences);
+}
+
+export async function testPushNotification() {
+    return callAppFunction('testPushNotification');
 }
 
 export async function listStaffAccounts() {

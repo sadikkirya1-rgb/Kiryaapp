@@ -40,6 +40,9 @@ function showForegroundMessages(messagingSdk, messaging, registration) {
             badge: '/assets/food-delivery-rider-badge-96.png',
             requireInteraction: true,
             vibrate: [200, 100, 200],
+            tag: payload.data?.notificationType && payload.data?.orderId
+                ? `${payload.data.notificationType}-${payload.data.orderId}`
+                : payload.data?.notificationType || 'ingofood',
             data: { url: payload.data?.url || '/' }
         };
         registration.showNotification(title, options)
@@ -102,7 +105,9 @@ export async function enablePushNotifications(preferences) {
         token,
         role: await getRole(auth),
         appUpdates: preferences.appUpdates === true,
-        marketing: preferences.marketing === true
+        marketing: preferences.marketing === true,
+        categories: preferences.categories || {},
+        quietHours: preferences.quietHours || {}
     });
 
 }

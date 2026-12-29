@@ -17,6 +17,14 @@ if (appVersion) {
     });
 }
 
+function highlightNotificationOrder(orderId) {
+    const target = document.querySelector(`[data-order-id="${CSS.escape(orderId)}"]`);
+    if (!target) return;
+    target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    target.classList.add('notification-order-highlight');
+    window.setTimeout(() => target.classList.remove('notification-order-highlight'), 4000);
+}
+
 const appActivityStatus = document.getElementById('appActivityStatus');
 const appActivities = new Map();
 let nextAppActivityId = 0;
@@ -625,7 +633,7 @@ function resumeCheckoutAfterAddressEdit() {
 }
 
 function getCurrentAppRole() {
-    const hash = (window.location.hash || '').replace('#', '').trim().toLowerCase();
+    const hash = (window.location.hash || '').replace('#', '').split('?')[0].trim().toLowerCase();
     return ['user', 'rider', 'admin', 'merchant'].includes(hash) ? hash : 'main';
 }
 
@@ -845,6 +853,9 @@ function showLoginForRole(role, message) {
 function launchAuthenticatedWorkspace(role) {
     document.body.dataset.appRole = role;
     window.dispatchEvent(new Event('ingofood:auth-state-changed'));
+    if (window.parent && window.parent !== window) {
+        window.parent.dispatchEvent(new Event('ingofood:auth-state-changed'));
+    }
     document.getElementById('splash')?.style.setProperty('display', 'none');
     document.getElementById('loginScreen')?.classList.remove('is-visible');
     const home = document.getElementById('home');
@@ -985,6 +996,22 @@ loginForm?.addEventListener('submit', async event => {
         }
         loginStatus.textContent = 'Signed in successfully.';
         await finishAuthentication(user);
+        if (orderId) {
+            sessionStorage.setItem('ingofoodNotificationOrderId', orderId);
+            if (role === 'user' && ordersRequested) {
+                await openCustomerOrders();
+                highlightNotificationOrder(orderId);
+            } else if (role === 'admin') {
+                await refreshAdminLiveOperations();
+                await openAdminOrderDetail(orderId);
+            } else if (role === 'merchant') {
+                openMerchantActiveOrders();
+                highlightNotificationOrder(orderId);
+            } else if (role === 'rider') {
+                openRider();
+                highlightNotificationOrder(orderId);
+            }
+        }
     } catch (error) {
         console.error('Unable to authenticate the customer.', error);
         loginStatus.textContent = getAuthenticationErrorMessage(error);
@@ -1043,8 +1070,11 @@ loginPassword?.addEventListener('input', () => signupConfirmPassword.setCustomVa
 toggleSignupMode?.addEventListener('click', () => setSignupMode(!isSignupMode));
 
 function openRoleScreenFromHash() {
-    const ordersRequested = (window.location.hash || '').replace('#', '').trim().toLowerCase() === 'orders';
-    const role = requestedAppRole || (ordersRequested ? 'user' : null);
+    const hash = (window.location.hash || '').replace('#', '').trim().toLowerCase();
+    const [route, query = ''] = hash.split('?');
+    const orderId = new URLSearchParams(query).get('order') || '';
+    const ordersRequested = route === 'orders';
+    const role = requestedAppRole || (ordersRequested ? 'user' : ['user', 'rider', 'admin', 'merchant'].includes(route) ? route : null);
     if (!role) return false;
     if (ordersRequested) {
         requestedAppRole = 'user';
@@ -4389,7 +4419,7 @@ function renderRiderOperationalOrders(orders) {
                         ? `<button class="rider-operational-action" type="button" data-rider-live-action="delivered" data-order-id="${escapeMerchantText(order.id)}">Mark delivered</button>`
                         : '';
         const offerNote = expired ? '<p>This offer has expired. Dispatch will release it shortly.</p>' : '';
-        return `<article class="rider-operational-order-card">
+        return `<article class="rider-operational-order-card" data-order-id="${escapeMerchantText(order.id)}">
           <div class="rider-operational-order-heading"><strong>${escapeMerchantText(order.id)} · ${escapeMerchantText(order.merchantName || 'Business')}</strong><span>${escapeMerchantText(statusLabels[order.status] || order.status)}</span></div>
           <p><strong>Pickup:</strong> ${escapeMerchantText(order.merchantAddress || 'Pickup address unavailable')}</p>
           ${pickupLink}
@@ -4579,7 +4609,7 @@ async function renderCustomerOrders() {
         const riderLocation = order.riderLocation
             ? `<p class="customer-rider-location"><a href="https://maps.google.com/?q=${encodeURIComponent(`${order.riderLocation.latitude},${order.riderLocation.longitude}`)}" target="_blank" rel="noopener noreferrer">View rider location</a> · updated ${escapeMerchantText(new Date(order.riderLocation.updatedAt).toLocaleTimeString())}</p>`
             : '';
-        return `<article class="customer-order-card">
+        return `<article class="customer-order-card" data-order-id="${escapeMerchantText(order.id)}">
           <div class="customer-order-heading"><span>${escapeMerchantText(order.id)} · ${escapeMerchantText(order.merchant || 'Restaurant')}</span><span class="customer-order-status">${escapeMerchantText(status)}</span></div>
           <p>${escapeMerchantText(order.items || '')}<br>${escapeMerchantText(order.total || '')}</p>
           ${order.deliveryAddress ? `<p>Delivering to ${escapeMerchantText(order.deliveryAddress)}</p>` : ''}
@@ -4620,6 +4650,11 @@ async function openCustomerOrders() {
         }, 15000);
     }
     await renderCustomerOrders();
+    const notificationOrderId = sessionStorage.getItem('ingofoodNotificationOrderId');
+    if (notificationOrderId) {
+        highlightNotificationOrder(notificationOrderId);
+        sessionStorage.removeItem('ingofoodNotificationOrderId');
+    }
 }
 
 document.getElementById('customerOrdersBack')?.addEventListener('click', () => {

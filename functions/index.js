@@ -235,6 +235,38 @@ async function ensureDeliveryLocationDirectorySeeded(db) {
 
 export const listCustomerDeliveryLocations = onCall({ region, maxInstances: 5 }, async () => {
     const db = getFirestore();
+    const preferenceSnapshot = await db.collection('notificationPreferences').doc(uid).get();
+    const preferences = preferenceSnapshot.data() || {};
+    const categoryMap = {
+        'customer-order-status': 'customerOrders',
+        'customer-delivery-status': 'customerOrders',
+        'merchant-order': 'merchantOrders',
+        'merchant-order-update': 'merchantOrders',
+        'rider-verification': 'riderVerification',
+        'rider-offer': 'riderOffers',
+        'rider-delivery-status': 'riderOffers',
+        'rider-incident': 'adminIncidents',
+        'rider-sos': 'adminIncidents',
+        'admin-payout': 'adminPayouts',
+        'admin-verification': 'adminVerification'
+    };
+    const category = categoryMap[notificationType];
+    if (category && preferences.categories?.[category] === false) return;
+    const quietHours = preferences.quietHours || {};
+    const urgentTypes = new Set(['rider-sos', 'rider-incident', 'admin-sos']);
+    if (quietHours.enabled === true && !urgentTypes.has(notificationType)) {
+        const kampala = getKampalaDateTime();
+        const [hour, minute] = kampala.time.split(':').map(Number);
+        const currentMinutes = hour * 60 + minute;
+        const start = quietHours.start.split(':').map(Number);
+        const end = quietHours.end.split(':').map(Number);
+        const startMinutes = start[0] * 60 + start[1];
+        const endMinutes = end[0] * 60 + end[1];
+        const quiet = startMinutes <= endMinutes
+            ? currentMinutes >= startMinutes && currentMinutes < endMinutes
+            : currentMinutes >= startMinutes || currentMinutes < endMinutes;
+        if (quiet) return;
+    }
     await ensureDeliveryLocationDirectorySeeded(db);
     const snapshot = await db.collection(deliveryLocationCollection).get();
     const nodes = snapshot.docs.map(normalizeDeliveryLocationNodeSnapshot);
@@ -632,6 +664,18 @@ async function sendOperationalNotification(uid, notificationType, title, body, o
         const tokenDocuments = devices.docs.filter(document =>
             typeof document.data().token === 'string' && document.data().token
         );
+        const subscriptionRole = tokenDocuments[0]?.data().role || 'user';
+        const notificationRole = notificationType === 'rider-offer' || notificationType === 'rider-verification'
+            ? 'rider'
+            : notificationType === 'rider-incident' || notificationType === 'rider-sos' ||
+                notificationType === 'admin-payout' || notificationType === 'admin-verification'
+                ? 'admin'
+                : notificationType === 'merchant-order' || notificationType === 'merchant-order-update'
+                    ? 'merchant'
+                    : subscriptionRole === 'merchant' || subscriptionRole === 'rider' || subscriptionRole === 'admin'
+                        ? subscriptionRole
+                        : 'user';
+        const notificationUrl = `/#${notificationRole}${orderId ? `?order=${encodeURIComponent(orderId)}` : ''}`;
         for (let offset = 0; offset < tokenDocuments.length; offset += 500) {
             const batch = tokenDocuments.slice(offset, offset + 500);
             const tokens = batch.map(document => document.data().token);
@@ -639,7 +683,7 @@ async function sendOperationalNotification(uid, notificationType, title, body, o
                 tokens,
                 notification: { title, body },
                 data: {
-                    url: '/#orders',
+                    url: notificationUrl,
                     orderId,
                     notificationType
                 },
@@ -651,7 +695,7 @@ async function sendOperationalNotification(uid, notificationType, title, body, o
                         requireInteraction: true,
                         vibrate: [200, 100, 200]
                     },
-                    fcmOptions: { link: `${appUrl}/#orders` }
+                    fcmOptions: { link: `${appUrl}${notificationUrl}` }
                 }
             });
             const invalidCodes = new Set([
@@ -663,6 +707,7 @@ async function sendOperationalNotification(uid, notificationType, title, body, o
                 if (response.success) return;
                 if (invalidCodes.has(response.error?.code)) {
                     cleanup.push(batch[index].ref.delete());
+                    cleanup.push(getMessaging().unsubscribeFromTopic(batch[index].data().token, allTopics));
                 } else {
                     logger.warn('Failed to send an operational push notification.', {
                         uid,
@@ -673,6 +718,16 @@ async function sendOperationalNotification(uid, notificationType, title, body, o
                 }
             });
             await Promise.all(cleanup);
+            await db.collection('notificationLogs').doc().set({
+                uid,
+                notificationType,
+                orderId,
+                tokenCount: tokens.length,
+                successCount: result.successCount,
+                failureCount: result.failureCount,
+                invalidTokenCount: cleanup.length ? cleanup.length / 2 : 0,
+                sentAt: FieldValue.serverTimestamp()
+            });
         }
     } catch (error) {
         logger.error('Unable to deliver an operational push notification.', {
@@ -746,6 +801,14 @@ function validateSubscription(request) {
     if (typeof data.appUpdates !== 'boolean' || typeof data.marketing !== 'boolean') {
         throw new HttpsError('invalid-argument', 'Notification preferences are invalid.');
     }
+    if (data.categories !== undefined && (!data.categories || typeof data.categories !== 'object' ||
+        Array.isArray(data.categories))) {
+        throw new HttpsError('invalid-argument', 'Notification categories are invalid.');
+    }
+    if (data.quietHours !== undefined && (!data.quietHours || typeof data.quietHours !== 'object' ||
+        Array.isArray(data.quietHours))) {
+        throw new HttpsError('invalid-argument', 'Quiet hours are invalid.');
+    }
     return data;
 }
 
@@ -772,10 +835,95 @@ export const registerPushSubscription = onCall({ region, maxInstances: 3 }, asyn
             role: data.role,
             appUpdates: data.appUpdates,
             marketing: data.marketing,
+            categories: data.categories || {},
+            quietHours: data.quietHours || {},
             updatedAt: FieldValue.serverTimestamp()
         }, { merge: true });
 
     return { registered: true };
+});
+
+export const getNotificationPreferences = onCall({ region, maxInstances: 5 }, async request => {
+    if (!request.auth) throw new HttpsError('unauthenticated', 'Sign-in is required.');
+    const snapshot = await getFirestore().collection('notificationPreferences')
+        .doc(request.auth.uid).get();
+    return {
+        preferences: snapshot.exists ? snapshot.data() : {
+            categories: {},
+            quietHours: { enabled: false, start: '22:00', end: '07:00' }
+        }
+    };
+});
+
+export const saveNotificationPreferences = onCall({ region, maxInstances: 5 }, async request => {
+    if (!request.auth) throw new HttpsError('unauthenticated', 'Sign-in is required.');
+    const data = request.data || {};
+    const categories = data.categories;
+    const quietHours = data.quietHours;
+    if (!categories || typeof categories !== 'object' || Array.isArray(categories) ||
+        !quietHours || typeof quietHours !== 'object' || Array.isArray(quietHours) ||
+        typeof quietHours.enabled !== 'boolean' ||
+        typeof quietHours.start !== 'string' || typeof quietHours.end !== 'string' ||
+        !/^([01]\d|2[0-3]):[0-5]\d$/.test(quietHours.start) ||
+        !/^([01]\d|2[0-3]):[0-5]\d$/.test(quietHours.end)) {
+        throw new HttpsError('invalid-argument', 'Choose valid notification categories and quiet hours.');
+    }
+    const normalizedCategories = Object.fromEntries(Object.entries(categories)
+        .filter(([key, value]) => typeof key === 'string' && typeof value === 'boolean')
+        .slice(0, 30));
+    await getFirestore().collection('notificationPreferences').doc(request.auth.uid).set({
+        uid: request.auth.uid,
+        role: request.auth.token.role || 'user',
+        categories: normalizedCategories,
+        quietHours,
+        updatedAt: FieldValue.serverTimestamp()
+    }, { merge: true });
+    return { saved: true };
+});
+
+export const testPushNotification = onCall({ region, maxInstances: 5 }, async request => {
+    if (!request.auth) throw new HttpsError('unauthenticated', 'Sign-in is required.');
+    const devices = await getFirestore().collection('pushSubscriptions')
+        .where('uid', '==', request.auth.uid)
+        .limit(50)
+        .get();
+    const tokens = devices.docs.map(document => document.data().token)
+        .filter(token => typeof token === 'string' && token.length > 20);
+    if (!tokens.length) {
+        throw new HttpsError('failed-precondition', 'Enable notifications on this device first.');
+    }
+    const result = await getMessaging().sendEachForMulticast({
+        tokens,
+        notification: {
+            title: 'Ingofood notification test',
+            body: 'Push notifications are working for this account.'
+        },
+        data: {
+            url: '/#home',
+            notificationType: 'notification-test',
+            orderId: ''
+        },
+        webpush: {
+            notification: {
+                icon: `${appUrl}/assets/ingofood-pwa-512.png`,
+                badge: `${appUrl}/assets/food-delivery-rider-badge-96.png`,
+                tag: 'notification-test',
+                requireInteraction: false,
+                vibrate: [100, 70, 100]
+            },
+            fcmOptions: { link: `${appUrl}/#home` }
+        }
+    });
+    await getFirestore().collection('notificationLogs').doc().set({
+        uid: request.auth.uid,
+        role: request.auth.token.role || 'user',
+        notificationType: 'notification-test',
+        tokenCount: tokens.length,
+        successCount: result.successCount,
+        failureCount: result.failureCount,
+        sentAt: FieldValue.serverTimestamp()
+    });
+    return { successCount: result.successCount, failureCount: result.failureCount };
 });
 
 export const unregisterPushSubscription = onCall({ region, maxInstances: 3 }, async request => {

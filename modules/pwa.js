@@ -4,6 +4,32 @@ const PUSH_DISMISS_KEY = 'ingofoodPushDismissedUntil';
 const PUSH_DISABLED_KEY = 'ingofoodPushDisabled';
 const PUSH_PREFERENCES_KEY = 'ingofoodPushPreferences';
 const PUSH_WELCOME_SHOWN_KEY = 'ingofoodPushWelcomeShown';
+const notificationCategoryConfig = {
+    user: [
+        ['customerOrders', 'Order and delivery updates'],
+        ['promotions', 'Offers and promotions'],
+        ['appUpdates', 'App updates']
+    ],
+    merchant: [
+        ['merchantOrders', 'New orders and cancellations'],
+        ['riderUpdates', 'Rider accepted/picked up/completed'],
+        ['merchantAlerts', 'Store and payment alerts'],
+        ['appUpdates', 'App updates']
+    ],
+    rider: [
+        ['riderOffers', 'New delivery offers'],
+        ['riderVerification', 'Verification status'],
+        ['riderAlerts', 'Admin alerts and incidents'],
+        ['appUpdates', 'App updates']
+    ],
+    admin: [
+        ['adminIncidents', 'Rider incidents and SOS'],
+        ['adminPayouts', 'Payout requests'],
+        ['adminVerification', 'Rider/merchant verification'],
+        ['adminAlerts', 'System and order alerts'],
+        ['appUpdates', 'App updates']
+    ]
+};
 let deferredInstallPrompt = window.ingofoodInstallPromptEvent || null;
 let installInstructionsShown = false;
 
@@ -218,7 +244,9 @@ if (savedPushPreferences?.appUpdates === true && savedPushPreferences?.marketing
     pushCard.hidden = true;
     refreshSavedPushSubscription();
 } else {
-    setTimeout(showPushPrompt, 500);
+    window.addEventListener('ingofood:auth-state-changed', () => {
+        setTimeout(showPushPrompt, 800);
+    }, { once: true });
 }
 
 pushCard.querySelector('.pwa-push-dismiss').addEventListener('click', () => {
@@ -271,6 +299,160 @@ pushCard.querySelector('.pwa-push-enable').addEventListener('click', async event
         button.disabled = false;
     }
 });
+
+const notificationSettingsCard = document.createElement('aside');
+notificationSettingsCard.className = 'pwa-notification-settings';
+notificationSettingsCard.setAttribute('aria-label', 'Notification settings');
+notificationSettingsCard.hidden = true;
+notificationSettingsCard.innerHTML = `
+    <div class="pwa-notification-settings-header">
+        <div><strong>Notification settings</strong><small id="pwaNotificationRole">Loading role…</small></div>
+        <button type="button" class="pwa-notification-close" aria-label="Close notification settings">×</button>
+    </div>
+    <p id="pwaNotificationPermission" class="pwa-notification-permission" role="status" aria-live="polite"></p>
+    <div id="pwaNotificationCategories" class="pwa-notification-categories"></div>
+    <div class="pwa-notification-quiet">
+        <label><input id="pwaQuietEnabled" type="checkbox"> Quiet hours</label>
+        <div><label>From <input id="pwaQuietStart" type="time" value="22:00"></label><label>To <input id="pwaQuietEnd" type="time" value="07:00"></label></div>
+        <small>Urgent rider SOS/admin incident alerts bypass quiet hours.</small>
+    </div>
+    <div class="pwa-notification-actions">
+        <button type="button" class="pwa-notification-test">Send test notification</button>
+        <button type="button" class="pwa-notification-save">Save settings</button>
+    </div>
+    <p id="pwaNotificationStatus" role="status" aria-live="polite"></p>
+`;
+document.body.appendChild(notificationSettingsCard);
+
+async function getNotificationRole() {
+    try {
+        const [{ getFirebaseApp }, authSdk] = await Promise.all([
+            import('./firebase.js'),
+            import(`${window.firebaseSdkUrl || 'https://www.gstatic.com/firebasejs/12.7.0'}/firebase-auth.js`)
+        ]);
+        const app = await getFirebaseApp();
+        const auth = authSdk.getAuth(app);
+        await auth.authStateReady();
+        const user = auth.currentUser;
+        if (!user || user.isAnonymous) return 'user';
+        const token = await user.getIdTokenResult();
+        return ['user', 'rider', 'merchant', 'admin'].includes(token.claims.role)
+            ? token.claims.role
+            : 'user';
+    } catch (error) {
+        console.warn('Unable to determine notification role.', error);
+        return 'user';
+    }
+}
+
+function notificationPermissionText() {
+    if (typeof Notification === 'undefined') return 'Unsupported: this browser does not support notifications.';
+    if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
+        return 'Unsupported: this browser does not provide PWA push support.';
+    }
+    if (Notification.permission === 'granted') return 'Permission granted. Push setup can be enabled.';
+    if (Notification.permission === 'denied') {
+        return 'Permission blocked. Enable notifications in browser/site settings.';
+    }
+    return 'Permission not requested. Use Enable notifications to request it.';
+}
+
+async function openNotificationSettings() {
+    const role = await getNotificationRole();
+    const categories = notificationCategoryConfig[role] || notificationCategoryConfig.user;
+    document.getElementById('pwaNotificationRole').textContent =
+        `${role === 'user' ? 'Customer' : role.charAt(0).toUpperCase() + role.slice(1)} app`;
+    document.getElementById('pwaNotificationPermission').textContent = notificationPermissionText();
+    document.getElementById('pwaNotificationCategories').innerHTML = categories.map(([key, label]) => `
+        <label><input type="checkbox" data-notification-category="${key}" checked><span>${label}</span></label>
+    `).join('');
+    try {
+        const { getNotificationPreferences } = await import('./customer-auth.js');
+        const result = await getNotificationPreferences();
+        const preferences = result?.preferences || {};
+        for (const input of notificationSettingsCard.querySelectorAll('[data-notification-category]')) {
+            input.checked = preferences.categories?.[input.dataset.notificationCategory] !== false;
+        }
+        document.getElementById('pwaQuietEnabled').checked = preferences.quietHours?.enabled === true;
+        document.getElementById('pwaQuietStart').value = preferences.quietHours?.start || '22:00';
+        document.getElementById('pwaQuietEnd').value = preferences.quietHours?.end || '07:00';
+    } catch (error) {
+        console.warn('Unable to load notification preferences.', error);
+        document.getElementById('pwaNotificationStatus').textContent =
+            'Preferences could not be loaded. Default settings are shown.';
+    }
+    notificationSettingsCard.hidden = false;
+}
+
+notificationSettingsCard.querySelector('.pwa-notification-close').addEventListener('click', () => {
+    notificationSettingsCard.hidden = true;
+});
+
+notificationSettingsCard.querySelector('.pwa-notification-save').addEventListener('click', async event => {
+    const button = event.currentTarget;
+    const status = document.getElementById('pwaNotificationStatus');
+    const categories = Object.fromEntries([...notificationSettingsCard.querySelectorAll('[data-notification-category]')]
+        .map(input => [input.dataset.notificationCategory, input.checked]));
+    const quietHours = {
+        enabled: document.getElementById('pwaQuietEnabled').checked,
+        start: document.getElementById('pwaQuietStart').value,
+        end: document.getElementById('pwaQuietEnd').value
+    };
+    button.disabled = true;
+    status.textContent = 'Saving notification settings…';
+    try {
+        const { saveNotificationPreferences } = await import('./customer-auth.js');
+        await saveNotificationPreferences({ categories, quietHours });
+        savePushPreferences({
+            appUpdates: categories.appUpdates !== false,
+            marketing: categories.promotions !== false,
+            categories,
+            quietHours
+        });
+        savedPushPreferences = {
+            appUpdates: categories.appUpdates !== false,
+            marketing: categories.promotions !== false,
+            categories,
+            quietHours
+        };
+        status.textContent = 'Notification settings saved.';
+    } catch (error) {
+        console.error('Unable to save notification settings.', error);
+        status.textContent = error.message || 'Notification settings could not be saved.';
+    } finally {
+        button.disabled = false;
+    }
+});
+
+notificationSettingsCard.querySelector('.pwa-notification-test').addEventListener('click', async event => {
+    const button = event.currentTarget;
+    const status = document.getElementById('pwaNotificationStatus');
+    button.disabled = true;
+    status.textContent = 'Sending test notification…';
+    try {
+        const { testPushNotification } = await import('./customer-auth.js');
+        const result = await testPushNotification();
+        status.textContent = `Test sent: ${result.successCount} success, ${result.failureCount} failed.`;
+    } catch (error) {
+        console.error('Unable to send test notification.', error);
+        status.textContent = error.message || 'Test notification could not be sent.';
+    } finally {
+        button.disabled = false;
+    }
+});
+
+pushCard.querySelector('.pwa-push-enable').insertAdjacentHTML('afterend',
+    '<button type="button" class="pwa-push-settings">Notification settings</button>');
+pushCard.querySelector('.pwa-push-settings').addEventListener('click', openNotificationSettings);
+
+const notificationSettingsLauncher = document.createElement('button');
+notificationSettingsLauncher.type = 'button';
+notificationSettingsLauncher.className = 'pwa-notification-launcher';
+notificationSettingsLauncher.textContent = '🔔';
+notificationSettingsLauncher.setAttribute('aria-label', 'Open notification settings');
+notificationSettingsLauncher.title = 'Notification settings';
+notificationSettingsLauncher.addEventListener('click', openNotificationSettings);
+document.body.appendChild(notificationSettingsLauncher);
 
 const updateCard = document.createElement('aside');
 updateCard.className = 'pwa-update-card';
