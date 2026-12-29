@@ -1124,7 +1124,6 @@ export const listCustomerCatalog = onCall({ region, maxInstances: 5 }, async () 
     const merchantsSnapshot = await db.collection('merchants')
         .where('status', '==', 'active')
         .where('orderingEnabled', '==', true)
-        .where('orderingOpen', '==', true)
         .where('sampleData', '==', false)
         .limit(50)
         .get();
@@ -1216,6 +1215,8 @@ export const listAdminMerchantCatalog = onCall({ region, maxInstances: 5 }, asyn
                 orderingEnabled: merchant.orderingEnabled === true,
                 orderingOpen: merchant.orderingOpen === true,
                 ownerLinked: Boolean(privateSnapshot.data()?.ownerUid),
+                deliveryFeeConfigured: Number.isSafeInteger(merchant.deliveryFee),
+                minimumOrderConfigured: Number.isSafeInteger(merchant.minimumOrder),
                 activeMenuItems: menuSnapshot.docs.filter(menuItem =>
                     menuItem.data().sampleData !== true
                 ).length
@@ -1424,7 +1425,7 @@ export const saveMerchantCatalog = onCall({ region, maxInstances: 5 }, async req
         minimumOrder,
         status,
         orderingEnabled: existingSnapshot.data()?.orderingEnabled === true,
-        orderingOpen: false,
+        orderingOpen: existingSnapshot.data()?.orderingOpen === true,
         sampleData: false,
         ...(profileImage ? {
             profilePhotoPath: profileImage.path,
@@ -1948,15 +1949,22 @@ export const activateMerchantOrdering = onCall({ region, maxInstances: 5 }, asyn
     ]);
     if (!merchantSnapshot.exists) throw new HttpsError('not-found', 'This business record does not exist.');
     const merchant = merchantSnapshot.data();
-    if (merchant.sampleData === true ||
-        !privateSnapshot.data()?.ownerUid || productsSnapshot.empty ||
-        !Number.isSafeInteger(merchant.deliveryFee) || !Number.isSafeInteger(merchant.minimumOrder)) {
-        throw new HttpsError('failed-precondition', 'A real business needs an assigned merchant, active catalogue items, and configured UGX fees before activation.');
+    const missingRequirements = [];
+    if (merchant.sampleData === true) missingRequirements.push('real business record');
+    if (!privateSnapshot.data()?.ownerUid) missingRequirements.push('assigned merchant account');
+    if (productsSnapshot.empty) missingRequirements.push('active catalogue item');
+    if (!Number.isSafeInteger(merchant.deliveryFee)) missingRequirements.push('delivery fee');
+    if (!Number.isSafeInteger(merchant.minimumOrder)) missingRequirements.push('minimum order');
+    if (missingRequirements.length) {
+        throw new HttpsError(
+            'failed-precondition',
+            `Cannot activate store: missing ${missingRequirements.join(', ')}.`
+        );
     }
     await merchantRef.update({
         status: 'active',
         orderingEnabled: true,
-        orderingOpen: false,
+        orderingOpen: true,
         orderingEnabledAt: FieldValue.serverTimestamp(),
         updatedAt: FieldValue.serverTimestamp()
     });
@@ -1986,12 +1994,19 @@ export const setMerchantApprovalStatus = onCall({ region, maxInstances: 5 }, asy
             productsSnapshot.empty ||
             !Number.isSafeInteger(merchantSnapshot.data().deliveryFee) ||
             !Number.isSafeInteger(merchantSnapshot.data().minimumOrder))) {
-        throw new HttpsError('failed-precondition', 'Link a merchant account, add an active menu, and configure valid UGX fees before approval.');
+        const merchant = merchantSnapshot.data();
+        const missing = [];
+        if (merchant.sampleData === true) missing.push('real business record');
+        if (!privateSnapshot.data()?.ownerUid) missing.push('assigned merchant account');
+        if (productsSnapshot.empty) missing.push('active catalogue item');
+        if (!Number.isSafeInteger(merchant.deliveryFee)) missing.push('delivery fee');
+        if (!Number.isSafeInteger(merchant.minimumOrder)) missing.push('minimum order');
+        throw new HttpsError('failed-precondition', `Cannot approve store: missing ${missing.join(', ')}.`);
     }
     await merchantRef.update({
         status: decision === 'approve' ? 'active' : 'suspended',
         orderingEnabled: decision === 'approve',
-        orderingOpen: false,
+        orderingOpen: decision === 'approve',
         ...(decision === 'approve'
             ? { orderingEnabledAt: FieldValue.serverTimestamp() }
             : { suspendedAt: FieldValue.serverTimestamp(), suspendedByUid: request.auth.uid }),

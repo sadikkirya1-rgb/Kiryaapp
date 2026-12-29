@@ -5221,13 +5221,23 @@ function renderAdminVendors() {
     if (navCount) navCount.textContent = String(adminVendors.length);
     tableBody.innerHTML = vendors.length ? vendors.map(vendor => `
         <tr>
-            <td><strong>${escapeHtml(vendor.name)}</strong><small class="admin-table-area">${escapeHtml(vendor.id)}</small></td>
+            <td>
+                <div class="admin-vendor-primary"><strong>${escapeHtml(vendor.name)}</strong><button class="admin-vendor-id" type="button" data-copy-merchant="${escapeHtml(vendor.id)}" title="Copy merchant ID">${escapeHtml(vendor.id)}</button></div>
+            </td>
             <td>${escapeHtml(vendor.category)}</td>
-            <td>${escapeHtml(vendor.address)}<small class="admin-table-area">${escapeHtml(vendor.town)}</small></td>
-            <td>${vendor.activeMenuItems}</td>
+            <td><span class="admin-vendor-address">${escapeHtml(vendor.address)}</span><span class="admin-vendor-town">${escapeHtml(vendor.town)}</span></td>
+            <td><span class="admin-vendor-count">${vendor.activeMenuItems}</span></td>
             <td><span class="status-badge ${vendor.status === 'active' && vendor.orderingEnabled ? 'success' : 'pending'}">${escapeHtml(vendor.status)}</span></td>
-            <td>${vendor.ownerLinked ? 'Merchant linked' : 'Merchant account not linked'}${vendor.orderingOpen ? ' · accepting orders' : ''}
-              ${vendor.ownerLinked ? `<button class="mini-btn ${vendor.status === 'active' ? 'danger' : ''}" type="button" data-merchant-status="${escapeHtml(vendor.id)}" data-merchant-action="${vendor.status === 'active' ? 'suspend' : 'approve'}">${vendor.status === 'active' ? 'Suspend' : 'Approve & Go Live'}</button>` : ''}
+            <td>
+              <div class="admin-vendor-readiness">
+                <span class="readiness-badge ${vendor.ownerLinked ? 'ready' : 'missing'}">${vendor.ownerLinked ? 'Merchant linked' : 'Merchant missing'}</span>
+                <span class="readiness-badge ${vendor.activeMenuItems ? 'ready' : 'missing'}">${vendor.activeMenuItems ? 'Menu ready' : 'Menu missing'}</span>
+                <span class="readiness-badge ${vendor.deliveryFeeConfigured && vendor.minimumOrderConfigured ? 'ready' : 'missing'}">${vendor.deliveryFeeConfigured && vendor.minimumOrderConfigured ? 'Fees ready' : 'Fees missing'}</span>
+              </div>
+              <div class="admin-vendor-row-actions">
+                ${!vendor.ownerLinked ? `<button class="mini-btn" type="button" data-create-merchant="${escapeHtml(vendor.id)}" data-store-name="${escapeHtml(vendor.name)}">Create merchant account</button>` : ''}
+                ${vendor.ownerLinked ? `<button class="mini-btn ${vendor.status === 'active' ? 'danger' : ''}" type="button" data-merchant-status="${escapeHtml(vendor.id)}" data-merchant-action="${vendor.status === 'active' ? 'suspend' : 'approve'}">${vendor.status === 'active' ? 'Suspend' : 'Approve & Go Live'}</button>` : ''}
+              </div>
             </td>
         </tr>
     `).join('') : '<tr><td colspan="6" class="empty-state">No production businesses found. Use the server-backed onboarding form to add one.</td></tr>';
@@ -5251,10 +5261,38 @@ function bindAdminVendorManagement() {
     if (!tableBody || tableBody.dataset.bound === 'true') return;
     tableBody.dataset.bound = 'true';
     tableBody.addEventListener('click', async event => {
+        const copyButton = event.target.closest('[data-copy-merchant]');
+        if (copyButton) {
+            const merchantId = copyButton.dataset.copyMerchant;
+            try {
+                await navigator.clipboard.writeText(merchantId);
+                showToast('Store/merchant ID copied.');
+            } catch (error) {
+                showToast(`Store/merchant ID: ${merchantId}`);
+            }
+            return;
+        }
+        const createMerchantButton = event.target.closest('[data-create-merchant]');
+        if (createMerchantButton) {
+            const merchantId = createMerchantButton.dataset.createMerchant;
+            const storeName = createMerchantButton.dataset.storeName;
+            activateAdminSection('users');
+            const roleField = document.getElementById('adminStaffRole');
+            const merchantField = document.getElementById('adminStaffMerchantId');
+            if (roleField) roleField.value = 'merchant';
+            roleField?.dispatchEvent(new Event('change'));
+            if (merchantField) merchantField.value = merchantId;
+            document.getElementById('adminStaffName')?.focus();
+            showToast(`Complete the merchant account for ${storeName}.`);
+            return;
+        }
         const button = event.target.closest('[data-merchant-status]');
         if (!button) return;
         const merchantId = button.dataset.merchantStatus;
         const decision = button.dataset.merchantAction;
+        if (!window.confirm(decision === 'approve'
+            ? 'Approve this store and make it live for customers?'
+            : 'Suspend this store and stop customer ordering?')) return;
         button.disabled = true;
         try {
             const auth = await import('./modules/customer-auth.js');
@@ -6424,6 +6462,7 @@ function bindAdminStaffAccountProvisioning() {
                 role: String(fields.get('role') || ''),
                 merchantId: String(fields.get('merchantId') || '').trim()
             });
+            if (String(fields.get('role') || '') === 'merchant') await refreshAdminVendors();
             status.textContent = `${account.role} account ${account.email} is ready${account.merchantId ? ` for business ${account.merchantId}` : ''}. The staff member can choose Forgot password on the shared login page to set a password.`;
             form.reset();
             showToast('Staff sign-in account created.');
@@ -12589,7 +12628,10 @@ function getSectionActionForm(action, context = {}) {
             ugxActionField('menuStorePrice', 'Store price (UGX, optional)', false)
         ],
         adminActivateMerchant: [
-            actionField('merchantId', 'Store / merchant ID', { required: true })
+            selectActionField('merchantId', 'Store', adminVendors.map(vendor => ({
+                value: vendor.id,
+                label: `${vendor.name} · ${vendor.status || 'pending'}`
+            })))
         ],
         adminRider: [
             actionField('name', 'Full name', { required: true, autocomplete: 'name' }),
@@ -13054,6 +13096,7 @@ async function saveToolbarAction(action, values, container, recordKey, title, co
         await refreshAdminVendors();
         saveSectionActionRecord(container, recordKey, `Restaurant saved · ${result.merchantId}`, trimmed);
         showToast('Restaurant saved to the pending Firebase catalog.');
+        activateAdminSection('merchants');
         return true;
     }
     if (action === 'adminActivateMerchant') {
@@ -13357,6 +13400,7 @@ async function saveToolbarAction(action, values, container, recordKey, title, co
             role: trimmed.role,
             merchantId: trimmed.merchantId
         });
+        if (trimmed.role === 'merchant') await refreshAdminVendors();
         saveSectionActionRecord(container, recordKey, `${account.role} staff account created`, { email: account.email });
         showToast('Staff sign-in account created.');
         return true;
@@ -13555,7 +13599,7 @@ function openSectionAction(action, title, container, recordKey, description = ''
             showToast(error.message || 'Store locations could not be loaded.');
         });
     }
-    if (['adminProduct', 'adminManualOrder'].includes(action) && !adminVendors.length) {
+    if (['adminProduct', 'adminManualOrder', 'adminActivateMerchant'].includes(action) && !adminVendors.length) {
         void refreshAdminVendors().catch(error => {
             console.warn('Unable to refresh stores while opening the form.', error);
         });
@@ -13650,6 +13694,17 @@ function openSectionAction(action, title, container, recordKey, description = ''
                 }
             }
         }).catch(error => console.warn('Store options could not be refreshed.', error));
+    }
+    if (action === 'adminActivateMerchant') {
+        void refreshAdminVendors().then(() => {
+            const merchantSelect = dialog.querySelector('[name="merchantId"]');
+            if (merchantSelect instanceof HTMLSelectElement) {
+                merchantSelect.replaceChildren(new Option('Choose store', ''));
+                adminVendors.forEach(vendor => merchantSelect.add(
+                    new Option(`${vendor.name} · ${vendor.status || 'pending'} · ${vendor.ownerLinked ? 'merchant linked' : 'merchant missing'} · ${vendor.activeMenuItems ? 'menu ready' : 'menu missing'} · ${vendor.deliveryFeeConfigured && vendor.minimumOrderConfigured ? 'fees ready' : 'fees missing'} · ${vendor.id}`, vendor.id)
+                ));
+            }
+        }).catch(error => console.warn('Activation store options could not be refreshed.', error));
     }
 }
 

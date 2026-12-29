@@ -2145,8 +2145,70 @@ body.merchant-nav-open .merchant-nav-backdrop { opacity: 1; pointer-events: auto
 .admin-vendor-controls input { width: min(320px, 42vw); }
 .admin-vendor-controls select { width: auto; }
 .admin-vendor-table-wrap { width: 100%; }
-.admin-vendor-table { min-width: 850px; }
-.admin-vendor-table td { vertical-align: middle; }
+.admin-vendor-table { min-width: 980px; table-layout: fixed; }
+.admin-vendor-table th { height: 44px; padding: 11px 14px; border-bottom: 1px solid #dfe7e3; background: #f8faf9; white-space: nowrap; }
+.admin-vendor-table td { height: 82px; padding: 12px 14px; border-bottom: 1px solid #edf1ef; vertical-align: middle; }
+.admin-vendor-table tbody tr { transition: background 160ms ease; }
+.admin-vendor-table tbody tr:hover { background: #fbfdfc; }
+.admin-vendor-table th:nth-child(1) { width: 19%; }
+.admin-vendor-table th:nth-child(2) { width: 10%; }
+.admin-vendor-table th:nth-child(3) { width: 20%; }
+.admin-vendor-table th:nth-child(4) { width: 10%; text-align: center; }
+.admin-vendor-table th:nth-child(5) { width: 9%; }
+.admin-vendor-table th:nth-child(6) { width: 32%; }
+.admin-vendor-table td:nth-child(4) { text-align: center; }
+.admin-vendor-primary { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.admin-vendor-primary strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.admin-vendor-id {
+  max-width: 72px;
+  overflow: hidden;
+  border: 0;
+  background: transparent;
+  color: #64748b;
+  font: 600 0.64rem/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.admin-vendor-id:hover { color: #087a67; }
+.admin-vendor-address { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #1e293b; }
+.admin-vendor-town { display: block; margin-top: 3px; color: #64748b; font-size: 0.72rem; }
+.admin-vendor-count {
+  display: inline-grid;
+  min-width: 30px;
+  height: 30px;
+  place-items: center;
+  border-radius: 8px;
+  background: #eef6f3;
+  color: #087a67;
+  font-weight: 800;
+}
+.admin-vendor-readiness { display: flex; flex-wrap: wrap; gap: 5px; }
+.readiness-badge {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 4px 7px;
+  border-radius: 6px;
+  font-size: 0.66rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.readiness-badge.ready { background: #ecfdf5; color: #047857; }
+.readiness-badge.missing { background: #fff7ed; color: #c2410c; }
+.admin-vendor-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 7px;
+}
+.admin-vendor-row-actions .mini-btn {
+  min-height: 30px;
+  padding: 5px 8px;
+  border-radius: 7px;
+  font-size: 0.66rem;
+  cursor: pointer;
+}
 .admin-vendor-actions { display: flex; flex-wrap: wrap; gap: 5px; }
 .admin-vendor-actions .mini-btn { padding: 6px 8px; font-size: 0.68rem; cursor: pointer; }
 .admin-vendor-actions .mini-btn:disabled { cursor: not-allowed; opacity: 0.55; }
