@@ -1435,6 +1435,17 @@ function openContentSearch() {
     screen.classList.add('active');
     setCustomerBottomNavActive('discover');
     rememberLastScreen('contentSearch');
+    currentSearchQuery = '';
+    activeSearchTab = 'all';
+    const searchInput = document.getElementById('contentSearchInput');
+    if (searchInput) searchInput.value = '';
+    const browse = document.getElementById('searchBrowseContent');
+    const results = document.getElementById('searchResultsContainer');
+    if (browse) browse.hidden = false;
+    if (results) {
+        results.hidden = true;
+        results.replaceChildren();
+    }
     
     renderCustomerCategoryGrid(document.getElementById('searchCategoriesGrid'));
     populateSearchPopularShops();
@@ -1446,8 +1457,15 @@ function populateSearchPopularShops() {
     if (!container) return;
     container.replaceChildren();
 
-    const restaurantCategory = customerCategories.find(category => category.vendorTypes.includes('Restaurant'));
-    const vendors = restaurantCategory ? getCustomerVendorListings(restaurantCategory.name) : [];
+    const businessCategories = customerCategories.filter(category => category.kind === 'business');
+    const vendorMap = new Map();
+    businessCategories.forEach(category => {
+        getCustomerVendorListings(category.name).forEach(vendor => {
+            const key = vendor.id || vendor.name;
+            if (!vendorMap.has(key)) vendorMap.set(key, vendor);
+        });
+    });
+    const vendors = [...vendorMap.values()];
     if (!vendors.length) {
         const emptyState = document.createElement('p');
         emptyState.className = 'vendor-location-empty';
@@ -1460,8 +1478,8 @@ function populateSearchPopularShops() {
     const shops = vendors.slice(0, 6).map(vendor => ({
         name: vendor.name,
         subtitle: vendor.orderingOpen
-            ? `Accepting orders · ${vendor.deliveryAreaLabel}`
-            : vendor.orderingEnabled ? 'Closed to new orders' : 'Launch listing · not taking orders',
+            ? `${vendor.category || 'Shop'} · Accepting orders`
+            : vendor.orderingEnabled ? `${vendor.category || 'Shop'} · Closed` : `${vendor.category || 'Shop'} · Coming soon`,
         image: getVendorCardPhoto(vendor),
         open: () => openRestaurant(vendor.name, getCustomerVendorMenu(vendor), vendor)
     }));
@@ -1502,8 +1520,17 @@ function populateSearchAllItems() {
     if (!container) return;
     container.replaceChildren();
     const location = getSavedDeliveryLocation();
-    const vendors = customerCategories.flatMap(category => getCustomerVendorListings(category.name));
-    const products = vendors.flatMap(vendor => vendor.products.map(product => ({ vendor, product })));
+    const businessCategories = customerCategories.filter(category => category.kind === 'business');
+    const vendorMap = new Map();
+    businessCategories.forEach(category => {
+        getCustomerVendorListings(category.name).forEach(vendor => {
+            const key = vendor.id || vendor.name;
+            if (!vendorMap.has(key)) vendorMap.set(key, vendor);
+        });
+    });
+    const products = [...vendorMap.values()].flatMap(vendor =>
+        vendor.products.map(product => ({ vendor, product }))
+    );
     if (!products.length) {
         const emptyState = document.createElement('p');
         emptyState.className = 'vendor-location-empty';
@@ -1514,60 +1541,249 @@ function populateSearchAllItems() {
         return;
     }
 
-    products.forEach(({ vendor, product }, index) => {
+    const productMap = new Map();
+    products.forEach(({ vendor, product }) => {
+        const key = `${vendor.id || vendor.name}:${product.id || product.name}`;
+        if (!productMap.has(key)) productMap.set(key, { vendor, product });
+    });
+    const grouped = new Map();
+    [...productMap.values()].forEach(({ vendor, product }) => {
+        const categoryName = String(product.category || product.categoryId || 'Other').trim() || 'Other';
+        if (!grouped.has(categoryName)) grouped.set(categoryName, []);
+        grouped.get(categoryName).push({ vendor, product });
+    });
+    let itemIndex = 0;
+    grouped.forEach((items, categoryName) => {
         const section = document.createElement('div');
         section.className = 'search-category-section search-card-grid-section';
+        const heading = document.createElement('h4');
+        heading.className = 'search-cat-title';
+        heading.textContent = categoryName;
         const scroll = document.createElement('div');
         scroll.className = 'search-item-scroll';
-        const card = document.createElement('article');
-        card.className = 'search-item-card';
-        card.style.setProperty('--search-card-index', index % 8);
-        const imageWrap = document.createElement('div');
-        imageWrap.className = 'search-item-img';
-        imageWrap.textContent = product.image || '🍽️';
-        const details = document.createElement('div');
-        details.className = 'search-item-details';
-        const name = document.createElement('div');
-        name.className = 'search-item-name';
-        name.textContent = product.name;
-        const restaurant = document.createElement('div');
-        restaurant.className = 'search-item-res';
-        restaurant.textContent = vendor.name;
-        const row = document.createElement('div');
-        row.className = 'search-item-row';
-        const price = document.createElement('div');
-        price.className = 'search-item-price';
-        price.textContent = `USh ${Number(product.price).toLocaleString('en-UG')}`;
-        const addButton = document.createElement('button');
-        addButton.className = 'search-add-btn';
-        addButton.type = 'button';
-        addButton.disabled = !vendor.orderingOpen;
-        addButton.setAttribute('aria-label', addButton.disabled ? `${product.name} is not available to order yet` : `Add ${product.name} to cart`);
-        addButton.textContent = addButton.disabled ? 'Soon' : '+';
-        addButton.addEventListener('click', event => {
-            event.stopPropagation();
-            if (addButton.disabled) return;
-            cart.push({
-                title: product.name,
-                basePrice: product.price,
-                quantity: 1,
-                addons: [],
-                image: product.image || '🍽️',
-                productId: product.id,
-                merchantId: vendor.id
-            });
-            showToast(`${product.name} added!`);
-            updateCartView();
+        items.forEach(({ vendor, product }) => {
+            scroll.appendChild(createSearchProductCard(vendor, product, itemIndex++));
         });
-        row.append(price, addButton);
-        details.append(name, restaurant, row);
-        card.append(imageWrap, details);
-        card.addEventListener('click', () => openRestaurant(vendor.name, getCustomerVendorMenu(vendor), vendor));
-        scroll.appendChild(card);
-        section.appendChild(scroll);
+        section.append(heading, scroll);
         container.appendChild(section);
     });
 }
+
+function createSearchProductCard(vendor, product, index = 0) {
+    const card = document.createElement('article');
+    card.className = 'search-item-card';
+    card.style.setProperty('--search-card-index', index % 8);
+    const imageWrap = document.createElement('div');
+    imageWrap.className = 'search-item-img';
+    const imageSource = getProductPhotoSource(product.image);
+    if (imageSource) {
+        const image = document.createElement('img');
+        image.src = imageSource;
+        image.alt = product.name || '';
+        image.loading = 'lazy';
+        imageWrap.appendChild(image);
+    } else {
+        imageWrap.textContent = product.image || '🍽️';
+    }
+    const details = document.createElement('div');
+    details.className = 'search-item-details';
+    const name = document.createElement('div');
+    name.className = 'search-item-name';
+    name.textContent = product.name;
+    const restaurant = document.createElement('div');
+    restaurant.className = 'search-item-res';
+    restaurant.textContent = vendor.name;
+    const row = document.createElement('div');
+    row.className = 'search-item-row';
+    const price = document.createElement('div');
+    price.className = 'search-item-price';
+    price.textContent = `USh ${Number(product.price).toLocaleString('en-UG')}`;
+    const addButton = document.createElement('button');
+    addButton.className = 'search-add-btn';
+    addButton.type = 'button';
+    addButton.disabled = !vendor.orderingOpen;
+    addButton.setAttribute('aria-label', addButton.disabled ? `${product.name} is not available to order yet` : `Add ${product.name} to cart`);
+    addButton.textContent = addButton.disabled ? 'Soon' : '+';
+    addButton.addEventListener('click', event => {
+        event.stopPropagation();
+        if (addButton.disabled) return;
+        cart.push({
+            title: product.name,
+            basePrice: product.price,
+            quantity: 1,
+            addons: [],
+            image: product.image || '🍽️',
+            productId: product.id,
+            merchantId: vendor.id
+        });
+        showToast(`${product.name} added!`);
+        updateCartView();
+    });
+    row.append(price, addButton);
+    details.append(name, restaurant, row);
+    card.append(imageWrap, details);
+    card.addEventListener('click', () => openRestaurant(vendor.name, getCustomerVendorMenu(vendor), vendor));
+    return card;
+}
+
+let activeSearchTab = 'all';
+let currentSearchQuery = '';
+
+function getSearchVendors() {
+    const vendorMap = new Map();
+    customerCategories.filter(category => category.kind === 'business').forEach(category => {
+        getCustomerVendorListings(category.name).forEach(vendor => {
+            const key = vendor.id || vendor.name;
+            if (!vendorMap.has(key)) vendorMap.set(key, vendor);
+        });
+    });
+    return [...vendorMap.values()];
+}
+
+function normalizeSearchText(value) {
+    return String(value || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase();
+}
+
+function matchesSearch(value, query) {
+    const haystack = normalizeSearchText(value);
+    return normalizeSearchText(query).split(/\s+/).filter(Boolean).every(term => haystack.includes(term));
+}
+
+function renderSearchResults() {
+    const container = document.getElementById('searchResultsContainer');
+    if (!container) return;
+    const query = currentSearchQuery.trim();
+    const vendors = getSearchVendors();
+    const categories = customerCategories.filter(category => matchesSearch(`${category.name} ${category.kind}`, query));
+    const shops = vendors.filter(vendor =>
+        matchesSearch(`${vendor.name} ${vendor.category} ${vendor.town || ''}`, query)
+    );
+    const products = [];
+    const seenProducts = new Set();
+    vendors.forEach(vendor => vendor.products.forEach(product => {
+        const key = `${vendor.id || vendor.name}:${product.id || product.name}`;
+        if (seenProducts.has(key)) return;
+        seenProducts.add(key);
+        if (matchesSearch(`${product.name} ${product.category || ''} ${vendor.name} ${vendor.category || ''}`, query)) {
+            products.push({ vendor, product });
+        }
+    }));
+    container.replaceChildren();
+    const count = categories.length + shops.length + products.length;
+    const summary = document.createElement('div');
+    summary.className = 'search-results-summary';
+    const title = document.createElement('h3');
+    title.textContent = `Results for “${query}”`;
+    const countText = document.createElement('span');
+    countText.textContent = `${count} result${count === 1 ? '' : 's'}`;
+    summary.append(title, countText);
+    container.appendChild(summary);
+    const tabs = document.createElement('div');
+    tabs.className = 'search-result-tabs';
+    [
+        ['all', 'All'],
+        ['categories', 'Categories'],
+        ['shops', 'Shops'],
+        ['products', 'Products']
+    ].forEach(([key, label]) => {
+        const tab = document.createElement('button');
+        tab.type = 'button';
+        tab.className = `search-result-tab${activeSearchTab === key ? ' is-active' : ''}`;
+        tab.textContent = label;
+        tab.addEventListener('click', () => {
+            activeSearchTab = key;
+            renderSearchResults();
+        });
+        tabs.appendChild(tab);
+    });
+    container.appendChild(tabs);
+    const showCategories = activeSearchTab === 'all' || activeSearchTab === 'categories';
+    const showShops = activeSearchTab === 'all' || activeSearchTab === 'shops';
+    const showProducts = activeSearchTab === 'all' || activeSearchTab === 'products';
+    if (showCategories && categories.length) {
+        const section = document.createElement('section');
+        section.className = 'search-results-section';
+        const heading = document.createElement('h4');
+        heading.textContent = 'Categories';
+        const grid = document.createElement('div');
+        grid.className = 'search-result-categories';
+        categories.forEach(category => {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'search-result-category';
+            button.textContent = category.name;
+            button.addEventListener('click', () => showDetailScreen(category.name));
+            grid.appendChild(button);
+        });
+        section.append(heading, grid);
+        container.appendChild(section);
+    }
+    if (showShops && shops.length) {
+        const section = document.createElement('section');
+        section.className = 'search-results-section';
+        const heading = document.createElement('h4');
+        heading.textContent = 'Shops';
+        const grid = document.createElement('div');
+        grid.className = 'search-result-shops';
+        shops.forEach(vendor => {
+            const card = document.createElement('button');
+            card.type = 'button';
+            card.className = 'search-result-shop';
+            const image = document.createElement('img');
+            image.src = getVendorCardPhoto(vendor) || '';
+            image.alt = '';
+            const details = document.createElement('span');
+            details.className = 'search-result-shop-details';
+            const name = document.createElement('strong');
+            name.textContent = vendor.name;
+            const meta = document.createElement('span');
+            meta.textContent = `${vendor.category || 'Shop'} · ${vendor.orderingOpen ? 'Open' : 'Closed'}`;
+            details.append(name, meta);
+            card.append(image, details);
+            card.addEventListener('click', () => openRestaurant(vendor.name, getCustomerVendorMenu(vendor), vendor));
+            grid.appendChild(card);
+        });
+        section.append(heading, grid);
+        container.appendChild(section);
+    }
+    if (showProducts && products.length) {
+        const section = document.createElement('section');
+        section.className = 'search-results-section';
+        const heading = document.createElement('h4');
+        heading.textContent = 'Products';
+        const grid = document.createElement('div');
+        grid.className = 'search-result-products';
+        products.forEach(({ vendor, product }, index) => grid.appendChild(createSearchProductCard(vendor, product, index)));
+        section.append(heading, grid);
+        container.appendChild(section);
+    }
+    if (!count || (activeSearchTab === 'categories' && !categories.length) ||
+        (activeSearchTab === 'shops' && !shops.length) ||
+        (activeSearchTab === 'products' && !products.length)) {
+        const empty = document.createElement('p');
+        empty.className = 'search-results-empty';
+        empty.textContent = `No ${activeSearchTab === 'all' ? '' : activeSearchTab + ' '}results found. Try another name or category.`;
+        container.appendChild(empty);
+    }
+}
+
+const contentSearchInput = document.getElementById('contentSearchInput');
+contentSearchInput?.addEventListener('input', event => {
+    currentSearchQuery = event.target.value.trim();
+    activeSearchTab = 'all';
+    const browse = document.getElementById('searchBrowseContent');
+    const results = document.getElementById('searchResultsContainer');
+    if (!browse || !results) return;
+    if (!currentSearchQuery) {
+        browse.hidden = false;
+        results.hidden = true;
+        results.replaceChildren();
+        return;
+    }
+    browse.hidden = true;
+    results.hidden = false;
+    renderSearchResults();
+});
 
 // Back button for Content Search Screen
 const csBackBtn = document.getElementById('csBackBtn');
@@ -1611,10 +1827,7 @@ function renderCustomerCategoryGrid(grid) {
         }
         return;
     }
-    const categoriesToRender = grid.id === 'homeCategoriesGrid'
-        ? customerCategories.filter(category => (category.kind || 'cuisine') === 'business')
-        : customerCategories;
-    categoriesToRender.forEach((category, index) => {
+    const addTile = (category, index, targetGrid) => {
         const tile = document.createElement('button');
         tile.className = 'grid-item';
         tile.type = 'button';
@@ -1635,9 +1848,52 @@ function renderCustomerCategoryGrid(grid) {
         label.textContent = category.name;
         tile.append(circle, label);
         tile.addEventListener('click', () => showDetailScreen(category.name));
-        if (grid.id === 'homeCategoriesGrid') bindHomeCategoryTileDrag(tile, index);
-        grid.appendChild(tile);
-    });
+        if (targetGrid.id === 'homeCategoriesGrid') bindHomeCategoryTileDrag(tile, index);
+        targetGrid.appendChild(tile);
+    };
+    if (grid.id === 'searchCategoriesGrid') {
+        const business = customerCategories.filter(category => category.kind === 'business');
+        const cuisine = customerCategories.filter(category => category.kind === 'cuisine');
+        const special = customerCategories.filter(category => category.kind === 'special');
+        const createGroup = (title, categories, initialCount = Infinity) => {
+            const group = document.createElement('section');
+            group.className = 'search-category-group';
+            const heading = document.createElement('h3');
+            heading.textContent = title;
+            const innerGrid = document.createElement('div');
+            innerGrid.className = 'top-grid';
+            categories.forEach((category, index) => {
+                if (index >= initialCount) return;
+                addTile(category, index, innerGrid);
+            });
+            group.append(heading, innerGrid);
+            if (categories.length > initialCount) {
+                const seeAll = document.createElement('button');
+                seeAll.type = 'button';
+                seeAll.className = 'search-see-all';
+                seeAll.textContent = `See all ${categories.length} categories`;
+                seeAll.addEventListener('click', () => {
+                    const expanded = seeAll.classList.toggle('is-expanded');
+                    innerGrid.replaceChildren();
+                    categories.forEach((category, index) => {
+                        if (!expanded && index >= initialCount) return;
+                        addTile(category, index, innerGrid);
+                    });
+                    seeAll.textContent = expanded ? 'Show fewer categories' : `See all ${categories.length} categories`;
+                });
+                group.appendChild(seeAll);
+            }
+            grid.appendChild(group);
+        };
+        createGroup('Shop Types', business);
+        createGroup('Food & Cuisine', cuisine, 10);
+        createGroup('Quick Discovery', special);
+        return;
+    }
+    const categoriesToRender = grid.id === 'homeCategoriesGrid'
+        ? customerCategories.filter(category => (category.kind || 'cuisine') === 'business')
+        : customerCategories;
+    categoriesToRender.forEach((category, index) => addTile(category, index, grid));
 }
 
 function populateUnifiedCategoryDropdowns(currentValue = '') {
