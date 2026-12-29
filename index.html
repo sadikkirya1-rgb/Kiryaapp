@@ -1319,10 +1319,10 @@
           <div class="dashboard-card">
             <div class="section-header">
               <div>
-                <h3>User management</h3>
+                <h3>Staff accounts</h3>
                 <p class="admin-vendor-description">Create staff sign-in accounts here. Customers create their own accounts from the shared login form.</p>
               </div>
-              <span class="tiny-pill" id="adminUserCount">0 users</span>
+              <span class="tiny-pill" id="adminUserCount">Loading staff accounts…</span>
             </div>
             <form class="admin-vendor-form" id="adminBusinessCatalogForm">
               <h4>Onboard a real Ugandan business</h4>
@@ -1356,6 +1356,15 @@
               </div>
               <p id="adminStaffAccountStatus" class="login-status" role="status" aria-live="polite">Staff accounts receive role access from the server. They can set a password using Forgot password on the shared login page.</p>
             </form>
+            <div class="section-header admin-vendor-table-heading">
+              <h3>Cloud staff accounts</h3>
+            </div>
+            <div class="table-wrap admin-vendor-table-wrap">
+              <table class="admin-table admin-vendor-table">
+                <thead><tr><th>Staff member</th><th>Role</th><th>Contact</th><th>Business / area</th><th>Status</th></tr></thead>
+                <tbody id="adminStaffAccountTableBody" aria-live="polite"><tr><td colspan="5" class="empty-state">Loading staff accounts…</td></tr></tbody>
+              </table>
+            </div>
             <form class="admin-vendor-form" id="adminActivateMerchantForm" hidden>
               <h4>Activate verified ordering</h4>
               <div class="admin-vendor-form-grid">
@@ -1367,7 +1376,7 @@
               <p id="adminActivateMerchantStatus" class="login-status" role="status" aria-live="polite">Activation requires a real business, assigned merchant account, active menu, and confirmed UGX fees.</p>
             </form>
             <form class="admin-vendor-form" id="adminUserForm">
-              <h4 id="adminUserFormTitle">Cloud staff directory entry</h4>
+              <h4 id="adminUserFormTitle">Local user directory entry</h4>
               <div class="admin-vendor-form-grid">
                 <label>Full name<input id="adminUserName" name="name" type="text" autocomplete="name" required /></label>
                 <label>Email<input id="adminUserEmail" name="email" type="email" autocomplete="email" /></label>
@@ -1382,7 +1391,7 @@
               </div>
             </form>
             <div class="section-header admin-vendor-table-heading">
-              <h3>User records</h3>
+              <h3>Local user records</h3>
               <div class="admin-vendor-controls">
                 <label class="merchant-visually-hidden" for="adminUserSearch">Search users</label>
                 <input id="adminUserSearch" type="search" placeholder="Search name, email, phone, or location" />

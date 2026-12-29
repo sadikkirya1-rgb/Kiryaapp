@@ -342,6 +342,38 @@ export async function createStaffAccount(account) {
     return result.data;
 }
 
+export async function listStaffAccounts() {
+    return callAppFunction('listStaffAccounts');
+}
+
+export async function registerRider(profile) {
+    return callAppFunction('registerRider', profile);
+}
+
+export async function setRiderPlatformStatus(riderUid, status) {
+    return callAppFunction('setRiderPlatformStatus', { riderUid, status });
+}
+
+export async function listEligibleRiders(address = '') {
+    return callAppFunction('listEligibleRiders', { address });
+}
+
+export async function requestMerchantRiderPartnership(riderUid) {
+    return callAppFunction('requestMerchantRiderPartnership', { riderUid });
+}
+
+export async function acceptMerchantRiderPartnership(merchantId) {
+    return callAppFunction('acceptMerchantRiderPartnership', { merchantId });
+}
+
+export async function approveMerchantRiderPartnership(merchantId, riderUid) {
+    return callAppFunction('approveMerchantRiderPartnership', { merchantId, riderUid });
+}
+
+export async function listMerchantRiderRelationships() {
+    return callAppFunction('listMerchantRiderRelationships');
+}
+
 export async function bootstrapFirstAdmin() {
     const [app, functionsSdk] = await Promise.all([
         getFirebaseApp(),

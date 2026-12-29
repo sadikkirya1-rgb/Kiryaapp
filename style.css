@@ -3366,7 +3366,7 @@ body.merchant-nav-open .merchant-nav-backdrop { opacity: 1; pointer-events: auto
   .admin-shell.admin-sidebar-collapsed .admin-sidebar-brand { justify-content: center; padding-inline: 0; }
   .admin-shell.admin-sidebar-collapsed .admin-sidebar-brand > div:not(.admin-sidebar-logo),
   .admin-shell.admin-sidebar-collapsed .admin-nav-heading,
-  .admin-shell.admin-sidebar-collapsed .admin-nav-label span:last-child,
+  .admin-shell.admin-sidebar-collapsed .admin-nav-text,
   .admin-shell.admin-sidebar-collapsed .admin-nav-badge,
   .admin-shell.admin-sidebar-collapsed .admin-user-card > div:not(.avatar) { display: none; }
   .admin-shell.admin-sidebar-collapsed .admin-sidebar-collapse { position: absolute; right: 8px; top: 64px; width: 30px; height: 30px; transform: rotate(180deg); }
@@ -3471,7 +3471,7 @@ body.merchant-nav-open .merchant-nav-backdrop { opacity: 1; pointer-events: auto
   }
   .admin-shell .admin-sidebar-brand > div:not(.admin-sidebar-logo),
   .admin-shell .admin-nav-heading,
-  .admin-shell .admin-nav-label span:last-child,
+  .admin-shell .admin-nav-text,
   .admin-shell .admin-nav-badge,
   .admin-shell .admin-user-card > div:not(.avatar) {
     display: none;

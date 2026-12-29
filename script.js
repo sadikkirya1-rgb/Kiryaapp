@@ -6656,7 +6656,6 @@ function renderAdminUsers() {
         (statusFilter === 'all' || user.status === statusFilter) &&
         `${user.name} ${user.role} ${user.email} ${user.phone} ${user.area}`.toLocaleLowerCase().includes(search)
     );
-    count.textContent = `${users.length} ${users.length === 1 ? 'user' : 'users'}`;
     const navCount = document.querySelector('.admin-nav-item[data-section="users"] .admin-nav-badge');
     if (navCount) navCount.textContent = String(adminUsers.length);
     tableBody.innerHTML = users.length ? users.map(user => `
@@ -6800,6 +6799,7 @@ function bindAdminStaffAccountProvisioning() {
             if (String(fields.get('role') || '') === 'merchant') await refreshAdminVendors();
             status.textContent = `${account.role} account ${account.email} is ready${account.merchantId ? ` for business ${account.merchantId}` : ''}. The staff member can choose Forgot password on the shared login page to set a password.`;
             form.reset();
+            await loadStaffAccounts();
             showToast('Staff sign-in account created.');
         } catch (error) {
             console.error('Unable to create the staff account.', error);
@@ -6810,6 +6810,34 @@ function bindAdminStaffAccountProvisioning() {
             finishActivity();
         }
     });
+    loadStaffAccounts();
+}
+
+async function loadStaffAccounts() {
+    const count = document.getElementById('adminUserCount');
+    const tableBody = document.getElementById('adminStaffAccountTableBody');
+    if (!count || !tableBody) return;
+    count.textContent = 'Loading staff accounts…';
+    tableBody.innerHTML = '<tr><td colspan="5" class="empty-state">Loading staff accounts…</td></tr>';
+    try {
+        const { listStaffAccounts } = await import('./modules/customer-auth.js');
+        const result = await listStaffAccounts();
+        const accounts = Array.isArray(result?.accounts) ? result.accounts : [];
+        count.textContent = `${accounts.length} ${accounts.length === 1 ? 'staff account' : 'staff accounts'}`;
+        tableBody.innerHTML = accounts.length ? accounts.map(account => `
+            <tr>
+                <td><strong>${escapeHtml(account.displayName || account.email || account.uid)}</strong>${account.email ? `<small class="admin-table-area">${escapeHtml(account.email)}</small>` : ''}</td>
+                <td>${escapeHtml(account.role)}</td>
+                <td>${account.phoneNumber ? `<span>${escapeHtml(account.phoneNumber)}</span>` : '—'}${account.email ? `<small class="admin-table-area">${escapeHtml(account.email)}</small>` : ''}</td>
+                <td>${account.merchantId ? `<span>Business ${escapeHtml(account.merchantId)}</span>` : ''}${account.serviceArea ? `<small class="admin-table-area">${escapeHtml(account.serviceArea)}</small>` : ''}${!account.merchantId && !account.serviceArea ? '—' : ''}</td>
+                <td><span class="status-badge ${account.status === 'active' ? 'success' : 'danger'}">${escapeHtml(account.status || 'unknown')}</span></td>
+            </tr>
+        `).join('') : '<tr><td colspan="5" class="empty-state">No Firebase staff accounts exist yet.</td></tr>';
+    } catch (error) {
+        console.error('Unable to load Firebase staff accounts.', error);
+        count.textContent = 'Staff count unavailable';
+        tableBody.innerHTML = '<tr><td colspan="5" class="empty-state">Staff accounts could not be loaded.</td></tr>';
+    }
 }
 
 function bindAdminBusinessCatalogManagement() {
@@ -7436,7 +7464,7 @@ function renderAdminNav() {
             : '';
         lastGroup = group;
         return `${heading}<button class="admin-nav-item ${section === activeSection ? 'active' : ''}" data-section="${section}" type="button">
-            <span class="admin-nav-label"><span class="admin-nav-icon">${icon}</span>${label}</span>
+            <span class="admin-nav-label"><span class="admin-nav-icon">${icon}</span><span class="admin-nav-text">${escapeHtml(label)}</span></span>
             ${count() === null ? '' : `<span class="admin-nav-badge">${count()}</span>`}
         </button>`;
     }).join('');
@@ -7445,7 +7473,7 @@ function renderAdminNav() {
         const primarySections = new Set(['overview', 'orders', 'merchants', 'riders']);
         moreNav.innerHTML = adminNavConfig.filter(item => !primarySections.has(item.section)).map(({ section, label, icon }) => `
           <button class="admin-nav-item" data-section="${section}" type="button">
-            <span class="admin-nav-label"><span class="admin-nav-icon">${icon}</span>${label}</span>
+            <span class="admin-nav-label"><span class="admin-nav-icon">${icon}</span><span class="admin-nav-text">${escapeHtml(label)}</span></span>
           </button>`).join('');
     }
     nav.querySelectorAll('.admin-nav-item').forEach(button => {

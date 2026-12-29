@@ -1066,6 +1066,270 @@ export const createStaffAccount = onCall({ region, maxInstances: 5 }, async requ
     return { uid: user.uid, email, role: staffRole, created, ...(merchantId ? { merchantId } : {}) };
 });
 
+export const listStaffAccounts = onCall({ region, maxInstances: 5 }, async request => {
+    await requireStaffAccount(request, 'admin');
+    const snapshot = await getFirestore().collection('staffDirectory')
+        .where('role', 'in', ['merchant', 'rider', 'admin'])
+        .limit(500)
+        .get();
+    return {
+        accounts: snapshot.docs.map(document => {
+            const account = document.data();
+            return {
+                uid: document.id,
+                email: String(account.email || ''),
+                displayName: String(account.displayName || ''),
+                phoneNumber: String(account.phoneNumber || ''),
+                role: String(account.role || ''),
+                status: String(account.status || ''),
+                merchantId: String(account.merchantId || ''),
+                vehicle: String(account.vehicle || ''),
+                serviceArea: String(account.serviceArea || ''),
+                createdAt: timestampToIso(account.createdAt),
+                updatedAt: timestampToIso(account.updatedAt)
+            };
+        }).sort((left, right) => left.displayName.localeCompare(right.displayName, 'en'))
+    };
+});
+
+export const registerRider = onCall({ region, maxInstances: 5 }, async request => {
+    if (!isNonAnonymousUser(request)) {
+        throw new HttpsError('unauthenticated', 'A signed-in account is required.');
+    }
+    const currentRole = request.auth.token.role;
+    if (currentRole === 'rider') {
+        await requireStaffAccount(request, 'rider');
+    } else if (currentRole && currentRole !== 'user') {
+        throw new HttpsError('permission-denied', 'Only customer or rider accounts can register a rider profile.');
+    }
+
+    const data = request.data || {};
+    const displayName = typeof data.displayName === 'string' ? data.displayName.trim() : '';
+    const phoneNumber = typeof data.phoneNumber === 'string' ? data.phoneNumber.trim() : '';
+    const vehicle = typeof data.vehicle === 'string' ? data.vehicle.trim() : '';
+    const numberPlate = typeof data.numberPlate === 'string' ? data.numberPlate.trim() : '';
+    const serviceArea = typeof data.serviceArea === 'string' ? data.serviceArea.trim() : '';
+    if (!displayName || displayName.length > 100 ||
+        !/^[+0-9()\s-]{8,24}$/.test(phoneNumber) ||
+        phoneNumber.replace(/\D/g, '').length < 8 ||
+        !['Motorcycle', 'Car', 'Bicycle'].includes(vehicle) ||
+        numberPlate.length > 30 || serviceArea.length > 160 ||
+        !serviceArea) {
+        throw new HttpsError('invalid-argument', 'Enter a valid rider name, phone, vehicle, number plate, and service area.');
+    }
+
+    const auth = getAuth();
+    const user = await auth.getUser(request.auth.uid);
+    const originalClaims = user.customClaims || {};
+    if (currentRole !== 'rider') {
+        await auth.setCustomUserClaims(request.auth.uid, { ...originalClaims, role: 'rider' });
+    }
+    const db = getFirestore();
+    try {
+        await db.runTransaction(async transaction => {
+            const staffRef = db.collection('staffDirectory').doc(request.auth.uid);
+            const profileRef = db.collection('riderProfiles').doc(request.auth.uid);
+            const profileSnapshot = await transaction.get(profileRef);
+            const existing = profileSnapshot.data() || {};
+            transaction.set(staffRef, {
+                uid: request.auth.uid,
+                email: user.email || '',
+                displayName,
+                phoneNumber,
+                role: 'rider',
+                status: 'active',
+                vehicle,
+                serviceArea,
+                updatedAt: FieldValue.serverTimestamp(),
+                ...(!originalClaims.role ? { createdAt: FieldValue.serverTimestamp() } : {})
+            }, { merge: true });
+            transaction.set(profileRef, {
+                uid: request.auth.uid,
+                vehicle,
+                numberPlate,
+                serviceArea,
+                availability: 'offline',
+                verificationStatus: existing.verificationStatus || 'pending',
+                dispatchEligible: existing.dispatchEligible === true,
+                platformStatus: existing.platformStatus || 'pendingVerification',
+                updatedAt: FieldValue.serverTimestamp(),
+                ...(!profileSnapshot.exists ? { createdAt: FieldValue.serverTimestamp() } : {})
+            }, { merge: true });
+        });
+    } catch (error) {
+        if (currentRole !== 'rider') {
+            await auth.setCustomUserClaims(request.auth.uid, originalClaims);
+        }
+        throw error;
+    }
+    return { uid: request.auth.uid, verificationStatus: 'pending', platformStatus: 'pendingVerification' };
+});
+
+export const setRiderPlatformStatus = onCall({ region, maxInstances: 5 }, async request => {
+    await requireStaffAccount(request, 'admin');
+    const riderUid = request.data?.riderUid;
+    const status = request.data?.status;
+    if (typeof riderUid !== 'string' || riderUid.length < 1 || riderUid.length > 128 ||
+        !['active', 'suspended'].includes(status)) {
+        throw new HttpsError('invalid-argument', 'Choose a rider and a valid platform status.');
+    }
+    const db = getFirestore();
+    const staffRef = db.collection('staffDirectory').doc(riderUid);
+    const profileRef = db.collection('riderProfiles').doc(riderUid);
+    await db.runTransaction(async transaction => {
+        const [staffSnapshot, profileSnapshot] = await Promise.all([
+            transaction.get(staffRef),
+            transaction.get(profileRef)
+        ]);
+        if (!staffSnapshot.exists || staffSnapshot.data().role !== 'rider' || !profileSnapshot.exists) {
+            throw new HttpsError('not-found', 'The rider account could not be found.');
+        }
+        const profile = profileSnapshot.data();
+        if (status === 'active' &&
+            (profile.verificationStatus !== 'verified' || profile.dispatchEligible !== true)) {
+            throw new HttpsError('failed-precondition', 'The rider must be verified before activation.');
+        }
+        transaction.update(profileRef, {
+            platformStatus: status,
+            ...(status === 'suspended' ? { availability: 'offline' } : {}),
+            updatedAt: FieldValue.serverTimestamp()
+        });
+    });
+    return { riderUid, status };
+});
+
+export const listEligibleRiders = onCall({ region, maxInstances: 5 }, async request => {
+    const staff = await requireStaffAccount(request, 'merchant');
+    const address = typeof request.data?.address === 'string' ? request.data.address.trim().toLocaleLowerCase() : '';
+    const db = getFirestore();
+    const profileSnapshot = await db.collection('riderProfiles').limit(500).get();
+    const riders = await Promise.all(profileSnapshot.docs.map(async document => {
+        const profile = document.data();
+        if (profile.verificationStatus !== 'verified' || profile.dispatchEligible !== true ||
+            profile.availability !== 'online' ||
+            (profile.platformStatus && profile.platformStatus !== 'active')) return null;
+        const staffSnapshot = await db.collection('staffDirectory').doc(document.id).get();
+        const riderStaff = staffSnapshot.data();
+        if (!staffSnapshot.exists || riderStaff.role !== 'rider' || riderStaff.status !== 'active') return null;
+        const serviceArea = String(profile.serviceArea || riderStaff.serviceArea || '').trim();
+        if (address && serviceArea && !address.includes(serviceArea.toLocaleLowerCase()) &&
+            !serviceArea.toLocaleLowerCase().includes(address)) return null;
+        return {
+            uid: document.id,
+            name: riderStaff.displayName || '',
+            phoneNumber: riderStaff.phoneNumber || '',
+            email: riderStaff.email || '',
+            vehicle: profile.vehicle || riderStaff.vehicle || '',
+            numberPlate: profile.numberPlate || '',
+            serviceArea,
+            availability: profile.availability,
+            verificationStatus: profile.verificationStatus,
+            dispatchEligible: profile.dispatchEligible
+        };
+    }));
+    return { merchantId: staff.merchantId, riders: riders.filter(Boolean) };
+});
+
+export const requestMerchantRiderPartnership = onCall({ region, maxInstances: 5 }, async request => {
+    const staff = await requireStaffAccount(request, 'merchant');
+    const riderUid = request.data?.riderUid;
+    if (typeof riderUid !== 'string' || riderUid.length < 1 || riderUid.length > 128) {
+        throw new HttpsError('invalid-argument', 'Choose a valid rider.');
+    }
+    const db = getFirestore();
+    const [staffSnapshot, profileSnapshot] = await Promise.all([
+        db.collection('staffDirectory').doc(riderUid).get(),
+        db.collection('riderProfiles').doc(riderUid).get()
+    ]);
+    const riderStaff = staffSnapshot.data();
+    const profile = profileSnapshot.data();
+    if (!staffSnapshot.exists || riderStaff.role !== 'rider' || riderStaff.status !== 'active' ||
+        !profileSnapshot.exists || profile.verificationStatus !== 'verified' ||
+        profile.dispatchEligible !== true ||
+        (profile.platformStatus && profile.platformStatus !== 'active')) {
+        throw new HttpsError('failed-precondition', 'This rider is not approved for partnerships.');
+    }
+    const relationshipRef = db.collection('merchantRiderRelationships')
+        .doc(`${staff.merchantId}_${riderUid}`);
+    await db.runTransaction(async transaction => {
+        const snapshot = await transaction.get(relationshipRef);
+        const existing = snapshot.data();
+        if (existing?.status === 'approved') return;
+        transaction.set(relationshipRef, {
+            merchantId: staff.merchantId,
+            riderUid,
+            status: 'requested',
+            requestedAt: FieldValue.serverTimestamp(),
+            updatedAt: FieldValue.serverTimestamp()
+        }, { merge: true });
+    });
+    return { merchantId: staff.merchantId, riderUid, status: 'requested' };
+});
+
+export const acceptMerchantRiderPartnership = onCall({ region, maxInstances: 5 }, async request => {
+    await requireStaffAccount(request, 'rider');
+    const merchantId = request.data?.merchantId;
+    if (typeof merchantId !== 'string' || !/^[A-Za-z0-9_-]{1,120}$/.test(merchantId)) {
+        throw new HttpsError('invalid-argument', 'Choose a valid merchant.');
+    }
+    const relationshipRef = getFirestore().collection('merchantRiderRelationships')
+        .doc(`${merchantId}_${request.auth.uid}`);
+    await getFirestore().runTransaction(async transaction => {
+        const snapshot = await transaction.get(relationshipRef);
+        if (!snapshot.exists || snapshot.data().status !== 'requested') {
+            throw new HttpsError('failed-precondition', 'This partnership request is no longer pending.');
+        }
+        transaction.update(relationshipRef, {
+            status: 'riderAccepted',
+            riderAcceptedAt: FieldValue.serverTimestamp(),
+            updatedAt: FieldValue.serverTimestamp()
+        });
+    });
+    return { merchantId, riderUid: request.auth.uid, status: 'riderAccepted' };
+});
+
+export const approveMerchantRiderPartnership = onCall({ region, maxInstances: 5 }, async request => {
+    await requireStaffAccount(request, 'admin');
+    const merchantId = request.data?.merchantId;
+    const riderUid = request.data?.riderUid;
+    if (typeof merchantId !== 'string' || !/^[A-Za-z0-9_-]{1,120}$/.test(merchantId) ||
+        typeof riderUid !== 'string' || riderUid.length < 1 || riderUid.length > 128) {
+        throw new HttpsError('invalid-argument', 'Choose a valid merchant and rider.');
+    }
+    const relationshipRef = getFirestore().collection('merchantRiderRelationships')
+        .doc(`${merchantId}_${riderUid}`);
+    await getFirestore().runTransaction(async transaction => {
+        const snapshot = await transaction.get(relationshipRef);
+        if (!snapshot.exists || snapshot.data().status !== 'riderAccepted') {
+            throw new HttpsError('failed-precondition', 'The rider must accept before platform approval.');
+        }
+        transaction.update(relationshipRef, {
+            status: 'approved',
+            approvedByUid: request.auth.uid,
+            approvedAt: FieldValue.serverTimestamp(),
+            updatedAt: FieldValue.serverTimestamp()
+        });
+    });
+    return { merchantId, riderUid, status: 'approved' };
+});
+
+export const listMerchantRiderRelationships = onCall({ region, maxInstances: 5 }, async request => {
+    const role = request.auth?.token?.role;
+    if (!['merchant', 'rider', 'admin'].includes(role)) {
+        throw new HttpsError('permission-denied', 'A merchant, rider, or admin account is required.');
+    }
+    const staff = await requireStaffAccount(request, role);
+    const db = getFirestore();
+    let query = db.collection('merchantRiderRelationships');
+    if (role === 'merchant') query = query.where('merchantId', '==', staff.merchantId);
+    if (role === 'rider') query = query.where('riderUid', '==', request.auth.uid);
+    query = query.limit(500);
+    const snapshot = await query.get();
+    return {
+        relationships: snapshot.docs.map(document => ({ id: document.id, ...document.data() }))
+    };
+});
+
 export const bootstrapFirstAdmin = onCall({ region, maxInstances: 2 }, async request => {
     if (!isNonAnonymousUser(request) ||
         String(request.auth.token.email || '').toLowerCase() !== initialAdminEmail ||
@@ -3252,6 +3516,10 @@ export const setRiderAvailability = onCall({ region, maxInstances: 10 }, async r
             throw new HttpsError('failed-precondition', 'This rider profile has not been activated.');
         }
         const profile = profileSnapshot.data();
+        if (profile.verificationStatus !== 'verified' || profile.dispatchEligible !== true ||
+            (profile.platformStatus && profile.platformStatus !== 'active')) {
+            throw new HttpsError('failed-precondition', 'This rider is not approved for delivery availability.');
+        }
         if (!isOnline && profile.activeOrderId) {
             const activeOrderRef = db.collection('orders').doc(profile.activeOrderId);
             const activeOrderSnapshot = await transaction.get(activeOrderRef);
