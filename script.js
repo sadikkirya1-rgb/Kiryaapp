@@ -5221,26 +5221,29 @@ function renderAdminVendors() {
     if (navCount) navCount.textContent = String(adminVendors.length);
     tableBody.innerHTML = vendors.length ? vendors.map(vendor => `
         <tr>
-            <td>
+            <td data-label="Business">
                 <div class="admin-vendor-primary"><strong>${escapeHtml(vendor.name)}</strong><button class="admin-vendor-id" type="button" data-copy-merchant="${escapeHtml(vendor.id)}" title="Copy merchant ID">${escapeHtml(vendor.id)}</button></div>
             </td>
-            <td>${escapeHtml(vendor.category)}</td>
-            <td><span class="admin-vendor-address">${escapeHtml(vendor.address)}</span><span class="admin-vendor-town">${escapeHtml(vendor.town)}</span></td>
-            <td><span class="admin-vendor-count">${vendor.activeMenuItems}</span></td>
-            <td><span class="status-badge ${vendor.status === 'active' && vendor.orderingEnabled ? 'success' : 'pending'}">${escapeHtml(vendor.status)}</span></td>
-            <td>
+            <td data-label="Category">${escapeHtml(vendor.category)}</td>
+            <td data-label="Address"><span class="admin-vendor-address">${escapeHtml(vendor.address)}</span><span class="admin-vendor-town">${escapeHtml(vendor.town)}</span></td>
+            <td data-label="Active menu items"><span class="admin-vendor-count">${vendor.activeMenuItems}</span></td>
+            <td data-label="Status"><span class="status-badge ${vendor.status === 'active' && vendor.orderingEnabled ? 'success' : 'pending'}">${escapeHtml(vendor.status)}</span></td>
+            <td data-label="Production readiness">
               <div class="admin-vendor-readiness">
                 <span class="readiness-badge ${vendor.ownerLinked ? 'ready' : 'missing'}">${vendor.ownerLinked ? 'Merchant linked' : 'Merchant missing'}</span>
                 <span class="readiness-badge ${vendor.activeMenuItems ? 'ready' : 'missing'}">${vendor.activeMenuItems ? 'Menu ready' : 'Menu missing'}</span>
                 <span class="readiness-badge ${vendor.deliveryFeeConfigured && vendor.minimumOrderConfigured ? 'ready' : 'missing'}">${vendor.deliveryFeeConfigured && vendor.minimumOrderConfigured ? 'Fees ready' : 'Fees missing'}</span>
               </div>
+            </td>
+            <td data-label="Actions">
               <div class="admin-vendor-row-actions">
-                ${!vendor.ownerLinked ? `<button class="mini-btn" type="button" data-create-merchant="${escapeHtml(vendor.id)}" data-store-name="${escapeHtml(vendor.name)}">Create merchant account</button>` : ''}
-                ${vendor.ownerLinked ? `<button class="mini-btn ${vendor.status === 'active' ? 'danger' : ''}" type="button" data-merchant-status="${escapeHtml(vendor.id)}" data-merchant-action="${vendor.status === 'active' ? 'suspend' : 'approve'}">${vendor.status === 'active' ? 'Suspend' : 'Approve & Go Live'}</button>` : ''}
+                <button class="mini-btn admin-vendor-action-menu" type="button" data-view-store-menu="${escapeHtml(vendor.name)}" title="View this store's menu items">Menu</button>
+                ${!vendor.ownerLinked ? `<button class="mini-btn admin-vendor-action-account" type="button" data-create-merchant="${escapeHtml(vendor.id)}" data-store-name="${escapeHtml(vendor.name)}" title="Create the merchant account for this store">Account</button>` : ''}
+                ${vendor.ownerLinked ? `<button class="mini-btn admin-vendor-action-status ${vendor.status === 'active' ? 'danger' : 'primary'}" type="button" data-merchant-status="${escapeHtml(vendor.id)}" data-merchant-action="${vendor.status === 'active' ? 'suspend' : 'approve'}" title="${vendor.status === 'active' ? 'Suspend customer ordering for this store' : 'Approve this store and make it live'}">${vendor.status === 'active' ? 'Suspend' : 'Approve'}</button>` : ''}
               </div>
             </td>
         </tr>
-    `).join('') : '<tr><td colspan="6" class="empty-state">No production businesses found. Use the server-backed onboarding form to add one.</td></tr>';
+    `).join('') : '<tr><td colspan="7" class="empty-state">No production businesses found. Use the server-backed onboarding form to add one.</td></tr>';
 }
 
 async function refreshAdminMerchantMenu() {
@@ -5284,6 +5287,21 @@ function bindAdminVendorManagement() {
             if (merchantField) merchantField.value = merchantId;
             document.getElementById('adminStaffName')?.focus();
             showToast(`Complete the merchant account for ${storeName}.`);
+            return;
+        }
+        const viewMenuButton = event.target.closest('[data-view-store-menu]');
+        if (viewMenuButton) {
+            const storeName = viewMenuButton.dataset.viewStoreMenu;
+            activateAdminSection('products');
+            const filter = document.getElementById('adminProductFilter');
+            if (filter) {
+                if (![...filter.options].some(option => option.value === storeName)) {
+                    filter.add(new Option(storeName, storeName));
+                }
+                filter.value = storeName;
+            }
+            renderAdminProducts();
+            document.getElementById('adminProductSearch')?.focus();
             return;
         }
         const button = event.target.closest('[data-merchant-status]');
