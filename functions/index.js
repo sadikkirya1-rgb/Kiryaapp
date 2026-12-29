@@ -529,6 +529,32 @@ function isNonAnonymousUser(request) {
     return Boolean(request.auth && request.auth.token.firebase?.sign_in_provider !== 'anonymous');
 }
 
+function normalizeLocationText(value) {
+    return String(value || '')
+        .normalize('NFKD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLocaleLowerCase()
+        .replace(/[^a-z0-9]+/g, ' ')
+        .trim();
+}
+
+function riderServiceAreaCoversOrder(serviceArea, order) {
+    const normalizedArea = normalizeLocationText(serviceArea);
+    if (!normalizedArea) return false;
+    const orderAreas = [
+        order.deliveryLocationLandmark,
+        order.deliveryLocationTown,
+        order.deliveryLocationDistrict,
+        order.deliveryLocationRegion,
+        order.deliveryAddress
+    ].map(normalizeLocationText).filter(Boolean);
+    return orderAreas.some(area =>
+        normalizedArea === area ||
+        normalizedArea.includes(area) ||
+        area.includes(normalizedArea)
+    );
+}
+
 async function requireStaffAccount(request, role) {
     if (!isNonAnonymousUser(request)) {
         throw new HttpsError('unauthenticated', 'A staff sign-in is required.');
@@ -2548,6 +2574,13 @@ export const createCashOnDeliveryOrder = onCall({ region, maxInstances: 10 }, as
         deliveryAddress.fullAddress.trim().length > 500) {
         throw new HttpsError('invalid-argument', 'Enter a complete delivery address.');
     }
+    const locationFields = ['region', 'district', 'town', 'landmark'];
+    for (const field of locationFields) {
+        if (deliveryAddress[field] !== undefined &&
+            (typeof deliveryAddress[field] !== 'string' || deliveryAddress[field].length > 100)) {
+            throw new HttpsError('invalid-argument', 'The selected delivery location is invalid.');
+        }
+    }
 
     const contactPhone = typeof data.contactPhone === 'string' ? data.contactPhone.trim() : '';
     if (!/^[+0-9()\s-]{8,24}$/.test(contactPhone) || contactPhone.replace(/\D/g, '').length < 8) {
@@ -2594,6 +2627,10 @@ export const createCashOnDeliveryOrder = onCall({ region, maxInstances: 10 }, as
         merchantId,
         items: normalizedItems,
         deliveryAddress: deliveryAddress.fullAddress.trim(),
+        deliveryLocationRegion: typeof deliveryAddress.region === 'string' ? deliveryAddress.region.trim() : '',
+        deliveryLocationDistrict: typeof deliveryAddress.district === 'string' ? deliveryAddress.district.trim() : '',
+        deliveryLocationTown: typeof deliveryAddress.town === 'string' ? deliveryAddress.town.trim() : '',
+        deliveryLocationLandmark: typeof deliveryAddress.landmark === 'string' ? deliveryAddress.landmark.trim() : '',
         contactPhone,
         contactPhoneE164,
         recipientName,
@@ -2661,6 +2698,10 @@ export const createCashOnDeliveryOrder = onCall({ region, maxInstances: 10 }, as
             merchantAddress: String(merchant.address || ''),
             merchantCoordinates: merchant.coordinates || null,
             deliveryAddress: deliveryAddress.fullAddress.trim(),
+            deliveryLocationRegion: typeof deliveryAddress.region === 'string' ? deliveryAddress.region.trim() : '',
+            deliveryLocationDistrict: typeof deliveryAddress.district === 'string' ? deliveryAddress.district.trim() : '',
+            deliveryLocationTown: typeof deliveryAddress.town === 'string' ? deliveryAddress.town.trim() : '',
+            deliveryLocationLandmark: typeof deliveryAddress.landmark === 'string' ? deliveryAddress.landmark.trim() : '',
             contactPhone,
             contactPhoneE164,
             recipientName,
@@ -2989,6 +3030,10 @@ export const listCustomerOrders = onCall({ region, maxInstances: 10 }, async req
                     })) : []
                 })) : [],
                 deliveryAddress: order.deliveryAddress || '',
+                deliveryLocationRegion: order.deliveryLocationRegion || '',
+                deliveryLocationDistrict: order.deliveryLocationDistrict || '',
+                deliveryLocationTown: order.deliveryLocationTown || '',
+                deliveryLocationLandmark: order.deliveryLocationLandmark || '',
                 total: order.total,
                 currency: order.currency || 'UGX',
                 status: order.status || 'new',
@@ -3032,6 +3077,10 @@ export const listMerchantOrders = onCall({ region, maxInstances: 10 }, async req
                 contactPhone: order.contactPhone || '',
                 items: Array.isArray(order.items) ? order.items : [],
                 deliveryAddress: order.deliveryAddress || '',
+                deliveryLocationRegion: order.deliveryLocationRegion || '',
+                deliveryLocationDistrict: order.deliveryLocationDistrict || '',
+                deliveryLocationTown: order.deliveryLocationTown || '',
+                deliveryLocationLandmark: order.deliveryLocationLandmark || '',
                 merchantAddress: order.merchantAddress || '',
                 notes: order.notes || '',
                 needsCutlery: order.needsCutlery === true,
@@ -3319,10 +3368,13 @@ export const listAdminOperationalRiders = onCall({ region, maxInstances: 5 }, as
         const profileSnapshot = await db.collection('riderProfiles').doc(document.id).get();
         const profile = profileSnapshot.data() || {};
         const lastLocationAt = profile.lastLocationAt?.toDate?.() || null;
+        const locationMode = profile.locationMode || (lastLocationAt ? 'liveGps' : 'savedArea');
+        const liveLocationFresh = lastLocationAt && Date.now() - lastLocationAt.getTime() <= 120000;
         const online = staff.status === 'active' &&
             profile.availability === 'online' &&
-            lastLocationAt &&
-            Date.now() - lastLocationAt.getTime() <= 120000;
+            (locationMode === 'savedArea'
+                ? Boolean(String(profile.serviceArea || staff.serviceArea || '').trim())
+                : liveLocationFresh);
         return {
             uid: document.id,
             name: staff.displayName || '',
@@ -3345,6 +3397,7 @@ export const listAdminOperationalRiders = onCall({ region, maxInstances: 5 }, as
             ])),
             status: staff.status || 'unknown',
             availability: online ? 'online' : 'offline',
+            locationMode: online ? locationMode : 'offline',
             lastLocationAt: timestampToIso(profile.lastLocationAt),
             activeOrderId: profile.activeOrderId || ''
         };
@@ -3494,12 +3547,13 @@ export const reviewOperationalRider = onCall({ region, maxInstances: 10 }, async
 export const setRiderAvailability = onCall({ region, maxInstances: 10 }, async request => {
     await requireStaffAccount(request, 'rider');
     const isOnline = request.data?.isOnline;
+    const useSavedArea = request.data?.useSavedArea === true;
     if (typeof isOnline !== 'boolean') {
         throw new HttpsError('invalid-argument', 'Rider availability must be true or false.');
     }
 
     let location = null;
-    if (isOnline) {
+    if (isOnline && !useSavedArea) {
         const { latitude, longitude } = request.data;
         if (!Number.isFinite(latitude) || latitude < -90 || latitude > 90 ||
             !Number.isFinite(longitude) || longitude < -180 || longitude > 180) {
@@ -3528,15 +3582,46 @@ export const setRiderAvailability = onCall({ region, maxInstances: 10 }, async r
                 throw new HttpsError('failed-precondition', 'Complete or resolve the active delivery before going offline.');
             }
         }
+        const savedServiceArea = String(profile.serviceArea || '').trim();
+        if (isOnline && useSavedArea && !savedServiceArea) {
+            throw new HttpsError('failed-precondition', 'Select a saved service area before going online without GPS.');
+        }
         transaction.set(profileRef, {
             availability: isOnline ? 'online' : 'offline',
+            ...(isOnline ? { locationMode: location ? 'liveGps' : 'savedArea' } : {}),
             ...(location ? { location, lastLocationAt: FieldValue.serverTimestamp() } : {}),
             updatedAt: FieldValue.serverTimestamp(),
             ...(!isOnline ? { activeOrderId: FieldValue.delete() } : {})
         }, { merge: true });
-        return { availability: isOnline ? 'online' : 'offline' };
+        return { availability: isOnline ? 'online' : 'offline', locationMode: isOnline ? (location ? 'liveGps' : 'savedArea') : 'offline' };
     });
 });
+
+export const updateRiderServiceArea = onCall({ region, maxInstances: 5 }, async request => {
+        await requireStaffAccount(request, 'rider');
+        const serviceArea = typeof request.data?.serviceArea === 'string'
+            ? request.data.serviceArea.trim()
+            : '';
+        if (!serviceArea || serviceArea.length > 160) {
+            throw new HttpsError('invalid-argument', 'Choose a valid saved service area.');
+        }
+        const db = getFirestore();
+        await db.runTransaction(async transaction => {
+            const profileRef = db.collection('riderProfiles').doc(request.auth.uid);
+            const staffRef = db.collection('staffDirectory').doc(request.auth.uid);
+            const [profileSnapshot, staffSnapshot] = await Promise.all([
+                transaction.get(profileRef),
+                transaction.get(staffRef)
+            ]);
+            if (!profileSnapshot.exists || !staffSnapshot.exists ||
+                staffSnapshot.data().role !== 'rider' || staffSnapshot.data().status !== 'active') {
+                throw new HttpsError('failed-precondition', 'This rider profile is not active.');
+            }
+            transaction.update(profileRef, { serviceArea, updatedAt: FieldValue.serverTimestamp() });
+            transaction.update(staffRef, { serviceArea, updatedAt: FieldValue.serverTimestamp() });
+        });
+        return { serviceArea };
+    });
 
 export const updateRiderLocation = onCall({ region, maxInstances: 10 }, async request => {
     await requireStaffAccount(request, 'rider');
@@ -3557,6 +3642,7 @@ export const updateRiderLocation = onCall({ region, maxInstances: 10 }, async re
         transaction.update(profileRef, {
             location: { latitude, longitude },
             lastLocationAt: FieldValue.serverTimestamp(),
+            locationMode: 'liveGps',
             updatedAt: FieldValue.serverTimestamp()
         });
         return { updated: true };
@@ -3571,10 +3657,16 @@ export const getRiderOperationalStatus = onCall({ region, maxInstances: 10 }, as
     }
     const profile = snapshot.data();
     const lastLocationAt = profile.lastLocationAt?.toDate?.() || null;
-    const online = profile.availability === 'online' && lastLocationAt &&
-        Date.now() - lastLocationAt.getTime() <= 120000;
+    const locationMode = profile.locationMode || (lastLocationAt ? 'liveGps' : 'savedArea');
+    const liveLocationFresh = lastLocationAt && Date.now() - lastLocationAt.getTime() <= 120000;
+    const online = profile.availability === 'online' &&
+        (locationMode === 'savedArea'
+            ? Boolean(String(profile.serviceArea || '').trim())
+            : liveLocationFresh);
     return {
         availability: online ? 'online' : 'offline',
+        locationMode: online ? locationMode : 'offline',
+        serviceArea: String(profile.serviceArea || ''),
         lastLocationAt: timestampToIso(profile.lastLocationAt),
         activeOrderId: profile.activeOrderId || ''
     };
@@ -3649,9 +3741,18 @@ export const dispatchOrderToRider = onCall({ region, maxInstances: 10 }, async r
             throw new HttpsError('failed-precondition', 'This rider is not approved for dispatch. Complete the required rider verification first.');
         }
         const lastLocationAt = riderProfile.lastLocationAt?.toDate?.().getTime() || 0;
-        const riderIsOnline = riderProfile.availability === 'online' && now - lastLocationAt <= 120000;
+        const locationMode = riderProfile.locationMode || (lastLocationAt ? 'liveGps' : 'savedArea');
+        const liveLocationFresh = now - lastLocationAt <= 120000;
+        const savedServiceArea = String(riderProfile.serviceArea || riderStaffSnapshot.data().serviceArea || '').trim();
+        const savedAreaOnline = locationMode === 'savedArea' && Boolean(savedServiceArea);
+        const riderIsOnline = riderProfile.availability === 'online' &&
+            (locationMode === 'liveGps' ? liveLocationFresh : savedAreaOnline);
         if (!riderIsOnline && !allowOffline) {
-            throw new HttpsError('failed-precondition', 'The selected rider is offline or their location is stale.');
+            throw new HttpsError('failed-precondition', 'The selected rider is offline, their location is stale, or their saved area is missing.');
+        }
+        if (!allowOffline && locationMode === 'savedArea' &&
+            !riderServiceAreaCoversOrder(savedServiceArea, order)) {
+            throw new HttpsError('failed-precondition', 'The selected rider’s saved service area does not cover this delivery location.');
         }
 
         let previousRiderProfileRef = null;
@@ -3864,6 +3965,11 @@ export const updateRiderOrderStatus = onCall({ region, maxInstances: 10 }, async
         const profile = profileSnapshot.data() || {};
         if (order.riderUid !== request.auth.uid || profile.activeOrderId !== orderId) {
             throw new HttpsError('permission-denied', 'This delivery is not assigned to your rider account.');
+        }
+        const lastLocationAt = profile.lastLocationAt?.toDate?.().getTime() || 0;
+        const locationMode = profile.locationMode || (lastLocationAt ? 'liveGps' : 'savedArea');
+        if (locationMode !== 'liveGps' || Date.now() - lastLocationAt > 120000) {
+            throw new HttpsError('failed-precondition', 'Live GPS is required to update an active delivery.');
         }
         const isCashOnDelivery = order.paymentMethod === 'cash_on_delivery';
         if (nextStatus === 'delivered' && isCashOnDelivery &&

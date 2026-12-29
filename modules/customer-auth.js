@@ -629,8 +629,12 @@ export async function listRiderOperationalOrders() {
     return result.orders;
 }
 
-export async function setRiderAvailability(isOnline, location) {
-    return callAppFunction('setRiderAvailability', { isOnline, ...location });
+export async function setRiderAvailability(isOnline, location, useSavedArea = false) {
+    return callAppFunction('setRiderAvailability', { isOnline, ...location, useSavedArea });
+}
+
+export async function updateRiderServiceArea(serviceArea) {
+    return callAppFunction('updateRiderServiceArea', { serviceArea });
 }
 
 export async function getRiderOperationalStatus() {

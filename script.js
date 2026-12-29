@@ -4129,6 +4129,18 @@ function initializeRiderOperationalWorkspace() {
         toggle.addEventListener('click', toggleRiderOperationalAvailability);
         refresh.addEventListener('click', refreshRiderOperationalWorkspace);
         list.addEventListener('click', handleRiderOperationalOrderAction);
+        document.getElementById('riderOperationalServiceArea')?.addEventListener('change', async event => {
+            const serviceArea = event.target.value;
+            if (!serviceArea) return;
+            try {
+                const { updateRiderServiceArea } = await import('./modules/customer-auth.js');
+                await updateRiderServiceArea(serviceArea);
+                showToast(`Saved service area updated to ${serviceArea}.`);
+            } catch (error) {
+                console.error('Unable to save rider service area.', error);
+                showToast(error.message || 'Saved service area could not be changed.');
+            }
+        });
         document.getElementById('riderPortalNavigation')?.addEventListener('click', event => {
             const button = event.target.closest('[data-rider-portal-tab]');
             if (button) setRiderOperationalTab(button.dataset.riderPortalTab);
@@ -4152,6 +4164,16 @@ function initializeRiderOperationalWorkspace() {
         }, 12000);
     }
 
+    void loadCustomerDeliveryLocationDirectory()
+        .then(() => populateRiderOperationalServiceAreas())
+        .catch(error => {
+            console.error('Unable to load rider service areas.', error);
+            const select = document.getElementById('riderOperationalServiceArea');
+            if (select) {
+                select.innerHTML = '<option value="">Service areas unavailable</option>';
+                select.disabled = true;
+            }
+        });
     void refreshRiderOperationalWorkspace();
 }
 
@@ -4182,6 +4204,22 @@ function updateRiderOperationalAvailabilityButton() {
     label.textContent = riderOperationalState.online ? 'Online' : 'Offline';
 }
 
+function populateRiderOperationalServiceAreas(currentArea = '') {
+    const select = document.getElementById('riderOperationalServiceArea');
+    if (!select) return;
+    const areas = getDeliveryLocationHierarchy()
+        .flatMap(region => region.districts.flatMap(district =>
+            district.towns.map(town => town.name)
+        ))
+        .filter((name, index, names) => names.indexOf(name) === index)
+        .sort((left, right) => left.localeCompare(right));
+    if (currentArea && !areas.includes(currentArea)) areas.unshift(currentArea);
+    select.innerHTML = '<option value="">Choose saved service area</option>' +
+        areas.map(area => `<option value="${escapeHtml(area)}">${escapeHtml(area)}</option>`).join('');
+    if (areas.includes(currentArea)) select.value = currentArea;
+    select.disabled = areas.length === 0;
+}
+
 async function toggleRiderOperationalAvailability() {
     const button = document.getElementById('riderOperationalAvailabilityToggle');
     const status = document.getElementById('riderOperationalLocationStatus');
@@ -4198,11 +4236,20 @@ async function toggleRiderOperationalAvailability() {
             stopRiderOperationalLocationTracking();
             status.textContent = 'You are offline. Your device location is no longer being shared.';
         } else {
-            const location = await getRiderDeviceLocation();
-            await setRiderAvailability(true, location);
+            let location = null;
+            let useSavedArea = false;
+            try {
+                location = await getRiderDeviceLocation();
+            } catch (locationError) {
+                useSavedArea = true;
+                status.textContent = 'GPS unavailable. Trying your saved service area…';
+            }
+            await setRiderAvailability(true, location, useSavedArea);
             riderOperationalState.online = true;
-            status.textContent = 'You are online. Keep this app open and location enabled to receive delivery offers.';
-            startRiderOperationalLocationTracking();
+            status.textContent = useSavedArea
+                ? 'Online using your saved service area. Live GPS is unavailable; live map tracking is disabled.'
+                : 'Online with live GPS. Keep this app open and location enabled for nearby dispatch and active tracking.';
+            if (location) startRiderOperationalLocationTracking();
         }
         updateRiderOperationalAvailabilityButton();
         await refreshRiderOperationalWorkspace();
@@ -4273,14 +4320,19 @@ async function refreshRiderOperationalWorkspace() {
         riderOperationalState.orders = orders;
         riderOperationalState.online = riderStatus.availability === 'online';
         updateRiderOperationalAvailabilityButton();
+        populateRiderOperationalServiceAreas(riderStatus.serviceArea);
         if (riderOperationalState.online) {
-            status.textContent = 'Online · device location must remain enabled for new delivery assignments.';
-            startRiderOperationalLocationTracking();
+            if (riderStatus.locationMode === 'savedArea') {
+                status.textContent = `Online using saved service area ${riderStatus.serviceArea || ''}. Live GPS tracking is unavailable.`;
+            } else {
+                status.textContent = 'Online with live GPS · location sharing remains enabled for nearby dispatch and active tracking.';
+                startRiderOperationalLocationTracking();
+            }
         } else {
             stopRiderOperationalLocationTracking();
             status.textContent = riderStatus.activeOrderId
                 ? 'You have an active delivery. Resume location sharing to continue the trip.'
-                : 'Go online to share your device location and receive assigned offers.';
+                : 'Go online with live GPS, or choose a saved service area to go online without GPS.';
         }
         renderRiderOperationalOrders(orders);
         if (!document.getElementById('riderTasksPortalView')?.hidden) {
@@ -4343,6 +4395,9 @@ function renderRiderOperationalOrders(orders) {
           ${pickupLink}
           <p><strong>Items:</strong> ${items}</p>
           <p><strong>Customer:</strong> ${escapeMerchantText(order.customerName || 'Customer')} · ${escapeMerchantText(order.deliveryAddress || 'Address unavailable')}</p>
+          ${order.deliveryLocationTown || order.deliveryLocationLandmark
+            ? `<p><strong>Directory location:</strong> ${escapeMerchantText([order.deliveryLocationLandmark, order.deliveryLocationTown, order.deliveryLocationDistrict, order.deliveryLocationRegion].filter(Boolean).join(', '))}</p>`
+            : ''}
           ${dropoffLink}
           ${contactLink}
           ${order.paymentMethod === 'cash_on_delivery' ? `<p><strong>Cash to collect:</strong> ${formatMerchantCurrency(order.total)}</p>` : ''}

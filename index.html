@@ -940,7 +940,21 @@
     </nav>
     <section id="riderActivePortalView" class="rider-portal-view" aria-labelledby="riderOperationalOrdersHeading">
       <div class="rider-operational-availability">
-        <div><strong id="riderOperationalAvailability">Offline</strong><p id="riderOperationalLocationStatus" role="status" aria-live="polite">Go online to share your device location and receive assigned offers.</p></div>
+        <div><strong id="riderOperationalAvailability">Offline</strong><p id="riderOperationalLocationStatus" role="status" aria-live="polite">Go online to share your device location or use your saved service area.</p></div>
+        <div class="rider-service-area-card">
+          <div class="rider-service-area-card-heading">
+            <span class="rider-service-area-icon" aria-hidden="true">⌖</span>
+            <div>
+              <label for="riderOperationalServiceArea">Saved service area</label>
+              <small>Used when live GPS is unavailable</small>
+            </div>
+            <span class="rider-service-area-badge">AREA</span>
+          </div>
+          <div class="rider-service-area-select-wrap">
+            <select id="riderOperationalServiceArea" aria-describedby="riderServiceAreaHint"><option value="">Loading service areas…</option></select>
+          </div>
+          <p id="riderServiceAreaHint">Choose your normal town or city. This area is used for saved-area online status.</p>
+        </div>
         <button id="riderOperationalAvailabilityToggle" type="button" aria-pressed="false">Go online</button>
       </div>
       <section class="rider-operational-orders" aria-labelledby="riderOperationalOrdersHeading">
@@ -950,7 +964,7 @@
         </div>
         <div id="riderOperationalOrdersList" aria-live="polite">Loading assigned deliveries…</div>
       </section>
-      <p class="rider-operational-note">Keep device location enabled while online; location sharing stops when you go offline.</p>
+      <p class="rider-operational-note">Live GPS is used for nearby dispatch and active delivery tracking. Without GPS, you can go online using your saved service area, but live map tracking will remain unavailable.</p>
     </section>
     <section id="riderTasksPortalView" class="rider-portal-view" aria-labelledby="riderTasksHeading" hidden>
       <div class="rider-operational-orders-heading"><div><span>SERVER-BACKED WORK QUEUE</span><h2 id="riderTasksHeading">Task history</h2></div></div>

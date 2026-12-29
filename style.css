@@ -2667,6 +2667,11 @@ body.merchant-nav-open .merchant-nav-backdrop { opacity: 1; pointer-events: auto
   justify-content:space-between;
   gap:12px;
 }
+.rider-operational-availability {
+  display:grid;
+  grid-template-columns:minmax(180px,.75fr) minmax(280px,1.35fr) auto;
+  align-items:center;
+}
 .rider-operational-header span,
 .rider-operational-orders-heading span {
   color:#52705e;
@@ -2696,6 +2701,104 @@ body.merchant-nav-open .merchant-nav-backdrop { opacity: 1; pointer-events: auto
   color:#68776e;
   font-size:.84rem;
   line-height:1.5;
+}
+.rider-service-area-card {
+  min-width:0;
+  padding:13px;
+  border:1px solid #d9e7df;
+  border-radius:14px;
+  background:linear-gradient(145deg,#f8fcfa,#eef8f3);
+  box-shadow:inset 0 1px 0 #fff;
+}
+.rider-service-area-card-heading {
+  display:flex;
+  align-items:center;
+  gap:9px;
+  margin-bottom:10px;
+}
+.rider-service-area-icon {
+  display:grid;
+  width:34px;
+  height:34px;
+  flex:0 0 34px;
+  place-items:center;
+  border-radius:10px;
+  background:linear-gradient(145deg,#15966f,#087a67);
+  box-shadow:0 5px 12px rgba(8,122,103,.2);
+  color:#fff;
+  font-size:1.05rem;
+  font-weight:900;
+}
+.rider-service-area-card-heading > div {
+  min-width:0;
+  flex:1;
+}
+.rider-service-area-card-heading label {
+  display:block;
+  color:#203b2d;
+  font-size:.82rem;
+  font-weight:850;
+  line-height:1.2;
+}
+.rider-service-area-card-heading small {
+  display:block;
+  margin-top:2px;
+  color:#6b7d73;
+  font-size:.68rem;
+  line-height:1.25;
+}
+.rider-service-area-badge {
+  padding:4px 7px;
+  border:1px solid #bfdfd2;
+  border-radius:999px;
+  background:#fff;
+  color:#087a67;
+  font-size:.58rem;
+  font-weight:900;
+  letter-spacing:.08em;
+}
+.rider-service-area-select-wrap {
+  position:relative;
+}
+.rider-service-area-select-wrap::after {
+  position:absolute;
+  top:50%;
+  right:13px;
+  content:"⌄";
+  transform:translateY(-58%);
+  color:#087a67;
+  font-size:1.05rem;
+  font-weight:900;
+  pointer-events:none;
+}
+#riderOperationalServiceArea {
+  width:100%;
+  min-height:44px;
+  padding:9px 38px 9px 12px;
+  border:1px solid #bdd8cc;
+  border-radius:11px;
+  appearance:none;
+  background:#fff;
+  box-shadow:0 3px 10px rgba(31,74,48,.06);
+  color:#203b2d;
+  font:inherit;
+  font-size:.82rem;
+  font-weight:700;
+  cursor:pointer;
+}
+#riderOperationalServiceArea:hover {
+  border-color:#70b99e;
+}
+#riderOperationalServiceArea:focus-visible {
+  border-color:#087a67;
+  outline:3px solid rgba(8,122,103,.15);
+  outline-offset:1px;
+}
+.rider-service-area-card > p {
+  margin:8px 1px 0;
+  color:#728078;
+  font-size:.68rem;
+  line-height:1.35;
 }
 #riderOperationalAvailabilityToggle,
 .rider-operational-action {
@@ -2777,7 +2880,9 @@ body.merchant-nav-open .merchant-nav-backdrop { opacity: 1; pointer-events: auto
   .rider-operational-availability {
     align-items:flex-start;
     flex-direction:column;
+    display:flex;
   }
+  .rider-service-area-card { width:100%; box-sizing:border-box; }
 }
 
 /* Food ordering screens */
