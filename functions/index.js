@@ -235,38 +235,6 @@ async function ensureDeliveryLocationDirectorySeeded(db) {
 
 export const listCustomerDeliveryLocations = onCall({ region, maxInstances: 5 }, async () => {
     const db = getFirestore();
-    const preferenceSnapshot = await db.collection('notificationPreferences').doc(uid).get();
-    const preferences = preferenceSnapshot.data() || {};
-    const categoryMap = {
-        'customer-order-status': 'customerOrders',
-        'customer-delivery-status': 'customerOrders',
-        'merchant-order': 'merchantOrders',
-        'merchant-order-update': 'merchantOrders',
-        'rider-verification': 'riderVerification',
-        'rider-offer': 'riderOffers',
-        'rider-delivery-status': 'riderOffers',
-        'rider-incident': 'adminIncidents',
-        'rider-sos': 'adminIncidents',
-        'admin-payout': 'adminPayouts',
-        'admin-verification': 'adminVerification'
-    };
-    const category = categoryMap[notificationType];
-    if (category && preferences.categories?.[category] === false) return;
-    const quietHours = preferences.quietHours || {};
-    const urgentTypes = new Set(['rider-sos', 'rider-incident', 'admin-sos']);
-    if (quietHours.enabled === true && !urgentTypes.has(notificationType)) {
-        const kampala = getKampalaDateTime();
-        const [hour, minute] = kampala.time.split(':').map(Number);
-        const currentMinutes = hour * 60 + minute;
-        const start = quietHours.start.split(':').map(Number);
-        const end = quietHours.end.split(':').map(Number);
-        const startMinutes = start[0] * 60 + start[1];
-        const endMinutes = end[0] * 60 + end[1];
-        const quiet = startMinutes <= endMinutes
-            ? currentMinutes >= startMinutes && currentMinutes < endMinutes
-            : currentMinutes >= startMinutes || currentMinutes < endMinutes;
-        if (quiet) return;
-    }
     await ensureDeliveryLocationDirectorySeeded(db);
     const snapshot = await db.collection(deliveryLocationCollection).get();
     const nodes = snapshot.docs.map(normalizeDeliveryLocationNodeSnapshot);
@@ -657,6 +625,40 @@ async function sendOperationalNotification(uid, notificationType, title, body, o
     if (typeof uid !== 'string' || !uid) return;
     try {
         const db = getFirestore();
+        const preferenceSnapshot = await db.collection('notificationPreferences').doc(uid).get();
+        const preferences = preferenceSnapshot.data() || {};
+        const categoryMap = {
+            'customer-order-status': 'customerOrders',
+            'customer-delivery-status': 'customerOrders',
+            'merchant-order': 'merchantOrders',
+            'merchant-order-update': 'merchantOrders',
+            'rider-verification': 'riderVerification',
+            'rider-offer': 'riderOffers',
+            'rider-delivery-status': 'riderOffers',
+            'rider-incident': 'adminIncidents',
+            'rider-sos': 'adminIncidents',
+            'admin-payout': 'adminPayouts',
+            'admin-verification': 'adminVerification'
+        };
+        const category = categoryMap[notificationType];
+        if (category && preferences.categories?.[category] === false) return;
+        const quietHours = preferences.quietHours || {};
+        const urgentTypes = new Set(['rider-sos', 'rider-incident', 'admin-sos']);
+        if (quietHours.enabled === true && !urgentTypes.has(notificationType)) {
+            const kampala = getKampalaDateTime();
+            const [hour, minute] = kampala.time.split(':').map(Number);
+            const currentMinutes = hour * 60 + minute;
+            const start = quietHours.start?.split(':').map(Number) || [];
+            const end = quietHours.end?.split(':').map(Number) || [];
+            if (start.length === 2 && end.length === 2) {
+                const startMinutes = start[0] * 60 + start[1];
+                const endMinutes = end[0] * 60 + end[1];
+                const quiet = startMinutes <= endMinutes
+                    ? currentMinutes >= startMinutes && currentMinutes < endMinutes
+                    : currentMinutes >= startMinutes || currentMinutes < endMinutes;
+                if (quiet) return;
+            }
+        }
         const devices = await db.collection('pushSubscriptions')
             .where('uid', '==', uid)
             .limit(50)

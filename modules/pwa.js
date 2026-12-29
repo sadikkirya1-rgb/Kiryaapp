@@ -451,8 +451,52 @@ notificationSettingsLauncher.className = 'pwa-notification-launcher';
 notificationSettingsLauncher.textContent = '🔔';
 notificationSettingsLauncher.setAttribute('aria-label', 'Open notification settings');
 notificationSettingsLauncher.title = 'Notification settings';
+function syncNotificationLauncherRole() {
+    const hash = (window.location.hash || '').replace('#', '').split('?')[0].trim().toLowerCase();
+    notificationSettingsLauncher.dataset.appRole = ['user', 'merchant', 'rider', 'admin'].includes(hash)
+        ? hash
+        : 'user';
+    placeNotificationLauncher(notificationSettingsLauncher.dataset.appRole);
+}
+syncNotificationLauncherRole();
+window.addEventListener('hashchange', syncNotificationLauncherRole);
+window.addEventListener('resize', syncNotificationLauncherRole);
+window.addEventListener('ingofood:auth-state-changed', syncNotificationLauncherRole);
 notificationSettingsLauncher.addEventListener('click', openNotificationSettings);
-document.body.appendChild(notificationSettingsLauncher);
+
+function ensureCustomerDesktopRail() {
+    let rail = document.getElementById('pwaCustomerDesktopNav');
+    if (rail) return rail;
+    rail = document.createElement('aside');
+    rail.id = 'pwaCustomerDesktopNav';
+    rail.className = 'pwa-desktop-left-nav';
+    rail.setAttribute('aria-label', 'Customer desktop navigation');
+    rail.innerHTML = '<span class="pwa-desktop-left-nav-label">INGOFOOD</span>';
+    document.body.appendChild(rail);
+    return rail;
+}
+
+function placeNotificationLauncher(role) {
+    const mobile = window.matchMedia('(max-width:1023px)').matches;
+    let target;
+    if (mobile) {
+        target = role === 'user' ? document.getElementById('customerBottomNav')
+            : role === 'merchant' ? document.getElementById('merchantMobileBottomNav')
+                : role === 'rider' ? document.getElementById('riderPortalNavigation')
+                    : document.getElementById('adminMobileBottomNav');
+    } else {
+        target = role === 'user' ? ensureCustomerDesktopRail()
+            : role === 'merchant' ? document.querySelector('.merchant-side-nav')
+                : role === 'rider' ? document.getElementById('riderPortalNavigation')
+                    : document.getElementById('adminSidebarNav');
+    }
+    if (!target) {
+        window.setTimeout(() => placeNotificationLauncher(role), 250);
+        return;
+    }
+    target.appendChild(notificationSettingsLauncher);
+    notificationSettingsLauncher.classList.toggle('is-nav-placement', target !== document.body);
+}
 
 const updateCard = document.createElement('aside');
 updateCard.className = 'pwa-update-card';

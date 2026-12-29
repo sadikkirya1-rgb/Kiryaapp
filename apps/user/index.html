@@ -3,29 +3,13 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Kirya User App</title>
-  <meta name="theme-color" content="#168457">
-  <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-title" content="Ingofood">
-  <script src="/modules/install-prompt-bootstrap.js"></script>
-  <link rel="apple-touch-icon" href="../../assets/ingofood-pwa-192.png">
-  <link rel="stylesheet" href="../../style.css">
-  <style>
-    html, body, iframe { width: 100%; height: 100%; margin: 0; border: 0; display: block; }
-    body { overflow: hidden; }
-  </style>
+  <meta http-equiv="refresh" content="0;url=/index.html#user">
+  <meta name="robots" content="noindex">
+  <title>Opening Ingofood User</title>
+  <link rel="canonical" href="/index.html#user">
 </head>
 <body>
-  <iframe id="userAppFrame" src="../../index.html#user" title="Kirya User App"></iframe>
-  <script>
-    const userAppFrame = document.getElementById('userAppFrame');
-    userAppFrame.addEventListener('load', () => {
-      const appDocument = userAppFrame.contentDocument;
-      if (!appDocument) return;
-
-      appDocument.body.dataset.appRole = 'user';
-    });
-  </script>
-  <script type="module" src="../../modules/pwa.js"></script>
+  <p>Opening the Ingofood user app… <a href="/index.html#user">Continue</a></p>
+  <script>window.location.replace('/index.html#user');</script>
 </body>
 </html>

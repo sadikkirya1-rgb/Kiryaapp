@@ -3461,6 +3461,154 @@ body.merchant-nav-open .merchant-nav-backdrop { opacity: 1; pointer-events: auto
   font-size:1.2rem;
   cursor:pointer;
 }
+.pwa-notification-launcher.is-nav-placement {
+  position:static;
+  width:44px;
+  height:44px;
+  flex:0 0 44px;
+  margin:0;
+  border:0;
+  border-radius:10px;
+  background:transparent;
+  box-shadow:none;
+  color:#087a67;
+}
+.customer-bottom-nav .pwa-notification-launcher.is-nav-placement,
+.role-mobile-bottom-nav .pwa-notification-launcher.is-nav-placement,
+.rider-portal-navigation .pwa-notification-launcher.is-nav-placement {
+  width:100%;
+  height:44px;
+  border-radius:10px;
+  background:transparent;
+  color:#63736b;
+  font-size:1.12rem;
+}
+.customer-bottom-nav .pwa-notification-launcher.is-nav-placement::after,
+.role-mobile-bottom-nav .pwa-notification-launcher.is-nav-placement::after,
+.rider-portal-navigation .pwa-notification-launcher.is-nav-placement::after {
+  display:block;
+  margin-top:2px;
+  content:"Notifications";
+  font-size:.57rem;
+  font-weight:750;
+  line-height:1;
+}
+.admin-nav .pwa-notification-launcher.is-nav-placement,
+.merchant-side-nav .pwa-notification-launcher.is-nav-placement {
+  width:100%;
+  min-height:44px;
+  justify-content:flex-start;
+  padding:8px 9px;
+  background:transparent;
+  color:rgba(226,232,240,.72);
+  font-size:.82rem;
+}
+.admin-nav .pwa-notification-launcher.is-nav-placement::after,
+.merchant-side-nav .pwa-notification-launcher.is-nav-placement::after {
+  content:"Notifications";
+  margin-left:9px;
+  font-size:.82rem;
+  font-weight:700;
+}
+.merchant-side-nav .pwa-notification-launcher.is-nav-placement {
+  color:#46534f;
+}
+.pwa-desktop-left-nav {
+  position:fixed;
+  z-index:7000;
+  inset:0 auto 0 0;
+  display:none;
+  width:76px;
+  align-items:start;
+  justify-content:center;
+  padding-top:90px;
+  border-right:1px solid #e2ebe6;
+  background:#fff;
+  box-shadow:8px 0 24px rgba(31,74,48,.05);
+}
+.pwa-desktop-left-nav-label {
+  position:absolute;
+  top:24px;
+  left:50%;
+  transform:translateX(-50%) rotate(-90deg);
+  color:#9aaba2;
+  font-size:.58rem;
+  font-weight:900;
+  letter-spacing:.14em;
+}
+@media (min-width:1024px) {
+  body[data-app-role="user"] .pwa-desktop-left-nav { display:flex; }
+  body[data-app-role="user"] #customerBottomNav { left:76px; width:calc(100% - 76px); }
+  body[data-app-role="user"] #newHomeScreen,
+  body[data-app-role="user"] #contentSearchScreen,
+  body[data-app-role="user"] #categoryScreen,
+  body[data-app-role="user"] #restaurantScreen,
+  body[data-app-role="user"] #profileScreen,
+  body[data-app-role="user"] #customerOrdersScreen { left:76px; width:calc(100% - 76px); }
+}
+.pwa-notification-launcher[data-app-role="user"],
+.pwa-notification-launcher[data-app-role="rider"] {
+  top:calc(72px + env(safe-area-inset-top));
+  right:max(58px,calc(env(safe-area-inset-right) + 58px));
+  bottom:auto;
+}
+.pwa-notification-launcher[data-app-role="merchant"],
+.pwa-notification-launcher[data-app-role="admin"] {
+  top:calc(72px + env(safe-area-inset-top));
+  right:max(58px,calc(env(safe-area-inset-right) + 58px));
+  bottom:auto;
+}
+@media (min-width:1024px) {
+  .pwa-notification-launcher[data-app-role="merchant"],
+  .pwa-notification-launcher[data-app-role="admin"] {
+    top:auto;
+    right:auto;
+    bottom:82px;
+    left:18px;
+  }
+  .pwa-notification-launcher[data-app-role="merchant"] { bottom:92px; }
+}
+@media (max-width:1023px) {
+  .pwa-notification-launcher {
+    top:calc(72px + env(safe-area-inset-top));
+    right:max(58px,calc(env(safe-area-inset-right) + 58px));
+    bottom:auto;
+  }
+  body:has(#categoryScreen.active) .pwa-notification-launcher,
+  body:has(#restaurantScreen.active) .pwa-notification-launcher {
+    right:max(58px,calc(env(safe-area-inset-right) + 58px));
+  }
+  body.admin-portal-active .admin-mobile-bottom-nav,
+  body.merchant-portal-active .merchant-mobile-bottom-nav {
+    grid-template-columns:repeat(6,minmax(0,1fr));
+  }
+  #customerBottomNav { display:flex; }
+  #customerBottomNav .pwa-notification-launcher.is-nav-placement { flex:1; }
+  #riderPortalNavigation { grid-template-columns:repeat(5,minmax(0,1fr)); }
+}
+
+@media (max-width:1023px) {
+  body.admin-portal-active .admin-mobile-bottom-nav,
+  body.merchant-portal-active .merchant-mobile-bottom-nav {
+    grid-template-columns:repeat(6,minmax(0,1fr)) !important;
+  }
+  #riderPortalNavigation {
+    grid-template-columns:repeat(5,minmax(0,1fr)) !important;
+  }
+  #customerBottomNav {
+    display:flex !important;
+  }
+  #customerBottomNav .pwa-notification-launcher.is-nav-placement {
+    flex:1 1 0 !important;
+  }
+  .pwa-notification-launcher.is-nav-placement {
+    overflow:visible;
+  }
+}
+#catNotificationsBtn,
+#resNotificationsBtn {
+  display:none !important;
+}
 .notification-order-highlight {
   animation:notificationOrderPulse 1.1s ease-in-out 3;
   box-shadow:0 0 0 3px rgba(8,122,103,.25),0 12px 30px rgba(8,122,103,.18) !important;
