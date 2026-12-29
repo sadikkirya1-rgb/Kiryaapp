@@ -1627,11 +1627,12 @@ export const listMerchantGlobalMenuCatalog = onCall({ region, maxInstances: 10 }
     await ensureDefaultGlobalMenuItemsSeeded(db);
     const snapshot = await db.collection('globalMenuItems')
         .where('active', '==', true)
-        .orderBy('name')
         .limit(500)
         .get();
     return {
-        items: snapshot.docs.map(document => ({ id: document.id, ...document.data() }))
+        items: snapshot.docs
+            .map(document => ({ id: document.id, ...document.data() }))
+            .sort((left, right) => String(left.name || '').localeCompare(String(right.name || ''), 'en'))
     };
 });
 

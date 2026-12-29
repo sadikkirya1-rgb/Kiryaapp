@@ -277,7 +277,7 @@ body[data-app-role="user"] #customerBottomNav {
 #addAddressBtn:hover{ background:#7ec6ff; }
 
 /* Back */
-#newHomeBackBtn, #backBtn {
+#backBtn {
   position:absolute;
   top:8px;
   left:8px;
@@ -295,9 +295,8 @@ body[data-app-role="user"] #customerBottomNav {
   width: 40px;
   height: 40px;
 }
-#newHomeBackBtn:hover, #backBtn:hover { background-color: transparent; }
-#newHomeBackBtn:active, #backBtn:active { background-color: transparent; transform: scale(0.95); }
-#newHomeBackBtn { z-index: 1002; }
+#backBtn:hover { background-color: transparent; }
+#backBtn:active { background-color: transparent; transform: scale(0.95); }
 .leaflet-control-attribution { position: relative; z-index: 1; }
 
 /* Search card */
@@ -363,14 +362,15 @@ body[data-app-role="user"] #customerBottomNav {
   position:relative; z-index:2; display:flex; flex:none; width:100%; min-height:0; height:auto; flex-direction:column; align-items:center; margin:0; padding:16px 0 0; border-radius:0; background:#f5faf6; color:#183d2c; box-shadow:none;
 }
 #newHomeScreen .selected-address-card{
-  position:relative; display:flex; flex:none; align-items:center; gap:12px; width:100%; min-height:calc(72px + env(safe-area-inset-top)); margin:0; padding:calc(12px + env(safe-area-inset-top)) 20px 12px; border:0; border-bottom:1px solid #e8efe9; border-radius:0; background:#fff; color:#223b2d; box-shadow:none; font:inherit; text-align:left; cursor:pointer; transition:background .2s;
+  position:relative; display:flex; box-sizing:border-box; flex:none; align-items:center; gap:10px; width:calc(100% - 32px); max-width:1000px; min-height:54px; margin:calc(env(safe-area-inset-top) + 8px) 16px 8px; padding:8px 12px; border:1px solid #dde8e1; border-radius:16px; background:#fff; color:#223b2d; box-shadow:0 3px 12px rgba(24,83,48,.06); font:inherit; text-align:left; cursor:pointer; transition:background .2s,border-color .2s,box-shadow .2s;
 }
-#newHomeScreen .selected-address-card #selectedAddressText{ display:block; min-width:0; overflow-wrap:anywhere; color:#263c30; font-size:.9rem; font-weight:650; line-height:1.3; }
-#newHomeScreen .selected-address-card:hover{ background:#fbfdfb; box-shadow:none; }
-#newHomeScreen .selected-address-card .home-icon{ width:36px; height:36px; flex:none; padding:7px; border-radius:12px; background:#eaf5ed; object-fit:contain; }
+#newHomeScreen .selected-address-card #homeAddressText{ display:block; min-width:0; overflow:hidden; color:#263c30; font-size:.82rem; font-weight:650; line-height:1.25; text-overflow:ellipsis; white-space:nowrap; }
+#newHomeScreen .selected-address-card:hover{ background:#fbfdfb; border-color:#cbdcd1; box-shadow:0 5px 15px rgba(24,83,48,.09); }
+#newHomeScreen .selected-address-card .home-icon{ width:28px; height:28px; flex:none; padding:5px; border-radius:9px; background:#eaf5ed; object-fit:contain; }
 #newHomeScreen .selected-address-copy{ display:grid; flex:1; min-width:0; gap:3px; }
-#newHomeScreen .selected-address-label{ color:#64806d; font-size:.62rem; font-weight:800; letter-spacing:.1em; }
-#newHomeScreen .selected-address-chevron{ margin-left:auto; color:#718178; font-size:1.25rem; line-height:1; }
+#newHomeScreen .selected-address-label{ color:#64806d; font-size:.56rem; font-weight:800; letter-spacing:.1em; line-height:1; }
+#newHomeScreen .selected-address-chevron{ margin-left:auto; color:#718178; font-size:1rem; line-height:1; }
+#newHomeScreen .selected-address-full{ position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }
 #newHomeScreen.active .selected-address-card{ animation:addressCardEnter .55s cubic-bezier(.16,1,.3,1) both; }
 @keyframes addressCardEnter{ from{ opacity:0; transform:translateY(-18px); } to{ opacity:1; transform:translateY(0); } }
 #newHomeScreen.active .header{ animation:categoryCardEnter .6s .12s cubic-bezier(.16,1,.3,1) both; }
@@ -498,10 +498,10 @@ body[data-app-role="user"] #customerBottomNav {
 #newHomeScreen .home-category-heading{ width:min(100%,1000px); margin:0; padding:10px 20px 0; color:#68796e; font-size:.7rem; font-weight:800; letter-spacing:.1em; text-transform:uppercase; }
 #newHomeScreen .home-restaurant-section{ width:min(100%,1000px); margin:0 auto 26px; padding:0 20px; }
 #newHomeScreen .home-restaurant-section h2{ margin:0 0 12px; color:#253c30; font-size:1rem; font-weight:650; letter-spacing:-.015em; }
-#newHomeScreen .home-restaurant-list{ display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr)); gap:14px; }
+#newHomeScreen .home-restaurant-list{ display:grid; grid-template-columns:repeat(auto-fill,minmax(260px,260px)); gap:14px; }
 #newHomeScreen .home-restaurant-list .res-card{ display:flex; min-width:0; flex-direction:column; gap:6px; padding-bottom:10px; overflow:hidden; border-radius:16px; background:#fff; box-shadow:0 4px 15px rgba(0,0,0,.06); cursor:pointer; }
-#newHomeScreen .home-restaurant-list .res-image{ position:relative; display:flex; width:100%; height:138px; align-items:center; justify-content:center; overflow:hidden; border-radius:16px; background:#f0f5f1; font-size:2.5em; }
-#newHomeScreen .home-restaurant-list .res-image img{ width:100%; height:100%; object-fit:cover; }
+#newHomeScreen .home-restaurant-list .res-image{ position:relative; display:flex; width:100%; min-height:138px; align-items:center; justify-content:center; overflow:hidden; border-radius:16px; background:#f0f5f1; font-size:2.5em; }
+#newHomeScreen .home-restaurant-list .res-image img{ display:block; width:100%; height:auto; object-fit:contain; }
 #newHomeScreen .home-restaurant-list .res-name{ padding:0 12px; color:#243b2e; font-weight:800; }
 #newHomeScreen .home-restaurant-list .pref-info{ display:flex; flex-wrap:wrap; gap:8px; padding:0 12px; color:#68776e; font-size:.76rem; }
 #newHomeScreen .home-restaurant-list .pref-stat{ display:inline-flex; align-items:center; gap:4px; }
@@ -527,10 +527,6 @@ body[data-app-role="user"] #customerBottomNav {
 }
 #contentSearchScreen.active { display: flex; opacity: 1; transform: translateY(0) scale(1); }
 #contentSearchScreen .cs-header { padding: 15px; padding-top: 50px; border-bottom: 1px solid rgba(226,236,229,.8); background: rgba(255,255,255,.92); box-shadow: 0 8px 24px rgba(32,75,49,.05); display: flex; align-items: center; gap: 10px; }
-#contentSearchScreen #csBackBtn { display: grid; width: 44px; height: 44px; flex: none; place-items: center; padding: 0; border: 1px solid #dcebe0; border-radius: 14px; background: linear-gradient(145deg,#fff,#edf7f0); color: #176844; box-shadow: 0 5px 0 #dcebe0,0 8px 15px rgba(27,77,50,.12),inset 0 1px 0 #fff; font: inherit; font-size: 1.45rem; font-weight: 800; line-height: 1; cursor: pointer; transform: perspective(500px) translateY(0) rotateX(0); transform-style: preserve-3d; transition: transform .2s cubic-bezier(.2,.75,.25,1),box-shadow .2s ease,background .2s ease; -webkit-tap-highlight-color: transparent; }
-#contentSearchScreen #csBackBtn:hover { transform: perspective(500px) translateY(-2px) rotateX(7deg); background: linear-gradient(145deg,#fff,#e5f4e9); box-shadow: 0 7px 0 #d4e8d9,0 12px 20px rgba(27,77,50,.16),inset 0 1px 0 #fff; }
-#contentSearchScreen #csBackBtn:active { transform: perspective(500px) translateY(3px) rotateX(-4deg) scale(.97); box-shadow: 0 1px 0 #dcebe0,0 3px 7px rgba(27,77,50,.12),inset 0 2px 4px rgba(27,77,50,.08); }
-#contentSearchScreen #csBackBtn:focus-visible { outline: 3px solid rgba(21,150,111,.35); outline-offset: 3px; }
 #contentSearchScreen .cs-search-bar { background: #f5f8f6; border: 1px solid #e8efea; border-radius: 15px; padding: 12px 15px; display: flex; align-items: center; gap: 10px; flex: 1; box-shadow: inset 0 1px 2px rgba(26,69,44,.035); }
 #contentSearchScreen .cs-search-bar input { border: none; background: transparent; outline: none; width: 100%; font-size: 1.1em; color: #263d31; }
 #contentSearchScreen .cs-search-icon { width: 20px; height: 20px; flex: none; fill: none; stroke: #587264; stroke-width: 2; stroke-linecap: round; }
@@ -2511,7 +2507,6 @@ body.merchant-nav-open .merchant-nav-backdrop { opacity: 1; pointer-events: auto
   .search-add-btn { transition: none; }
   .merchant-sidebar,
   .merchant-nav-backdrop { transition: none; }
-  #contentSearchScreen #csBackBtn { transition: none; }
 }
 
 @media (max-width: 520px) {
@@ -2526,7 +2521,6 @@ body.merchant-nav-open .merchant-nav-backdrop { opacity: 1; pointer-events: auto
 
 @media (max-width: 600px) {
   #contentSearchScreen .cs-header{ gap:9px; padding:calc(10px + env(safe-area-inset-top)) 14px 11px; border-bottom:1px solid #e8efe9; background:linear-gradient(180deg,#f7fbf8,#fff); }
-  #contentSearchScreen #csBackBtn{ width:38px; height:38px; border-radius:12px; font-size:1.2rem; }
   #contentSearchScreen .cs-search-bar{ min-height:42px; gap:8px; padding:0 11px; border:1px solid #e4ece6; border-radius:12px; background:#fff; box-shadow:0 3px 10px rgba(27,77,50,.05); }
   #contentSearchScreen .cs-search-bar .map-pin-badge{ width:17px; height:17px; }
   #contentSearchScreen .cs-search-bar input{ min-width:0; height:40px; font-size:.84rem; }
@@ -2576,8 +2570,8 @@ body.merchant-nav-open .merchant-nav-backdrop { opacity: 1; pointer-events: auto
   #newHomeScreen .shop-info.ad-banner .ad-kicker{ margin-bottom:4px; padding:3px 6px; font-size:.52rem; }
   #newHomeScreen .shop-info.ad-banner .headline{ font-size:clamp(.78rem,3.7vw,.92rem); }
   #newHomeScreen .shop-info.ad-banner .sub{ font-size:clamp(.64rem,2.9vw,.72rem); }
-  #newHomeScreen .selected-address-card{ min-height:calc(68px + env(safe-area-inset-top)); padding:calc(12px + env(safe-area-inset-top)) 16px 12px; }
-  #newHomeScreen .selected-address-card .home-icon{ width:36px; height:36px; }
+  #newHomeScreen .selected-address-card{ width:calc(100% - 32px); min-height:54px; margin:calc(env(safe-area-inset-top) + 8px) 16px 8px; padding:8px 12px; }
+  #newHomeScreen .selected-address-card .home-icon{ width:28px; height:28px; }
   #newHomeScreen .home-discovery-intro{ padding:0 16px; }
   #newHomeScreen .home-discovery-intro h1{ margin-bottom:9px; font-size:1.12rem; font-weight:600; }
   #newHomeScreen .home-search-button{ min-height:40px; font-size:.8rem; }
@@ -2591,8 +2585,8 @@ body.merchant-nav-open .merchant-nav-backdrop { opacity: 1; pointer-events: auto
   #newHomeScreen #ad-container{ width:calc(100% - 32px); margin:0 auto 18px; }
   #newHomeScreen .home-restaurant-section{ padding:0 16px; }
   #newHomeScreen .home-restaurant-section h2{ margin-bottom:9px; font-size:.96rem; font-weight:700; }
-  #newHomeScreen .home-restaurant-list{ gap:10px; }
-  #newHomeScreen .home-restaurant-list .res-image{ height:108px; }
+  #newHomeScreen .home-restaurant-list{ grid-template-columns:1fr; gap:10px; }
+  #newHomeScreen .home-restaurant-list .res-image{ min-height:108px; }
   #newHomeScreen .home-restaurant-list .res-card{ gap:5px; border-radius:13px; }
 }
 

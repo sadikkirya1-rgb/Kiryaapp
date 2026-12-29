@@ -552,7 +552,6 @@ function showDeliveryHome() {
     document.getElementById('home').style.display = 'none';
     document.getElementById('mapScreen').style.display = 'none';
     document.getElementById('newHomeScreen').classList.add('active');
-    document.getElementById('newHomeBackBtn').style.display = 'none';
     setCustomerBottomNavActive('home');
     renderHomeRestaurants();
     hideDeliveryLocationPicker(document.getElementById('selectedAddressCard'));
@@ -1194,11 +1193,62 @@ function reverseGeocode(latlng){
 
 function updateSelectedAddressCard(){
   const addrText = document.getElementById('selectedAddress')?.textContent || '';
-  document.getElementById('selectedAddressText').textContent = addrText && addrText !== 'Select a location on the map'
+  const fullAddress = addrText && addrText !== 'Select a location on the map'
     ? addrText
     : 'Set delivery address';
+  document.getElementById('selectedAddressText').textContent = fullAddress;
+  const savedLocation = getSavedDeliveryLocation();
+  const shortAddress = (savedLocation?.fullAddress === fullAddress ? savedLocation.shortAddress : '') ||
+    (fullAddress !== 'Set delivery address'
+      ? fullAddress.split(',').map(part => part.trim()).filter(part =>
+          part && !/^uganda$/i.test(part)
+        ).slice(0, 2).join(', ')
+      : '');
+  document.getElementById('homeAddressText').textContent = shortAddress || fullAddress;
 
   updateAddressSummary();
+}
+
+let customerNavigationOrigin = 'home';
+
+function returnToDiscover() {
+    const screen = document.getElementById('contentSearchScreen');
+    if (screen) screen.classList.add('active');
+    setCustomerBottomNavActive('discover');
+    rememberLastScreen('contentSearch');
+}
+
+function closeRestaurantAndReturn() {
+    const restaurantScreen = document.getElementById('restaurantScreen');
+    const categoryScreen = document.getElementById('categoryScreen');
+    if (restaurantScreen) restaurantScreen.classList.remove('active');
+    if (customerNavigationOrigin === 'discover') {
+        customerNavigationOrigin = 'home';
+        returnToDiscover();
+        return;
+    }
+    if (customerNavigationOrigin === 'category-discover') {
+        if (!categoryScreen?.classList.contains('active')) {
+            customerNavigationOrigin = 'home';
+            returnToDiscover();
+            return;
+        }
+        customerNavigationOrigin = 'discover-category';
+        rememberLastScreen('category', { title: catTitle.textContent });
+        return;
+    }
+    if (customerNavigationOrigin === 'category-home') {
+        if (!categoryScreen?.classList.contains('active')) {
+            customerNavigationOrigin = 'home';
+            rememberLastScreen('newHome');
+            updateAddAddressBtn();
+            return;
+        }
+        customerNavigationOrigin = 'home';
+        rememberLastScreen('category', { title: catTitle.textContent });
+        return;
+    }
+    rememberLastScreen('category', { title: catTitle.textContent });
 }
 
 // Consolidated back navigation logic
@@ -1211,23 +1261,29 @@ function navigateBack() {
     const contentSearchScreen = document.getElementById('contentSearchScreen');
     const searchCard = document.getElementById('searchCard');
 
-    // From Content Search, go back to New Home Screen
-    if (contentSearchScreen && contentSearchScreen.classList.contains('active')) {
+    // From Content Search, go back to New Home Screen only when no top screen is open
+    if (contentSearchScreen && contentSearchScreen.classList.contains('active') &&
+        !restaurantScreen.classList.contains('active') &&
+        !categoryScreen.classList.contains('active')) {
         contentSearchScreen.classList.remove('active');
         rememberLastScreen('newHome');
         return;
     }
 
-    // From Restaurant screen, go back to Category screen
+    // From Restaurant screen, return to its exact previous context
     if (restaurantScreen.classList.contains('active')) {
-        restaurantScreen.classList.remove('active');
-        rememberLastScreen('category', { title: catTitle.textContent });
+        closeRestaurantAndReturn();
         return;
     }
 
-    // From Category screen, go back to New Home screen
+    // From Category screen, return to Discover or Home
     if (categoryScreen.classList.contains('active')) {
         categoryScreen.classList.remove('active');
+        if (customerNavigationOrigin === 'discover-category') {
+            customerNavigationOrigin = 'home';
+            returnToDiscover();
+            return;
+        }
         rememberLastScreen('newHome');
         updateAddAddressBtn();
         return;
@@ -1362,9 +1418,6 @@ document.getElementById('addAddressBtn').addEventListener('click',()=>{
 /* Click on header to go to map if no address selected */
 /* This is now handled by the click on selectedAddressCard itself. */
 
-/* Back navigation from newHomeScreen */
-document.getElementById('newHomeBackBtn').addEventListener('click', navigateBack);
-
 /* Autocomplete */
 const suggList = document.getElementById('autocompleteSuggestions');
 searchInput.addEventListener('input',()=>{
@@ -1435,6 +1488,7 @@ function openContentSearch() {
     screen.classList.add('active');
     setCustomerBottomNavActive('discover');
     rememberLastScreen('contentSearch');
+    customerNavigationOrigin = 'home';
     currentSearchQuery = '';
     activeSearchTab = 'all';
     const searchInput = document.getElementById('contentSearchInput');
@@ -1481,7 +1535,10 @@ function populateSearchPopularShops() {
             ? `${vendor.category || 'Shop'} · Accepting orders`
             : vendor.orderingEnabled ? `${vendor.category || 'Shop'} · Closed` : `${vendor.category || 'Shop'} · Coming soon`,
         image: getVendorCardPhoto(vendor),
-        open: () => openRestaurant(vendor.name, getCustomerVendorMenu(vendor), vendor)
+        open: () => {
+            customerNavigationOrigin = 'discover';
+            openRestaurant(vendor.name, getCustomerVendorMenu(vendor), vendor);
+        }
     }));
 
     shops.forEach(shop => {
@@ -1622,7 +1679,10 @@ function createSearchProductCard(vendor, product, index = 0) {
     row.append(price, addButton);
     details.append(name, restaurant, row);
     card.append(imageWrap, details);
-    card.addEventListener('click', () => openRestaurant(vendor.name, getCustomerVendorMenu(vendor), vendor));
+    card.addEventListener('click', () => {
+        customerNavigationOrigin = 'discover';
+        openRestaurant(vendor.name, getCustomerVendorMenu(vendor), vendor);
+    });
     return card;
 }
 
@@ -1712,7 +1772,10 @@ function renderSearchResults() {
             button.type = 'button';
             button.className = 'search-result-category';
             button.textContent = category.name;
-            button.addEventListener('click', () => showDetailScreen(category.name));
+            button.addEventListener('click', () => {
+                customerNavigationOrigin = 'discover-category';
+                showDetailScreen(category.name);
+            });
             grid.appendChild(button);
         });
         section.append(heading, grid);
@@ -1740,7 +1803,10 @@ function renderSearchResults() {
             meta.textContent = `${vendor.category || 'Shop'} · ${vendor.orderingOpen ? 'Open' : 'Closed'}`;
             details.append(name, meta);
             card.append(image, details);
-            card.addEventListener('click', () => openRestaurant(vendor.name, getCustomerVendorMenu(vendor), vendor));
+            card.addEventListener('click', () => {
+                customerNavigationOrigin = 'discover';
+                openRestaurant(vendor.name, getCustomerVendorMenu(vendor), vendor);
+            });
             grid.appendChild(card);
         });
         section.append(heading, grid);
@@ -1784,16 +1850,6 @@ contentSearchInput?.addEventListener('input', event => {
     results.hidden = false;
     renderSearchResults();
 });
-
-// Back button for Content Search Screen
-const csBackBtn = document.getElementById('csBackBtn');
-if(csBackBtn) {
-    csBackBtn.addEventListener('click', () => {
-        document.getElementById('contentSearchScreen').classList.remove('active');
-        setCustomerBottomNavActive('home');
-        rememberLastScreen('newHome');
-    });
-}
 
 // --- Catalog and discovery screens ---
 /* Category Screen Logic */
@@ -1847,7 +1903,12 @@ function renderCustomerCategoryGrid(grid) {
         label.className = 'grid-label';
         label.textContent = category.name;
         tile.append(circle, label);
-        tile.addEventListener('click', () => showDetailScreen(category.name));
+        tile.addEventListener('click', () => {
+            customerNavigationOrigin = targetGrid.id === 'searchCategoriesGrid'
+                ? 'discover-category'
+                : 'home';
+            showDetailScreen(category.name);
+        });
         if (targetGrid.id === 'homeCategoriesGrid') bindHomeCategoryTileDrag(tile, index);
         targetGrid.appendChild(tile);
     };
@@ -2292,6 +2353,8 @@ if (resNotificationsBtn) resNotificationsBtn.addEventListener('click', enableCus
 if (catNotificationsBtn) catNotificationsBtn.addEventListener('click', enableCustomerOrderNotifications);
 
 function openRestaurant(name, menuData, vendor = null) {
+  if (customerNavigationOrigin === 'discover-category') customerNavigationOrigin = 'category-discover';
+  else if (customerNavigationOrigin === 'home') customerNavigationOrigin = 'category-home';
   document.getElementById('resScreenName').textContent = name;
     rememberLastScreen('restaurant', { name });
 
@@ -2412,15 +2475,13 @@ if (resBackToTopBtn) { resBackToTopBtn.addEventListener('click', () => restauran
 
 if (resBackBtn) {
   resBackBtn.addEventListener('click', () => {
-    restaurantScreen.classList.remove('active');
-        rememberLastScreen('category', { title: catTitle.textContent });
+    closeRestaurantAndReturn();
   });
 }
 
 if (resCloseBtn) {
   resCloseBtn.addEventListener('click', () => {
-    restaurantScreen.classList.remove('active');
-        rememberLastScreen('category', { title: catTitle.textContent });
+    closeRestaurantAndReturn();
   });
 }
 
