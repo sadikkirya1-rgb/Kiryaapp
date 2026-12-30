@@ -5003,7 +5003,11 @@ function bindAdminLiveOperations() {
                 return;
             }
             const button = event.target.closest('[data-admin-dispatch-order]');
-            if (!button) return;
+            if (!button) {
+                const viewButton = event.target.closest('[data-admin-view-order]');
+                if (viewButton) void openAdminOrderDetail(viewButton.dataset.adminViewOrder);
+                return;
+            }
             const orderId = button.dataset.adminDispatchOrder;
             const riderSelect = list.querySelector(`[data-admin-rider-select="${CSS.escape(orderId)}"]`);
             const riderUid = riderSelect?.value;
@@ -5088,6 +5092,7 @@ function renderAdminLiveOperations(orders, riders) {
         ordersBadge.textContent = String(activeOrderCount);
         ordersBadge.hidden = activeOrderCount === 0;
     }
+    updateAdminOrdersNavLatest(orders);
 
     function getKampalaDateKey(value) {
         const date = value ? new Date(value) : new Date();
@@ -5327,6 +5332,17 @@ function updateAdminOrdersBadge(count) {
     if (sidebarBadge) sidebarBadge.textContent = String(count);
 }
 
+function updateAdminOrdersNavLatest(orders) {
+    const latestOrder = [...orders].sort((a, b) =>
+        new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
+    )[0];
+    const latestNumber = latestOrder?.id ? String(latestOrder.id) : '';
+    const sidebarNumber = document.getElementById('adminSidebarLatestOrder');
+    const mobileNumber = document.getElementById('adminMobileLatestOrder');
+    if (sidebarNumber) sidebarNumber.textContent = latestNumber ? `#${latestNumber}` : '';
+    if (mobileNumber) mobileNumber.textContent = latestNumber ? `#${latestNumber}` : '';
+}
+
 function renderAdminOrderTable() {
     const body = document.getElementById('adminOrderTableBody');
     if (!body) return;
@@ -5545,14 +5561,6 @@ async function handleAdminOrderAction(button) {
 function bindAdminOrderManagement() {
     const table = document.getElementById('adminOrderTableBody');
     const dialog = document.getElementById('adminOrderDetailDialog');
-    const liveList = document.getElementById('adminLiveOperationsList');
-    if (liveList && liveList.dataset.viewOverrideBound !== 'true') {
-        liveList.dataset.viewOverrideBound = 'true';
-        liveList.addEventListener('click', event => {
-            const button = event.target.closest('[data-admin-view-order]');
-            if (button) void openAdminOrderDetail(button.dataset.adminViewOrder);
-        });
-    }
     if (table && table.dataset.bound !== 'true') {
         table.dataset.bound = 'true';
         ['adminOrderSearch', 'adminOrderFilter', 'adminOrderPaymentFilter'].forEach(id => {
@@ -8355,7 +8363,7 @@ function renderAdminNav() {
             : '';
         lastGroup = group;
         return `${heading}<button class="admin-nav-item ${section === activeSection ? 'active' : ''}" data-section="${section}" type="button">
-            <span class="admin-nav-label"><span class="admin-nav-icon">${icon}</span><span class="admin-nav-text">${escapeHtml(label)}</span></span>
+            <span class="admin-nav-label"><span class="admin-nav-icon">${icon}</span><span class="admin-nav-text">${escapeHtml(label)}</span>${section === 'orders' ? '<small class="admin-nav-order-number" id="adminSidebarLatestOrder"></small>' : ''}</span>
             ${count() === null ? '' : `<span class="admin-nav-badge">${count()}</span>`}
         </button>`;
     }).join('');

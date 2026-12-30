@@ -1681,6 +1681,7 @@ body.merchant-nav-open .merchant-nav-backdrop { opacity: 1; pointer-events: auto
 .admin-nav-item:hover { background: rgba(148, 163, 184, 0.09); border-color: rgba(148, 163, 184, 0.08); color: white; transform: translateX(2px); }
 .admin-nav-item.active { background: linear-gradient(90deg, rgba(45, 212, 191, 0.18), rgba(45, 212, 191, 0.06)); border-color: rgba(45, 212, 191, 0.16); color: #ecfdf5; box-shadow: inset 3px 0 0 #2dd4bf; }
 .admin-nav-label { display: inline-flex; min-width: 0; align-items: center; gap: 9px; }
+.admin-nav-order-number { margin-left: 2px; overflow: hidden; color: #93c5fd; font-size: 0.58rem; font-weight: 850; text-overflow: ellipsis; white-space: nowrap; }
 .admin-nav-icon { display: inline-flex; flex: 0 0 28px; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 8px; background: rgba(255,255,255,0.07); font-size: 0.82rem; }
 .admin-nav-item.active .admin-nav-icon { background: rgba(45, 212, 191, 0.16); }
 .admin-nav-badge { min-width: 25px; padding: 3px 6px; border-radius: 999px; text-align: center; background: rgba(96, 165, 250, 0.16); color: #dbeafe; font-size: 0.64rem; font-weight: 850; }
@@ -4439,6 +4440,7 @@ body.merchant-nav-open .merchant-nav-backdrop { opacity: 1; pointer-events: auto
   .admin-shell.admin-sidebar-collapsed .admin-sidebar-brand > div:not(.admin-sidebar-logo),
   .admin-shell.admin-sidebar-collapsed .admin-nav-heading,
   .admin-shell.admin-sidebar-collapsed .admin-nav-text,
+  .admin-shell.admin-sidebar-collapsed .admin-nav-order-number,
   .admin-shell.admin-sidebar-collapsed .admin-nav-badge,
   .admin-shell.admin-sidebar-collapsed .admin-user-card > div:not(.avatar) { display: none; }
   .admin-shell.admin-sidebar-collapsed .admin-sidebar-collapse { position: absolute; right: 8px; top: 64px; width: 30px; height: 30px; transform: rotate(180deg); }
@@ -4620,6 +4622,16 @@ body.merchant-nav-open .merchant-nav-backdrop { opacity: 1; pointer-events: auto
     line-height: 1.1;
   }
   .role-mobile-bottom-nav button > span:first-child { font-size: 1.12rem; line-height: 1; }
+  #adminMobileLatestOrder {
+    max-width: 100%;
+    overflow: hidden;
+    color: #087a67;
+    font-size: .52rem;
+    font-weight: 850;
+    line-height: 1;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
   .role-mobile-bottom-nav button.active,
   .role-mobile-bottom-nav button[aria-current="page"] { background: #eaf6f2; color: #087a67; }
   .role-mobile-bottom-nav button b { position: absolute; top: 0; left: calc(50% + 6px); min-width: 16px; padding: 2px 4px; border-radius: 10px; background: #d63638; color: #fff; font-size: .62rem; }
@@ -5053,7 +5065,15 @@ body.merchant-nav-open .merchant-nav-backdrop { opacity: 1; pointer-events: auto
   .merchant-live-order-actions button { flex: 1 1 auto; }
 }
 
-/* Universal button hover fallback for all customer, merchant, rider, and admin apps. */
+/* Universal button interaction fallback for all customer, merchant, rider, and admin apps. */
+button:not(:disabled),
+[role="button"]:not([aria-disabled="true"]) {
+  cursor: pointer;
+}
+button:disabled,
+[role="button"][aria-disabled="true"] {
+  cursor: not-allowed;
+}
 button:not(:disabled):hover {
   filter: brightness(.96);
 }

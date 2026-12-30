@@ -1599,11 +1599,6 @@
               </table>
             </div>
           </div>
-          <dialog class="admin-order-detail-dialog" id="adminOrderDetailDialog" aria-labelledby="adminOrderDetailTitle">
-            <div class="admin-order-detail-heading"><div><span>ORDER CONTROL</span><h2 id="adminOrderDetailTitle">Order details</h2></div><button type="button" data-admin-order-close aria-label="Close order details">×</button></div>
-            <div id="adminOrderDetailContent"></div>
-            <details class="admin-order-audit-section"><summary><span>Action history</span><small>View audit trail</small></summary><div id="adminOrderActionTimeline" aria-live="polite"></div></details>
-          </dialog>
         </div>
 
         <div class="admin-section" data-section="deliveries">
@@ -1699,9 +1694,14 @@
         </div>
       </div>
     </main>
+    <dialog class="admin-order-detail-dialog" id="adminOrderDetailDialog" aria-labelledby="adminOrderDetailTitle">
+      <div class="admin-order-detail-heading"><div><span>ORDER CONTROL</span><h2 id="adminOrderDetailTitle">Order details</h2></div><button type="button" data-admin-order-close aria-label="Close order details">×</button></div>
+      <div id="adminOrderDetailContent"></div>
+      <details class="admin-order-audit-section"><summary><span>Action history</span><small>View audit trail</small></summary><div id="adminOrderActionTimeline" aria-live="polite"></div></details>
+    </dialog>
     <nav class="role-mobile-bottom-nav admin-mobile-bottom-nav" id="adminMobileBottomNav" aria-label="Admin primary navigation">
       <button type="button" data-admin-mobile-section="overview" aria-current="page"><span aria-hidden="true">◉</span><span>Dashboard</span></button>
-      <button type="button" data-admin-mobile-section="orders"><span aria-hidden="true">▤</span><span>Orders</span><b id="adminMobileOrdersBadge" hidden>0</b></button>
+      <button type="button" data-admin-mobile-section="orders"><span aria-hidden="true">▤</span><span>Orders</span><small id="adminMobileLatestOrder"></small><b id="adminMobileOrdersBadge" hidden>0</b></button>
       <button type="button" data-admin-mobile-section="merchants"><span aria-hidden="true">🏪</span><span>Stores</span></button>
       <button type="button" data-admin-mobile-section="riders"><span aria-hidden="true">🛵</span><span>Riders</span></button>
       <button type="button" id="adminMobileMoreToggle" aria-haspopup="dialog" aria-expanded="false"><span aria-hidden="true">•••</span><span>More</span></button>
