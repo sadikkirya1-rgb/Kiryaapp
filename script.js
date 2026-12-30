@@ -18,36 +18,65 @@ if (appVersion) {
 }
 
 function renderMerchantLiveDashboard(orders) {
-    const today = new Date().toDateString();
-    const todayOrders = orders.filter(order => new Date(order.createdAt || 0).toDateString() === today);
-    const delivered = orders.filter(order => order.status === 'delivered');
+    merchantDashboardOrders = orders;
+    const rangeSelect = document.getElementById('merchantDashboardRange');
+    if (rangeSelect && rangeSelect.dataset.bound !== 'true') {
+        rangeSelect.dataset.bound = 'true';
+        rangeSelect.addEventListener('change', () => renderMerchantLiveDashboard(merchantDashboardOrders));
+    }
+    const range = Number(rangeSelect?.value || 7);
+    const start = Date.now() - range * 24 * 60 * 60 * 1000;
+    const rangeOrders = orders.filter(order => new Date(order.createdAt || 0).getTime() >= start);
+    const delivered = rangeOrders.filter(order => order.status === 'delivered');
     const revenue = delivered.reduce((sum, order) => sum + (Number(order.total) || 0), 0);
-    const needsAction = orders.filter(order => ['new','preparing','ready'].includes(order.status)).length;
-    const assignments = orders.filter(order => ['offered','accepted','picked-up','in-transit'].includes(order.status)).length;
-    const cancelled = orders.filter(order => ['cancelled','incident','failed'].includes(order.status)).length;
+    const needsAction = rangeOrders.filter(order => ['new','preparing','ready'].includes(order.status)).length;
+    const assignments = rangeOrders.filter(order => ['offered','accepted','picked-up','in-transit'].includes(order.status)).length;
+    const cancelled = rangeOrders.filter(order => ['cancelled','incident','failed'].includes(order.status)).length;
     const set = (id,value) => { const element=document.getElementById(id); if(element) element.textContent=value; };
-    set('merchantLiveOrdersToday', String(todayOrders.length));
+    set('merchantLiveOrdersToday', String(rangeOrders.length));
     set('merchantLiveRevenue', formatMerchantCurrency(revenue));
     set('merchantLiveNeedsAction', String(needsAction));
     set('merchantLiveAssignments', String(assignments));
     set('merchantLiveCancelled', String(cancelled));
     set('merchantLiveMenuCount', String(merchantMenuItems.filter(item => item.active).length));
     set('merchantDashboardUpdated', `Cloud refreshed ${new Date().toLocaleTimeString('en-UG')}`);
-    const days = Array.from({length:7},(_,index) => {
-        const date=new Date(); date.setDate(date.getDate()-(6-index)); return date.toDateString();
+    const days = Array.from({length:range},(_,index) => {
+        const date=new Date(); date.setDate(date.getDate()-(range-index-1)); return date.toDateString();
     });
-    const values = days.map(day => orders.filter(order => new Date(order.createdAt || 0).toDateString() === day).length);
+    const values = days.map(day => rangeOrders.filter(order => new Date(order.createdAt || 0).toDateString() === day).length);
     const svg=document.getElementById('merchantOrderTrendSvg');
     if(svg) {
-        const max=Math.max(...values,1), points=values.map((value,index)=>[22+index*99.3,198-(value/max*170)]);
+        const max=Math.max(...values,1), points=values.map((value,index)=>[22+index*(596/Math.max(values.length-1,1)),198-(value/max*170)]);
         const path=points.map((point,index)=>`${index?'L':'M'}${point[0]},${point[1]}`).join(' ');
         svg.innerHTML=`<defs><linearGradient id="merchantTrend" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#2563eb" stop-opacity=".28"/><stop offset="1" stop-color="#2563eb" stop-opacity="0"/></linearGradient></defs><path d="${path} L618,198 L22,198 Z" fill="url(#merchantTrend)"/><path d="${path}" fill="none" stroke="#2563eb" stroke-width="4" stroke-linecap="round"/>${points.map((point,index)=>`<circle cx="${point[0]}" cy="${point[1]}" r="4" fill="#2563eb"><title>${days[index]}: ${values[index]} orders</title></circle>`).join('')}`;
     }
-    const counts={}; orders.forEach(order=>{const status=order.status||'unknown'; counts[status]=(counts[status]||0)+1;});
+    const counts={}; rangeOrders.forEach(order=>{const status=order.status||'unknown'; counts[status]=(counts[status]||0)+1;});
     const colors=['#2563eb','#059669','#f59e0b','#ef4444','#8b5cf6','#64748b'];
-    let cursor=0; const segments=Object.entries(counts).map(([status,count],index)=>{const start=cursor; cursor+=count/Math.max(orders.length,1)*100; return `${colors[index%colors.length]} ${start}% ${cursor}%`;});
-    const chart=document.getElementById('merchantStatusChart'); if(chart) chart.style.background=orders.length?`conic-gradient(${segments.join(',')})`:'#e2e8f0';
+    let cursor=0; const segments=Object.entries(counts).map(([status,count],index)=>{const start=cursor; cursor+=count/Math.max(rangeOrders.length,1)*100; return `${colors[index%colors.length]} ${start}% ${cursor}%`;});
+    const chart=document.getElementById('merchantStatusChart'); if(chart) chart.style.background=rangeOrders.length?`conic-gradient(${segments.join(',')})`:'#e2e8f0';
     const legend=document.getElementById('merchantStatusLegend'); if(legend) legend.innerHTML=Object.entries(counts).map(([status,count],index)=>`<span><i style="background:${colors[index%colors.length]}"></i>${escapeHtml(status)} · ${count}</span>`).join('')||'<span>No orders</span>';
+    const alerts=[];
+    const readyNoRider=rangeOrders.filter(order=>order.status==='ready').length;
+    if(readyNoRider) alerts.push({tone:'warning',icon:'!',title:`${readyNoRider} ready order${readyNoRider===1?'':'s'} need a rider`,detail:'Review the live queue and rider assignment.'});
+    const late=rangeOrders.filter(order=>['new','preparing','ready','offered','accepted','picked-up','in-transit'].includes(order.status)&&Date.now()-new Date(order.updatedAt||order.createdAt||0).getTime()>30*60*1000).length;
+    if(late) alerts.push({tone:'danger',icon:'!',title:`${late} late order${late===1?'':'s'}`,detail:'Orders have exceeded the 30-minute SLA.'});
+    if(cancelled) alerts.push({tone:'danger',icon:'×',title:`${cancelled} cancelled / failed order${cancelled===1?'':'s'}`,detail:'Review exception records and customer impact.'});
+    const alertHost=document.getElementById('merchantLiveAlerts');
+    if(alertHost) alertHost.innerHTML=alerts.length?alerts.map(alert=>`<div class="merchant-live-alert ${alert.tone}"><span class="merchant-live-alert-icon">${alert.icon}</span><div><strong>${escapeHtml(alert.title)}</strong><small>${escapeHtml(alert.detail)}</small></div></div>`).join(''):'<div class="merchant-live-alert info"><span class="merchant-live-alert-icon">✓</span><div><strong>No live alerts</strong><small>Operations are clear.</small></div></div>';
+    const alertCount=document.getElementById('merchantAlertCount');if(alertCount)alertCount.textContent=String(alerts.length);
+    const recent=document.getElementById('merchantRecentOrdersBody');
+    if(recent) recent.innerHTML=[...rangeOrders].sort((a,b)=>new Date(b.createdAt||0)-new Date(a.createdAt||0)).slice(0,8).map(order=>{const ageMs=Date.now()-new Date(order.createdAt||0).getTime();const age=ageMs<3600000?`${Math.max(0,Math.floor(ageMs/60000))}m`:`${Math.floor(ageMs/3600000)}h`;return `<tr><td>${escapeHtml(order.id)}</td><td>${formatMerchantCurrency(order.total)}</td><td>${escapeHtml(order.status||'unknown')}</td><td>${age}</td></tr>`;}).join('')||'<tr><td colspan="4">No orders in range.</td></tr>';
+    const menuItems=merchantMenuItems||[];
+    const active=menuItems.filter(item=>item.active).length;
+    const inStock=menuItems.filter(item=>item.active&&item.inStock!==false).length;
+    const menuHealth=document.getElementById('merchantMenuHealth');
+    if(menuHealth) menuHealth.innerHTML=[['Active items',active,menuItems.length],['In stock',inStock,menuItems.length],['Ready catalogue',inStock,Math.max(menuItems.length,1)]].map(([label,value,total])=>`<div class="merchant-menu-health-row"><span>${label}</span><i style="--health:${Math.round(value/Math.max(total,1)*100)}%"></i><strong>${value}</strong></div>`).join('');
+    const score=document.getElementById('merchantMenuHealthScore');if(score)score.textContent=`${menuItems.length?Math.round(inStock/menuItems.length*100):0}%`;
+    document.getElementById('merchantRecentOrdersViewAll')?.addEventListener('click',()=>navigateMerchantView('orders'),{once:true});
+    document.getElementById('merchantDashboardExport')?.addEventListener('click',()=>{
+        const csv=[['Order','Status','Total','Created','Area'].join(','),...rangeOrders.map(order=>[order.id,order.status||'',order.total||0,order.createdAt||'',order.deliveryLocationTown||order.deliveryLocationDistrict||order.deliveryAddress||''].map(value=>`"${String(value).replace(/"/g,'""')}"`).join(','))].join('\n');
+        const link=document.createElement('a');link.href=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));link.download=`merchant-orders-${new Date().toISOString().slice(0,10)}.csv`;link.click();URL.revokeObjectURL(link.href);
+    },{once:true});
 }
 
 function highlightNotificationOrder(orderId) {
@@ -161,6 +190,7 @@ let adminDeliveryLocationLoadError = false;
 let checkoutOrderQuote = null;
 let checkoutQuoteFingerprint = '';
 let pendingOrderRecoveryPhone = '';
+let merchantDashboardOrders = [];
 
 function trackConversionEvent(event, details = {}) {
     void import('./modules/customer-auth.js')
@@ -811,6 +841,12 @@ const forgotPasswordBtn = document.getElementById('forgotPasswordBtn');
 const loginSubmitLabel = document.getElementById('loginSubmitLabel');
 const loginSignupPrompt = document.getElementById('loginSignupPrompt');
 const toggleSignupMode = document.getElementById('toggleSignupMode');
+
+function setLoginStatus(message, tone = 'info') {
+    if (!loginStatus) return;
+    loginStatus.textContent = message;
+    loginStatus.dataset.tone = tone;
+}
 let isSignupMode = false;
 let checkoutAfterCustomerLogin = false;
 let ordersAfterCustomerLogin = false;
@@ -869,7 +905,7 @@ function setSignupMode(enabled) {
     signupPhone.value = '';
     signupConfirmPassword.value = '';
     signupConfirmPassword.setCustomValidity('');
-    loginStatus.textContent = '';
+    setLoginStatus('');
     loginPassword.type = 'password';
     signupConfirmPassword.type = 'password';
     toggleLoginPassword.setAttribute('aria-label', 'Show password');
@@ -907,7 +943,7 @@ function showLoginForRole(role, message) {
     configureLoginRole(role);
     document.getElementById('splash')?.style.setProperty('display', 'none');
     document.getElementById('loginScreen')?.classList.add('is-visible');
-    loginStatus.textContent = message;
+    setLoginStatus(message, 'warning');
 }
 
 function launchAuthenticatedWorkspace(role) {
@@ -947,12 +983,12 @@ async function finishAuthentication(user) {
     const { bootstrapFirstAdmin, getCurrentAppRole, sendCurrentUserEmailVerification } = await import('./modules/customer-auth.js');
     if (user.email?.toLocaleLowerCase() === 'sadikkirya@gmail.com') {
         if (!user.emailVerified) {
-            loginStatus.textContent = 'Sending administrator email verification…';
+            setLoginStatus('Sending administrator email verification…', 'processing');
             await sendCurrentUserEmailVerification(user);
             showLoginForRole(null, 'Verification email sent. Verify the owner email, then sign in again to open the administrator workspace.');
             return false;
         }
-        loginStatus.textContent = 'Verifying first administrator access…';
+        setLoginStatus('Verifying first administrator access…', 'processing');
         await bootstrapFirstAdmin();
     }
     const role = await getCurrentAppRole(user);
@@ -1015,14 +1051,16 @@ loginForm?.addEventListener('submit', async event => {
             const message = 'Passwords do not match.';
             signupConfirmPassword.setCustomValidity(message);
             signupConfirmPassword.reportValidity();
-            loginStatus.textContent = message;
+            setLoginStatus(message, 'error');
             return;
         }
     }
 
     const submitButton = loginForm.querySelector('.login-submit');
     submitButton.disabled = true;
-    loginStatus.textContent = isSignupMode ? 'Creating your account…' : 'Signing in…';
+    setLoginStatus(isSignupMode ? 'Creating your account…' : 'Signing in…', 'processing');
+    loginSubmitLabel.textContent = isSignupMode ? 'Creating account…' : 'Signing in…';
+    submitButton.classList.add('is-loading');
     const finishActivity = beginAppActivity(isSignupMode ? 'Creating your account…' : 'Signing in…');
     try {
         const {
@@ -1054,7 +1092,7 @@ loginForm?.addEventListener('submit', async event => {
                 document.getElementById('loginRemember').checked
             );
         }
-        loginStatus.textContent = 'Signed in successfully.';
+        setLoginStatus(isSignupMode ? 'Account created successfully.' : 'Signed in successfully.', 'success');
         await finishAuthentication(user);
         if (orderId) {
             sessionStorage.setItem('ingofoodNotificationOrderId', orderId);
@@ -1074,16 +1112,19 @@ loginForm?.addEventListener('submit', async event => {
         }
     } catch (error) {
         console.error('Unable to authenticate the customer.', error);
-        loginStatus.textContent = getAuthenticationErrorMessage(error);
+        setLoginStatus(getAuthenticationErrorMessage(error), 'error');
     } finally {
         submitButton.disabled = false;
+        submitButton.classList.remove('is-loading');
+        loginSubmitLabel.textContent = isSignupMode ? 'Create account' : 'Sign in';
         finishActivity();
     }
 });
 
 loginGoogle?.addEventListener('click', async () => {
     loginGoogle.disabled = true;
-    loginStatus.textContent = 'Connecting to Google…';
+    setLoginStatus('Connecting to Google…', 'processing');
+    loginGoogle.classList.add('is-loading');
     const finishActivity = beginAppActivity('Connecting to Google…');
     try {
         if (['merchant', 'rider'].includes(requestedAppRole)) {
@@ -1091,13 +1132,14 @@ loginGoogle?.addEventListener('click', async () => {
         }
         const { signInCustomerWithGoogle } = await import('./modules/customer-auth.js');
         const user = await signInCustomerWithGoogle(document.getElementById('loginRemember').checked);
-        loginStatus.textContent = 'Signed in successfully.';
+        setLoginStatus('Signed in successfully.', 'success');
         await finishAuthentication(user);
     } catch (error) {
         console.error('Unable to sign in with Google.', error);
-        loginStatus.textContent = getAuthenticationErrorMessage(error);
+        setLoginStatus(getAuthenticationErrorMessage(error), 'error');
     } finally {
         loginGoogle.disabled = false;
+        loginGoogle.classList.remove('is-loading');
         finishActivity();
     }
 });
@@ -1105,22 +1147,25 @@ loginGoogle?.addEventListener('click', async () => {
 forgotPasswordBtn?.addEventListener('click', async () => {
     const email = loginEmail.value.trim();
     if (!email) {
-        loginStatus.textContent = 'Enter your email address first, then choose Forgot password.';
+        setLoginStatus('Enter your email address first, then choose Forgot password.', 'warning');
         loginEmail.focus();
         return;
     }
     forgotPasswordBtn.disabled = true;
-    loginStatus.textContent = 'Sending password reset email…';
+    const forgotOriginalText = forgotPasswordBtn.textContent;
+    forgotPasswordBtn.textContent = 'Sending…';
+    setLoginStatus('Sending password reset email…', 'processing');
     const finishActivity = beginAppActivity('Sending your password reset email…');
     try {
         const { sendCustomerPasswordReset } = await import('./modules/customer-auth.js');
         await sendCustomerPasswordReset(email);
-        loginStatus.textContent = 'If an account exists for that email, a password reset link has been sent.';
+        setLoginStatus('If an account exists for that email, a password reset link has been sent.', 'success');
     } catch (error) {
         console.error('Unable to send a password reset email.', error);
-        loginStatus.textContent = error.message || 'Password reset could not be sent. Please try again.';
+        setLoginStatus(error.message || 'Password reset could not be sent. Please try again.', 'error');
     } finally {
         forgotPasswordBtn.disabled = false;
+        forgotPasswordBtn.textContent = forgotOriginalText;
         finishActivity();
     }
 });
@@ -1484,11 +1529,11 @@ document.getElementById('currentLocationBtn').addEventListener('click',()=>{
       locationBtn.classList.remove('locating');
     },()=>{
       locationBtn.classList.remove('locating');
-      alert("Unable to access your location.");
+      void popupAlert('Location unavailable', 'Unable to access your location.', 'warning');
     });
   } else {
     locationBtn.classList.remove('locating');
-    alert("Geolocation not supported.");
+    void popupAlert('Location unavailable', 'Geolocation is not supported by this browser.', 'warning');
   }
 });
 
@@ -2207,7 +2252,7 @@ function createCustomerVendorCard(vendor, index) {
           ${item.photo
             ? `<img src="${item.photo}" alt="${escapeHtml(item.name)}" loading="lazy">`
             : `<span class="vendor-category-icon" aria-hidden="true">${escapeHtml(item.image)}</span>`}
-          <button class="heart-btn" type="button" aria-label="Add ${escapeHtml(vendor.name)} to favorites">♡</button>
+          <button class="heart-btn${favorites.has(vendor.name) ? ' liked' : ''}" type="button" data-store-name="${escapeHtml(vendor.name)}" aria-label="${favorites.has(vendor.name) ? 'Remove' : 'Add'} ${escapeHtml(vendor.name)} ${favorites.has(vendor.name) ? 'from' : 'to'} favorites" aria-pressed="${favorites.has(vendor.name)}"><svg class="heart-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7.1-4.4-9.4-8.7C.7 8.8 2.2 5 6.1 4.3c2.2-.4 4.1.7 5.9 2.7 1.8-2 3.7-3.1 5.9-2.7 3.9.7 5.4 4.5 3.5 8-2.3 4.3-9.4 8.7-9.4 8.7Z"/></svg><span class="heart-ripple" aria-hidden="true"></span></button>
         </div>
         <div class="res-name">${escapeHtml(item.name)}</div>
         <div class="pref-info">
@@ -2578,7 +2623,7 @@ if (resCloseBtn) {
 
 if (resShareBtn) {
   resShareBtn.addEventListener('click', () => {
-    alert('Share functionality coming soon!');
+    void popupAlert('Share unavailable', 'Share functionality is coming soon.', 'info');
   });
 }
 
@@ -3005,11 +3050,190 @@ if (resMenuContent) {
 }
 
 /* Toast Function */
-function showToast(message) {
+function showToast(message, tone = 'info') {
     const toast = document.getElementById("toast");
-    toast.textContent = message;
-    toast.className = "show";
-    setTimeout(() => { toast.className = toast.className.replace("show", ""); }, 3000);
+    if (!toast) return;
+    const icons = { success:'✓', warning:'!', error:'×', info:'i' };
+    toast.className = "app-toast show";
+    toast.dataset.tone = tone;
+    toast.innerHTML = `<span class="app-toast-icon">${icons[tone] || icons.info}</span><span>${escapeHtml(message)}</span>`;
+    window.clearTimeout(toast.dataset.timeoutId);
+    toast.dataset.timeoutId = String(window.setTimeout(() => {
+        toast.className = "app-toast";
+    }, tone === 'error' ? 5000 : 3200));
+}
+
+const appPopupToastQueue = [];
+let appPopupToastShowing = false;
+function queueToast(message, tone = 'info', action = null) {
+    appPopupToastQueue.push({ message, tone, action });
+    if (appPopupToastShowing) return;
+    appPopupToastShowing = true;
+    const next = appPopupToastQueue.shift();
+    showToast(next.message, next.tone);
+    window.setTimeout(() => {
+        appPopupToastShowing = false;
+        if (appPopupToastQueue.length) queueToast(appPopupToastQueue[0].message, appPopupToastQueue[0].tone, appPopupToastQueue[0].action);
+    }, next.tone === 'error' ? 5000 : 3200);
+}
+
+function showStatusBanner(message, tone = 'info', persistent = true) {
+    const banner = document.getElementById('appStatusBanner');
+    if (!banner) return;
+    banner.hidden = false;
+    banner.dataset.tone = tone;
+    banner.textContent = message;
+    if (!persistent) window.setTimeout(() => { banner.hidden = true; }, 5000);
+}
+
+function hideStatusBanner() {
+    const banner = document.getElementById('appStatusBanner');
+    if (banner) banner.hidden = true;
+}
+
+function showProgress(title, message) {
+    const popup = document.getElementById('appProgressPopup');
+    if (!popup) return;
+    document.getElementById('appProgressTitle').textContent = title;
+    document.getElementById('appProgressMessage').textContent = message;
+    popup.hidden = false;
+}
+
+function hideProgress() {
+    const popup = document.getElementById('appProgressPopup');
+    if (popup) popup.hidden = true;
+}
+
+function showEmergency(title, message, actionLabel = 'Review now', action = null) {
+    const alert = document.getElementById('appEmergencyAlert');
+    if (!alert) return;
+    document.getElementById('appEmergencyTitle').textContent = title;
+    document.getElementById('appEmergencyMessage').textContent = message;
+    document.getElementById('appEmergencyAction').textContent = actionLabel;
+    alert.hidden = false;
+    document.getElementById('appEmergencyAction').onclick = () => {
+        alert.hidden = true;
+        if (typeof action === 'function') action();
+    };
+    document.getElementById('appEmergencyDismiss').onclick = () => { alert.hidden = true; };
+}
+
+function openActionSheet(title, actions) {
+    return new Promise(resolve => {
+        const sheet = document.getElementById('appActionSheet');
+        const backdrop = document.getElementById('appActionSheetBackdrop');
+        const host = document.getElementById('appActionSheetActions');
+        if (!sheet || !backdrop || !host) return resolve(null);
+        document.getElementById('appActionSheetTitle').textContent = title;
+        host.innerHTML = actions.map((action,index)=>`<button type="button" class="app-action-sheet-action ${action.danger?'danger':''}" data-action-index="${index}">${escapeHtml(action.label)}</button>`).join('');
+        sheet.hidden = false;
+        backdrop.hidden = false;
+        const finish = value => {
+            sheet.hidden = true;
+            backdrop.hidden = true;
+            resolve(value);
+        };
+        host.onclick = event => {
+            const button = event.target.closest('[data-action-index]');
+            if (button) finish(actions[Number(button.dataset.actionIndex)].value);
+        };
+        backdrop.onclick = () => finish(null);
+    });
+}
+
+const appNotifications = [];
+function addAppNotification({ title, message, tone = 'info', entity = '', action = null }) {
+    appNotifications.unshift({ id: crypto.randomUUID?.() || String(Date.now()), title, message, tone, entity, action, read:false, at:new Date().toISOString() });
+    renderNotificationCenter();
+}
+
+function renderNotificationCenter(filter = 'all') {
+    const list = document.getElementById('appNotificationCenterList');
+    const unread = document.getElementById('appNotificationUnread');
+    const bell = document.getElementById('appNotificationBell');
+    if (!list || !unread || !bell) return;
+    const unreadCount = appNotifications.filter(item => !item.read).length;
+    unread.textContent = String(unreadCount);
+    unread.hidden = unreadCount === 0;
+    bell.hidden = false;
+    const filtered = appNotifications.filter(item => filter === 'all' || (filter === 'unread' && !item.read) || (filter === 'alert' && ['warning','error','urgent'].includes(item.tone)));
+    list.innerHTML = filtered.length ? filtered.map(item=>`<article class="app-notification-item ${item.read?'':'unread'}" data-notification-id="${item.id}"><span class="app-notification-item-icon">${item.tone==='error'||item.tone==='urgent'?'!':item.tone==='success'?'✓':'i'}</span><div><strong>${escapeHtml(item.title)}</strong><p>${escapeHtml(item.message)}</p><small>${escapeHtml(item.entity)} · ${new Date(item.at).toLocaleString('en-UG')}</small></div></article>`).join('') : '<div class="app-dashboard-empty">No notifications.</div>';
+}
+
+document.getElementById('appNotificationBell')?.addEventListener('click', () => {
+    document.getElementById('appNotificationCenter').hidden = false;
+    renderNotificationCenter();
+});
+document.getElementById('appNotificationCenterClose')?.addEventListener('click', () => {
+    document.getElementById('appNotificationCenter').hidden = true;
+});
+document.querySelectorAll('[data-notification-filter]').forEach(button => button.addEventListener('click', () => {
+    document.querySelectorAll('[data-notification-filter]').forEach(item=>item.classList.toggle('active',item===button));
+    renderNotificationCenter(button.dataset.notificationFilter);
+}));
+document.getElementById('appNotificationMarkAll')?.addEventListener('click', () => {
+    appNotifications.forEach(item=>{item.read=true;}); renderNotificationCenter();
+});
+document.getElementById('appNotificationClear')?.addEventListener('click', () => {
+    for(let index=appNotifications.length-1;index>=0;index--) if(appNotifications[index].read) appNotifications.splice(index,1);
+    renderNotificationCenter();
+});
+
+function openAppPopup({ title, message, tone = 'info', confirmLabel = 'Confirm', cancelLabel = 'Cancel', input = false, inputLabel = '', inputPlaceholder = '', inputRequired = false }) {
+    return new Promise(resolve => {
+        const dialog = document.createElement('dialog');
+        dialog.className = 'app-popup-dialog';
+        dialog.dataset.tone = tone;
+        dialog.setAttribute('aria-labelledby', 'appPopupTitle');
+        dialog.setAttribute('aria-describedby', 'appPopupMessage');
+        const icon = tone === 'success' ? '✓' : tone === 'warning' ? '!' : tone === 'error' || tone === 'destructive' ? '×' : 'i';
+        dialog.innerHTML = `<div class="app-popup-panel"><div class="app-popup-icon">${icon}</div><h2 class="app-popup-title" id="appPopupTitle">${escapeHtml(title)}</h2><p class="app-popup-message" id="appPopupMessage">${escapeHtml(message)}</p>${input ? `<label>${escapeHtml(inputLabel)}<input class="app-popup-input" type="text" placeholder="${escapeHtml(inputPlaceholder)}"></label>` : ''}<div class="app-popup-actions"><button type="button" class="app-popup-cancel">${escapeHtml(cancelLabel)}</button><button type="button" class="app-popup-confirm">${escapeHtml(confirmLabel)}</button></div></div>`;
+        const inputElement = dialog.querySelector('.app-popup-input');
+        const finish = value => {
+            dialog.close();
+            dialog.remove();
+            resolve(value);
+        };
+        dialog.querySelector('.app-popup-cancel').addEventListener('click', () => finish(input ? null : false));
+        dialog.querySelector('.app-popup-confirm').addEventListener('click', () => {
+            const value = input ? inputElement.value.trim() : true;
+            if (inputRequired && !value) {
+                inputElement.focus();
+                inputElement.setCustomValidity('This value is required.');
+                inputElement.reportValidity();
+                return;
+            }
+            finish(value);
+        });
+        dialog.addEventListener('cancel', event => {
+            event.preventDefault();
+            finish(input ? null : false);
+        });
+        document.body.appendChild(dialog);
+        dialog.showModal();
+        (inputElement || dialog.querySelector('.app-popup-cancel')).focus();
+    });
+}
+
+function popupAlert(title, message, tone = 'info') {
+    return openAppPopup({ title, message, tone, confirmLabel: 'OK', cancelLabel: 'Close' });
+}
+
+function popupConfirm(title, message, confirmLabel = 'Confirm', tone = 'destructive') {
+    return openAppPopup({ title, message, tone, confirmLabel, cancelLabel: 'Cancel' });
+}
+
+function popupPrompt(title, message, inputLabel = 'Value', inputPlaceholder = '', confirmLabel = 'Submit', inputRequired = true) {
+    return openAppPopup({ title, message, tone:'warning', confirmLabel, cancelLabel:'Cancel', input:true, inputLabel, inputPlaceholder, inputRequired });
+}
+
+function popupPermission(title, message, allowLabel = 'Allow', denyLabel = 'Not now') {
+    return openAppPopup({ title, message, tone:'info', confirmLabel:allowLabel, cancelLabel:denyLabel });
+}
+
+function popupLoading(title, message) {
+    showProgress(title, message);
+    return () => hideProgress();
 }
 
 // --- Cart and checkout flow ---
@@ -3930,17 +4154,19 @@ const favBackBtn = document.getElementById('favBackBtn');
 const profileFavoritesBtn = document.getElementById('profileFavoritesBtn');
 
 function toggleFavorite(resName, btnElement) {
-    if (favorites.has(resName)) {
-        favorites.delete(resName);
-        btnElement.textContent = '♡';
-        btnElement.classList.remove('liked');
-        showToast('Removed from favorites');
-    } else {
-        favorites.add(resName);
-        btnElement.textContent = '♥';
-        btnElement.classList.add('liked');
-        showToast('Added to favorites');
-    }
+    const liked = !favorites.has(resName);
+    if (liked) favorites.add(resName);
+    else favorites.delete(resName);
+    document.querySelectorAll('.heart-btn[data-store-name]').forEach(button => {
+        if (button.dataset.storeName !== resName) return;
+        button.classList.toggle('liked', liked);
+        button.setAttribute('aria-pressed', String(liked));
+        button.setAttribute('aria-label', `${liked ? 'Remove' : 'Add'} ${resName} ${liked ? 'from' : 'to'} favorites`);
+        button.classList.remove('heart-pop');
+        void button.offsetWidth;
+        button.classList.add('heart-pop');
+    });
+    showToast(liked ? 'Added to favorites' : 'Removed from favorites', liked ? 'success' : 'info');
     // If on favorites screen, refresh list
     if (favoritesScreen.classList.contains('active')) {
         renderFavorites();
@@ -4700,7 +4926,7 @@ async function openCustomerOrders() {
             checkoutAfterCustomerLogin = false;
             ordersAfterCustomerLogin = true;
             setSignupMode(false);
-            loginStatus.textContent = 'Sign in or create an account to see your orders.';
+            setLoginStatus('Sign in or create an account to see your orders.', 'info');
             document.getElementById('loginScreen').classList.add('is-visible');
             return;
         }
@@ -7630,7 +7856,7 @@ function bindMerchantLiveOrderInbox() {
             const button = event.target.closest('[data-live-order-status]');
             if (!button) return;
             const { liveOrderId: orderId, liveOrderStatus: status } = button.dataset;
-            if (status === 'cancelled' && !window.confirm(`Cancel order ${orderId}?`)) return;
+            if (status === 'cancelled' && !await popupConfirm('Cancel this order?', `Order ${orderId} will be cancelled.`, 'Cancel order', 'destructive')) return;
 
             button.disabled = true;
             const finishActivity = beginAppActivity('Updating the order…');
@@ -8278,15 +8504,26 @@ setupAdminMobileSidebar();
 setupGlobalNavigation();
 document.querySelectorAll('[data-auth-sign-out]').forEach(button => {
     button.addEventListener('click', async () => {
+        const confirmed = await popupConfirm(
+            'Sign out of Ingofood?',
+            'Your current session will end. Unsynced offline changes may remain queued on this device.',
+            'Sign out',
+            'warning'
+        );
+        if (!confirmed) return;
         button.disabled = true;
+        const finishActivity = beginAppActivity('Signing out securely…');
         try {
             const { signOutCurrentUser } = await import('./modules/customer-auth.js');
             await signOutCurrentUser();
-            window.location.reload();
+            showToast('Signed out successfully.', 'success');
+            window.setTimeout(() => window.location.reload(), 650);
         } catch (error) {
             console.error('Unable to sign out.', error);
-            showToast(error.message || 'Sign out failed. Please try again.');
+            showToast(error.message || 'Sign out failed. Please try again.', 'error');
             button.disabled = false;
+        } finally {
+            finishActivity();
         }
     });
 });
