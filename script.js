@@ -5389,11 +5389,24 @@ function getAdminOrderOverrideActions(order) {
 }
 
 async function openAdminOrderDetail(orderId) {
-    const order = adminOperationalOrders.find(item => item.id === orderId);
+    let order = adminOperationalOrders.find(item => item.id === orderId);
     const dialog = document.getElementById('adminOrderDetailDialog');
     const content = document.getElementById('adminOrderDetailContent');
     const timeline = document.getElementById('adminOrderActionTimeline');
-    if (!order || !dialog || !content || !timeline) return;
+    if (!dialog || !content || !timeline) return;
+    if (!order) {
+        try {
+            const { listAdminOperationalOrders } = await import('./modules/customer-auth.js');
+            adminOperationalOrders = await listAdminOperationalOrders();
+            order = adminOperationalOrders.find(item => item.id === orderId);
+        } catch (error) {
+            console.error('Unable to refresh the order before opening details.', error);
+        }
+    }
+    if (!order) {
+        showToast('This order is no longer in live data. Refresh the dashboard and try again.');
+        return;
+    }
     currentAdminOrder = order;
     const rider = adminOperationalRiders.find(item => item.uid === order.riderUid);
     const isCodDelivery = order.paymentMethod === 'cash_on_delivery' && order.status === 'in-transit';
@@ -5497,6 +5510,14 @@ async function handleAdminOrderAction(button) {
 function bindAdminOrderManagement() {
     const table = document.getElementById('adminOrderTableBody');
     const dialog = document.getElementById('adminOrderDetailDialog');
+    const liveList = document.getElementById('adminLiveOperationsList');
+    if (liveList && liveList.dataset.viewOverrideBound !== 'true') {
+        liveList.dataset.viewOverrideBound = 'true';
+        liveList.addEventListener('click', event => {
+            const button = event.target.closest('[data-admin-view-order]');
+            if (button) void openAdminOrderDetail(button.dataset.adminViewOrder);
+        });
+    }
     if (table && table.dataset.bound !== 'true') {
         table.dataset.bound = 'true';
         ['adminOrderSearch', 'adminOrderFilter', 'adminOrderPaymentFilter'].forEach(id => {
@@ -5554,10 +5575,6 @@ function bindAdminOrderManagement() {
             showToast(error.message || 'The rider could not be assigned.');
             assignButton.disabled = false;
         }
-    });
-    document.getElementById('adminLiveOperationsList')?.addEventListener('click', event => {
-        const button = event.target.closest('[data-admin-view-order]');
-        if (button) void openAdminOrderDetail(button.dataset.adminViewOrder);
     });
 }
 

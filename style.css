@@ -3031,7 +3031,8 @@ body.merchant-nav-open .merchant-nav-backdrop { opacity: 1; pointer-events: auto
   z-index: 3;
   gap: 9px;
   width: 100%;
-  padding: 12px 20px;
+  min-height: 78px;
+  padding: 18px 20px;
   border: 0;
   border-bottom: 1px solid #edf0e9;
   background: rgba(255, 255, 255, .96);
@@ -3079,7 +3080,7 @@ body.merchant-nav-open .merchant-nav-backdrop { opacity: 1; pointer-events: auto
 #restaurantScreen .res-category-title:not(:first-child) { margin-top: 24px; }
 #restaurantScreen .res-item-card {
   width:min(100%,620px);
-  min-height: 168px;
+  min-height: 145px;
   margin: 0 0 12px;
   padding: 0;
   border: 1px solid #edf0e9;
@@ -3120,7 +3121,7 @@ body.merchant-nav-open .merchant-nav-backdrop { opacity: 1; pointer-events: auto
   right:auto;
   bottom:auto;
   width:auto;
-  min-height:168px;
+  min-height:145px;
   border-radius: 0 19px 19px 0;
   background: #edf2e8;
   grid-column:2;
@@ -3496,7 +3497,10 @@ body.merchant-nav-open .merchant-nav-backdrop { opacity: 1; pointer-events: auto
     width:min(100%,620px);
   }
   #restaurantScreen .res-item-card {
-    min-height:176px;
+    min-height:150px;
+  }
+  #restaurantScreen .res-item-img-box {
+    min-height:150px;
   }
 }
 
