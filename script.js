@@ -108,6 +108,12 @@ let checkoutOrderQuote = null;
 let checkoutQuoteFingerprint = '';
 let pendingOrderRecoveryPhone = '';
 
+function trackConversionEvent(event, details = {}) {
+    void import('./modules/customer-auth.js')
+        .then(api => api.recordConversionEvent(event, details))
+        .catch(error => console.warn('Unable to record conversion event.', error));
+}
+
 const lastScreenStoragePrefix = 'kiryaLastScreen:';
 const deliveryLocationStorageKey = 'kiryaDeliveryLocation';
 const adminUsersStorageKey = 'kiryaAdminUsers';
@@ -1703,6 +1709,7 @@ function createSearchProductCard(vendor, product, index = 0) {
             productId: product.id,
             merchantId: vendor.id
         });
+        trackConversionEvent('cart_add', { merchantId: vendor.id || '', productId: product.id || '' });
         showToast(`${product.name} added!`);
         updateCartView();
     });
@@ -2922,6 +2929,10 @@ if (dishFooter) {
                 productId: dishDetailScreen.dataset.productId,
                 merchantId: dishDetailScreen.dataset.merchantId
             });
+            trackConversionEvent('cart_add', {
+                merchantId: dishDetailScreen.dataset.merchantId || '',
+                productId: dishDetailScreen.dataset.productId || ''
+            });
             updateCartView();
             closeDishDetail();
         }
@@ -3039,6 +3050,7 @@ document.getElementById('cartContent').addEventListener('click', (e) => {
 
 /* Checkout Action */
 document.querySelector('.checkout-btn').addEventListener('click', async () => {
+    trackConversionEvent('checkout_started', { cartCount: cart.length });
     if (cart.length > 0) {
         if (cart.some(item => !item.productId || !item.merchantId)) {
             showToast('Choose products from a verified live menu to check out.');
@@ -3535,6 +3547,10 @@ if (placeOrderBtn) {
             try {
                 const { placeCashOnDeliveryOrder } = await import('./modules/customer-auth.js');
                 const order = await placeCashOnDeliveryOrder({ ...orderInput, requestId: orderRequestId });
+                trackConversionEvent('order_created', {
+                    orderId: order.id || '',
+                    merchantId: cart[0]?.merchantId || ''
+                });
                 showOrderConfirmation(order, contactPhone);
                 orderRequestId = null;
                 orderRequestFingerprint = '';

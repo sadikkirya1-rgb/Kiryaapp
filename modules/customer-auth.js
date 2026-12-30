@@ -379,6 +379,11 @@ export async function getAdminDashboardSummary(range = 7) {
     return callAppFunction('getAdminDashboardSummary', { range }, true);
 }
 
+export async function recordConversionEvent(event, details = {}) {
+    await ensureCustomerOrderSession();
+    return callAppFunction('recordConversionEvent', { event, details });
+}
+
 export async function registerRider(profile) {
     return callAppFunction('registerRider', profile);
 }

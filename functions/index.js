@@ -45,7 +45,7 @@ const appUrl = 'https://ingofood.web.app';
 const initialAdminEmail = 'sadikkirya@gmail.com';
 const deliveryLocationCollection = 'deliveryLocationDirectory';
 const categoryCollection = 'global_categories';
-const adminPermissionNames = ['dashboard', 'orders', 'riders', 'merchants', 'users', 'payouts', 'settings', 'audit'];
+const adminPermissionNames = ['dashboard', 'orders', 'riders', 'merchants', 'users', 'payouts', 'settings', 'audit', 'promotions'];
 
 async function uploadMenuImage(merchantId, itemId, dataUrl) {
     if (typeof dataUrl !== 'string' || dataUrl.length > 250_000) {
@@ -170,6 +170,9 @@ export const savePlatformSettings = onCall({ region, maxInstances: 5 }, async re
         updatedByName: administrator.displayName || '',
         updatedAt: FieldValue.serverTimestamp()
     }, { merge: true });
+    await writeAdminAudit(getFirestore(), request, 'platform_settings_saved', 'configuration/platform', {
+        deliveryFee, minimumOrder, requireRiderVerification
+    });
     return { deliveryFee, minimumOrder, requireRiderVerification };
 });
 
@@ -236,13 +239,52 @@ function updateOrderStatusAggregate(transaction, db, order, nextStatus) {
             [`statusCounts.${nextStatus}`]: 1
         });
     }
+
     if (nextStatus === 'delivered' && previousStatus !== 'delivered') {
         updateDailyOrderAggregate(transaction, db, getKampalaDateKey(), {
             deliveredOrders: 1,
             deliveredRevenue: Number(order.total) || 0
         });
     }
+
 }
+
+export const recordConversionEvent = onCall({ region, maxInstances: 10 }, async request => {
+    if (!request.auth?.uid) {
+        throw new HttpsError('unauthenticated', 'A Firebase session is required for analytics.');
+    }
+    const event = String(request.data?.event || '');
+    const supportedEvents = [
+        'app_opened', 'merchant_viewed', 'menu_viewed', 'cart_add',
+        'checkout_started', 'order_created', 'payment_completed',
+        'order_delivered', 'repeat_order'
+    ];
+    if (!supportedEvents.includes(event)) {
+        throw new HttpsError('invalid-argument', 'Unsupported conversion event.');
+    }
+    const details = request.data?.details && typeof request.data.details === 'object'
+        ? request.data.details
+        : {};
+    const db = getFirestore();
+    const dateKey = getKampalaDateKey();
+    await db.runTransaction(async transaction => {
+        const eventRef = db.collection('analyticsEvents').doc();
+        transaction.create(eventRef, {
+            event,
+            uid: request.auth.uid,
+            role: request.auth.token.role || 'user',
+            details,
+            createdAt: FieldValue.serverTimestamp()
+        });
+        const dailyRef = db.collection('analyticsDaily').doc(dateKey);
+        transaction.set(dailyRef, {
+            timezone: 'Africa/Kampala',
+            updatedAt: FieldValue.serverTimestamp(),
+            [`conversionCounts.${event}`]: FieldValue.increment(1)
+        }, { merge: true });
+    });
+    return { event, recorded: true };
+});
 
 function isMerchantOpenNow(orderingOpen, specialHours) {
     if (orderingOpen !== true) return false;
@@ -296,18 +338,18 @@ export const listCustomerDeliveryLocations = onCall({ region, maxInstances: 5 },
 });
 
 export const listAdminDeliveryLocations = onCall({ region, maxInstances: 5 }, async request => {
-    await requireStaffAccount(request, 'admin');
+    await requireAdminPermission(request, 'settings');
     const snapshot = await getFirestore().collection(deliveryLocationCollection).get();
     return { locations: snapshot.docs.map(normalizeDeliveryLocationNodeSnapshot) };
 });
 
 export const initializeDeliveryLocationDirectory = onCall({ region, maxInstances: 5 }, async request => {
-    await requireStaffAccount(request, 'admin');
+    await requireAdminPermission(request, 'settings');
     return ensureDeliveryLocationDirectorySeeded(getFirestore());
 });
 
 export const saveDeliveryLocation = onCall({ region, maxInstances: 5 }, async request => {
-    await requireStaffAccount(request, 'admin');
+    await requireAdminPermission(request, 'settings');
     let input;
     try {
         input = normalizeDeliveryLocationInput(request.data);
@@ -370,11 +412,12 @@ export const setDeliveryLocationStatus = onCall({ region, maxInstances: 5 }, asy
         if (!snapshot.exists) throw new HttpsError('not-found', 'This location no longer exists.');
         transaction.update(nodeRef, { active, updatedAt: FieldValue.serverTimestamp() });
     });
+    await writeAdminAudit(getFirestore(), request, 'delivery_location_status_changed', id, { active });
     return { id, active };
 });
 
 export const deleteDeliveryLocation = onCall({ region, maxInstances: 5 }, async request => {
-    await requireStaffAccount(request, 'admin');
+    await requireAdminPermission(request, 'settings');
     const id = request.data?.id;
     if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,120}$/.test(id)) {
         throw new HttpsError('invalid-argument', 'A valid location ID is required.');
@@ -502,18 +545,18 @@ export const listCustomerCategories = onCall({ region, maxInstances: 5 }, async 
 });
 
 export const listAdminCategories = onCall({ region, maxInstances: 5 }, async request => {
-    await requireStaffAccount(request, 'admin');
+    await requireAdminPermission(request, 'settings');
     const snapshot = await getFirestore().collection(categoryCollection).get();
     return { categories: snapshot.docs.map(normalizeCategorySnapshot) };
 });
 
 export const initializeCategoryDirectory = onCall({ region, maxInstances: 5 }, async request => {
-    await requireStaffAccount(request, 'admin');
+    await requireAdminPermission(request, 'settings');
     return ensureDefaultCategoriesSeeded(getFirestore());
 });
 
 export const saveCategory = onCall({ region, maxInstances: 5 }, async request => {
-    await requireStaffAccount(request, 'admin');
+    await requireAdminPermission(request, 'settings');
     let category;
     try {
         category = normalizeCategoryInput(request.data);
@@ -561,11 +604,12 @@ export const setCategoryStatus = onCall({ region, maxInstances: 5 }, async reque
         if (!snapshot.exists) throw new HttpsError('not-found', 'This category no longer exists.');
         transaction.update(categoryRef, { active, updatedAt: FieldValue.serverTimestamp() });
     });
+    await writeAdminAudit(getFirestore(), request, 'category_status_changed', id, { active });
     return { id, active };
 });
 
 export const deleteCategory = onCall({ region, maxInstances: 5 }, async request => {
-    await requireStaffAccount(request, 'admin');
+    await requireAdminPermission(request, 'settings');
     const id = request.data?.id;
     if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,120}$/.test(id)) {
         throw new HttpsError('invalid-argument', 'A valid category ID is required.');
@@ -576,6 +620,7 @@ export const deleteCategory = onCall({ region, maxInstances: 5 }, async request 
         if (!snapshot.exists) throw new HttpsError('not-found', 'This category no longer exists.');
         transaction.delete(categoryRef);
     });
+    await writeAdminAudit(getFirestore(), request, 'category_deleted', id, {});
     return { id, deleted: true };
 });
 
@@ -1082,7 +1127,7 @@ export const getCustomerProfile = onCall({ region, maxInstances: 5 }, async requ
 });
 
 export const saveAdminCustomerRecord = onCall({ region, maxInstances: 5 }, async request => {
-    const administrator = await requireStaffAccount(request, 'admin');
+    const administrator = await requireAdminPermission(request, 'users');
     const data = request.data || {};
     const requestId = data.requestId;
     const name = typeof data.name === 'string' ? data.name.trim() : '';
@@ -1151,7 +1196,7 @@ export const saveAdminCustomerRecord = onCall({ region, maxInstances: 5 }, async
 });
 
 export const listAdminCustomerRecords = onCall({ region, maxInstances: 5 }, async request => {
-    await requireStaffAccount(request, 'admin');
+    await requireAdminPermission(request, 'users');
     const snapshot = await getFirestore().collection('adminCustomerDirectory')
         .orderBy('createdAt', 'desc')
         .limit(500)
@@ -1429,7 +1474,7 @@ export const registerRider = onCall({ region, maxInstances: 5 }, async request =
 });
 
 export const setRiderPlatformStatus = onCall({ region, maxInstances: 5 }, async request => {
-    await requireStaffAccount(request, 'admin');
+    await requireAdminPermission(request, 'riders');
     const riderUid = request.data?.riderUid;
     const status = request.data?.status;
     if (typeof riderUid !== 'string' || riderUid.length < 1 || riderUid.length > 128 ||
@@ -1547,12 +1592,16 @@ export const acceptMerchantRiderPartnership = onCall({ region, maxInstances: 5 }
             riderAcceptedAt: FieldValue.serverTimestamp(),
             updatedAt: FieldValue.serverTimestamp()
         });
+        await writeAdminAudit(getFirestore(), request, 'manual_payment_confirmed', orderId, {
+            decision,
+            reference
+        });
     });
     return { merchantId, riderUid: request.auth.uid, status: 'riderAccepted' };
 });
 
 export const approveMerchantRiderPartnership = onCall({ region, maxInstances: 5 }, async request => {
-    await requireStaffAccount(request, 'admin');
+    await requireAdminPermission(request, 'merchants');
     const merchantId = request.data?.merchantId;
     const riderUid = request.data?.riderUid;
     if (typeof merchantId !== 'string' || !/^[A-Za-z0-9_-]{1,120}$/.test(merchantId) ||
@@ -1571,6 +1620,10 @@ export const approveMerchantRiderPartnership = onCall({ region, maxInstances: 5 
             approvedByUid: request.auth.uid,
             approvedAt: FieldValue.serverTimestamp(),
             updatedAt: FieldValue.serverTimestamp()
+        });
+        await writeAdminAudit(getFirestore(), request, 'rider_review_changed', riderUid, {
+            decision,
+            dispatchEligible: request.data?.dispatchEligible === true
         });
     });
     return { merchantId, riderUid, status: 'approved' };
@@ -1720,7 +1773,7 @@ export const listCustomerCatalog = onCall({ region, maxInstances: 5 }, async () 
 });
 
 export const listAdminMerchantCatalog = onCall({ region, maxInstances: 5 }, async request => {
-    await requireStaffAccount(request, 'admin');
+    await requireAdminPermission(request, 'merchants');
     const snapshot = await getFirestore().collection('merchants').limit(100).get();
     const merchants = await Promise.all(snapshot.docs
         .filter(document => document.data().sampleData !== true)
@@ -1753,7 +1806,7 @@ export const listAdminMerchantCatalog = onCall({ region, maxInstances: 5 }, asyn
 });
 
 export const saveMerchantCatalog = onCall({ region, maxInstances: 5 }, async request => {
-    await requireStaffAccount(request, 'admin');
+    await requireAdminPermission(request, 'merchants');
 
     const data = request.data;
     if (!data || typeof data !== 'object' || Array.isArray(data)) {
@@ -2013,11 +2066,16 @@ export const saveMerchantMenuCategory = onCall({ region, maxInstances: 5 }, asyn
         menuCategories: FieldValue.arrayUnion(name),
         updatedAt: FieldValue.serverTimestamp()
     });
+    await writeAdminAudit(getFirestore(), request, 'merchant_approval_changed', merchantId, {
+        decision,
+        status: decision === 'approve' ? 'active' : 'pending',
+        reason: typeof request.data?.reason === 'string' ? request.data.reason : ''
+    });
     return { name };
 });
 
 export const listAdminMerchantMenu = onCall({ region, maxInstances: 5 }, async request => {
-    await requireStaffAccount(request, 'admin');
+    await requireAdminPermission(request, 'merchants');
     const snapshot = await getFirestore().collectionGroup('menuItems').limit(500).get();
     const records = snapshot.docs.map(document => ({
         ...document.data(),
@@ -2052,7 +2110,7 @@ export const listAdminMerchantMenu = onCall({ region, maxInstances: 5 }, async r
 });
 
 export const listAdminGlobalMenuItems = onCall({ region, maxInstances: 5 }, async request => {
-    await requireStaffAccount(request, 'admin');
+    await requireAdminPermission(request, 'merchants');
     const db = getFirestore();
     await ensureDefaultGlobalMenuItemsSeeded(db);
     const snapshot = await db.collection('globalMenuItems').orderBy('name').limit(500).get();
@@ -2067,7 +2125,7 @@ export const listAdminGlobalMenuItems = onCall({ region, maxInstances: 5 }, asyn
 });
 
 export const saveAdminGlobalMenuItem = onCall({ region, maxInstances: 10 }, async request => {
-    const administrator = await requireStaffAccount(request, 'admin');
+    const administrator = await requireAdminPermission(request, 'merchants');
     const data = request.data || {};
     const id = typeof data.id === 'string' ? data.id.trim() : '';
     const name = typeof data.name === 'string' ? data.name.trim() : '';
@@ -2125,7 +2183,7 @@ export const saveAdminGlobalMenuItem = onCall({ region, maxInstances: 10 }, asyn
 });
 
 export const setAdminGlobalMenuItemStatus = onCall({ region, maxInstances: 10 }, async request => {
-    await requireStaffAccount(request, 'admin');
+    await requireAdminPermission(request, 'merchants');
     const id = request.data?.id;
     const active = request.data?.active;
     if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,120}$/.test(id) || typeof active !== 'boolean') {
@@ -2139,7 +2197,7 @@ export const setAdminGlobalMenuItemStatus = onCall({ region, maxInstances: 10 },
 });
 
 export const deleteAdminGlobalMenuItem = onCall({ region, maxInstances: 10 }, async request => {
-    await requireStaffAccount(request, 'admin');
+    await requireAdminPermission(request, 'merchants');
     const id = request.data?.id;
     if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,120}$/.test(id)) {
         throw new HttpsError('invalid-argument', 'A valid global menu item ID is required.');
@@ -2403,7 +2461,7 @@ export const setMerchantMenuItemAvailability = onCall({ region, maxInstances: 10
 });
 
 export const setMerchantMenuItemApproval = onCall({ region, maxInstances: 5 }, async request => {
-    await requireStaffAccount(request, 'admin');
+    await requireAdminPermission(request, 'merchants');
     const { merchantId, itemId, approvalStatus } = request.data || {};
     if (typeof merchantId !== 'string' || !/^[A-Za-z0-9_-]{1,120}$/.test(merchantId) ||
         typeof itemId !== 'string' || !/^[A-Za-z0-9_-]{1,120}$/.test(itemId) ||
@@ -2463,7 +2521,7 @@ export const deleteMerchantMenuItem = onCall({ region, maxInstances: 10 }, async
 });
 
 export const activateMerchantOrdering = onCall({ region, maxInstances: 5 }, async request => {
-    await requireStaffAccount(request, 'admin');
+    await requireAdminPermission(request, 'merchants');
     const merchantId = request.data?.merchantId;
     if (typeof merchantId !== 'string' || !/^[A-Za-z0-9_-]{1,120}$/.test(merchantId)) {
         throw new HttpsError('invalid-argument', 'A valid business ID is required.');
@@ -3557,7 +3615,7 @@ export const listAdminAudit = onCall({ region, maxInstances: 5 }, async request 
 });
 
 export const listAdminOrderActionLogs = onCall({ region, maxInstances: 5 }, async request => {
-    await requireStaffAccount(request, 'admin');
+    await requireAdminPermission(request, 'orders');
     const orderId = validateOrderId(request.data?.orderId);
     const orderRef = getFirestore().collection('orders').doc(orderId);
     const [orderSnapshot, actionSnapshot] = await Promise.all([
@@ -3716,7 +3774,7 @@ export const adminOverrideOrder = onCall({ region, maxInstances: 5 }, async requ
 });
 
 export const listAdminOperationalRiders = onCall({ region, maxInstances: 5 }, async request => {
-    await requireStaffAccount(request, 'admin');
+    await requireAdminPermission(request, 'riders');
     const db = getFirestore();
     const staffSnapshot = await db.collection('staffDirectory')
         .where('role', '==', 'rider')
@@ -3803,7 +3861,7 @@ export const recordRiderKycDocument = onCall({ region, maxInstances: 5 }, async 
 });
 
 export const uploadAdminRiderKycDocument = onCall({ region, maxInstances: 5 }, async request => {
-    await requireStaffAccount(request, 'admin');
+    await requireAdminPermission(request, 'riders');
     const data = request.data || {};
     const riderUid = data.riderUid;
     const documentType = data.documentType;
@@ -4428,7 +4486,7 @@ export const reportRiderIncident = onCall({ region, maxInstances: 10 }, async re
 });
 
 export const saveAdminPromotion = onCall({ region, maxInstances: 10 }, async request => {
-    const administrator = await requireStaffAccount(request, 'admin');
+    const administrator = await requireAdminPermission(request, 'promotions');
     const data = request.data || {};
     const requestId = data.requestId;
     const type = data.type;
@@ -4502,7 +4560,7 @@ export const saveAdminPromotion = onCall({ region, maxInstances: 10 }, async req
 });
 
 export const listAdminPromotions = onCall({ region, maxInstances: 5 }, async request => {
-    await requireStaffAccount(request, 'admin');
+    await requireAdminPermission(request, 'promotions');
     const snapshot = await getFirestore().collection('adminPromotions')
         .orderBy('createdAt', 'desc')
         .limit(200)
@@ -4604,6 +4662,9 @@ export const saveMerchantOffer = onCall({ region, maxInstances: 10 }, async requ
         }
         transaction.create(offerRef, record);
         return { id: requestId, repeated: false };
+    });
+    await writeAdminAudit(getFirestore(), request, 'manual_payout_recorded', requestId, {
+        recipient, amount, method, reference
     });
     return result;
 });
@@ -4759,7 +4820,7 @@ export const createStaffPayoutRequest = onCall({ region, maxInstances: 10 }, asy
 });
 
 export const listAdminStaffPayoutRequests = onCall({ region, maxInstances: 5 }, async request => {
-    await requireStaffAccount(request, 'admin');
+    await requireAdminPermission(request, 'payouts');
     const db = getFirestore();
     const [requestsSnapshot, recordsSnapshot] = await Promise.all([
         db.collection('staffPayoutRequests').orderBy('createdAt', 'desc').limit(100).get(),
@@ -4832,6 +4893,10 @@ export const recordAdminManualPayout = onCall({ region, maxInstances: 5 }, async
         }
         transaction.create(payoutRef, record);
         return { id: payoutRef.id, status: record.status, repeated: false };
+    });
+    await writeAdminAudit(getFirestore(), request, 'payout_request_reviewed', requestId, {
+        decision,
+        reason: typeof request.data?.reason === 'string' ? request.data.reason : ''
     });
     return result;
 });
@@ -4910,6 +4975,7 @@ export const expireRiderOffers = onSchedule({
                     statusHistory: appendOrderStatusHistory(order, 'ready', 'system', 'system', 'Rider offer expired.'),
                     updatedAt: FieldValue.serverTimestamp()
                 });
+
                 if (riderProfileRef && riderProfileSnapshot?.data()?.activeOrderId === offerDocument.id) {
                     transaction.update(riderProfileRef, {
                         activeOrderId: FieldValue.delete(),
@@ -4927,6 +4993,112 @@ export const expireRiderOffers = onSchedule({
         }
     }
     if (expiredCount) logger.info('Expired rider offers.', { expiredCount });
+});
+
+export const reconcileDailyAnalytics = onSchedule({
+    region: schedulerRegion,
+    schedule: '55 20 * * *',
+    timeZone: 'Africa/Kampala',
+    timeoutSeconds: 540,
+    memory: '512MiB'
+}, async () => {
+    const db = getFirestore();
+    const yesterday = new Date();
+    yesterday.setUTCDate(yesterday.getUTCDate() - 1);
+    const kampalaYesterday = getKampalaDateKey(yesterday);
+    const start = new Date(`${kampalaYesterday}T00:00:00+03:00`);
+    const end = new Date(start.getTime() + 24 * 60 * 60 * 1000);
+    const [orderSnapshot, eventSnapshot, payoutSnapshot] = await Promise.all([
+        db.collection('orders').where('createdAt', '>=', start).where('createdAt', '<', end).get(),
+        db.collection('analyticsEvents').where('createdAt', '>=', start).where('createdAt', '<', end).get(),
+        db.collection('staffPayoutRequests').where('createdAt', '>=', start).where('createdAt', '<', end).get()
+    ]);
+    const statusCounts = {};
+    const conversionCounts = {};
+    let ordersCreated = 0;
+    let deliveredOrders = 0;
+    let deliveredRevenue = 0;
+    let cancelledOrders = 0;
+    let codCollected = 0;
+    let merchantAcceptanceSum = 0;
+    let merchantAcceptanceCount = 0;
+    let riderResponseSum = 0;
+    let riderResponseCount = 0;
+    let deliveryTimeSum = 0;
+    let deliveryTimeCount = 0;
+    let riderOffersSent = 0;
+    let riderOffersAccepted = 0;
+    for (const document of orderSnapshot.docs) {
+        const order = document.data();
+        ordersCreated += 1;
+        const status = String(order.status || 'new');
+        statusCounts[status] = (statusCounts[status] || 0) + 1;
+        if (status === 'delivered') {
+            deliveredOrders += 1;
+            deliveredRevenue += Number(order.total) || 0;
+            if (order.paymentMethod === 'cash_on_delivery' && order.codCashCollected === true) {
+                codCollected += Number(order.total) || 0;
+            }
+        }
+        if (['cancelled', 'incident', 'failed'].includes(status)) cancelledOrders += 1;
+        const history = Array.isArray(order.statusHistory) ? order.statusHistory : [];
+        const newAt = history.find(item => item.status === 'new')?.at;
+        const preparingAt = history.find(item => item.status === 'preparing')?.at;
+        const offeredAt = history.find(item => item.status === 'offered')?.at;
+        const acceptedAt = history.find(item => item.status === 'accepted')?.at;
+        const deliveredAt = history.find(item => item.status === 'delivered')?.at;
+        if (newAt && preparingAt) {
+            merchantAcceptanceSum += Math.max(0, Date.parse(preparingAt) - Date.parse(newAt));
+            merchantAcceptanceCount += 1;
+        }
+        if (offeredAt && acceptedAt) {
+            riderResponseSum += Math.max(0, Date.parse(acceptedAt) - Date.parse(offeredAt));
+            riderResponseCount += 1;
+        }
+        if (acceptedAt && deliveredAt) {
+            deliveryTimeSum += Math.max(0, Date.parse(deliveredAt) - Date.parse(acceptedAt));
+            deliveryTimeCount += 1;
+        }
+        if (offeredAt) riderOffersSent += 1;
+        if (acceptedAt) riderOffersAccepted += 1;
+    }
+    for (const document of eventSnapshot.docs) {
+        const event = document.data().event;
+        conversionCounts[event] = (conversionCounts[event] || 0) + 1;
+    }
+    const payoutRequests = payoutSnapshot.docs.length;
+    const pendingPayoutRequests = payoutSnapshot.docs.filter(document =>
+        document.data().status === 'pending_admin_review'
+    ).length;
+    await db.collection('analyticsDaily').doc(kampalaYesterday).set({
+        timezone: 'Africa/Kampala',
+        date: kampalaYesterday,
+        ordersCreated,
+        deliveredOrders,
+        deliveredRevenue,
+        cancelledOrders,
+        codCollected,
+        statusCounts,
+        conversionCounts,
+        merchantAcceptanceMs: merchantAcceptanceCount ? Math.round(merchantAcceptanceSum / merchantAcceptanceCount) : 0,
+        merchantAcceptanceCount,
+        riderResponseMs: riderResponseCount ? Math.round(riderResponseSum / riderResponseCount) : 0,
+        riderResponseCount,
+        deliveryTimeMs: deliveryTimeCount ? Math.round(deliveryTimeSum / deliveryTimeCount) : 0,
+        deliveryTimeCount,
+        riderOffersSent,
+        riderOffersAccepted,
+        payoutRequests,
+        pendingPayoutRequests,
+        reconciledAt: FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp()
+    }, { merge: true });
+    logger.info('Reconciled daily analytics.', {
+        date: kampalaYesterday,
+        ordersCreated,
+        events: eventSnapshot.docs.length,
+        payouts: payoutRequests
+    });
 });
 
 export const scheduledPushNotifications = onSchedule({
