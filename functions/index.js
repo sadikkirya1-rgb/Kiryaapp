@@ -3400,8 +3400,9 @@ export const getAdminDashboardSummary = onCall({ region, maxInstances: 5 }, asyn
         customers, customerProfiles, onlineRiders, verifiedRiders,
         businessCategories, activeBusinessCategories, menuCategories, activeMenuCategories,
         locations, activeLocations, globalMenu, activeGlobalMenu,
-        merchantMenu, activeMerchantMenu, payoutRequests, pendingPayouts,
-        ordersSnapshot
+        merchantMenu, payoutRequests, pendingPayouts,
+        ordersSnapshot,
+        merchantMenuSnapshot
     ] = await Promise.all([
         count(db.collection('staffDirectory')),
         count(db.collection('staffDirectory').where('role', '==', 'admin')),
@@ -3422,11 +3423,14 @@ export const getAdminDashboardSummary = onCall({ region, maxInstances: 5 }, asyn
         count(db.collection('globalMenuItems')),
         count(db.collection('globalMenuItems').where('active', '==', true)),
         count(db.collectionGroup('menuItems')),
-        count(db.collectionGroup('menuItems').where('active', '==', true)),
         count(db.collection('staffPayoutRequests')),
         count(db.collection('staffPayoutRequests').where('status', '==', 'pending_admin_review')),
-        db.collection('orders').orderBy('createdAt', 'desc').limit(200).get()
+        db.collection('orders').orderBy('createdAt', 'desc').limit(200).get(),
+        db.collectionGroup('menuItems').get()
     ]);
+    const activeMerchantMenu = merchantMenuSnapshot.docs.filter(document =>
+        document.data().active === true
+    ).length;
     const orders = ordersSnapshot.docs.map(document => ({ id: document.id, ...document.data() }));
     const delivered = orders.filter(order => order.status === 'delivered');
     const liveStatuses = ['new', 'preparing', 'ready', 'offered', 'accepted', 'picked-up', 'in-transit'];
