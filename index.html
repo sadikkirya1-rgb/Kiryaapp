@@ -119,6 +119,7 @@
       <p class="login-signup"><span id="loginSignupPrompt">Don't have an account?</span> <button id="toggleSignupMode" class="login-text-button" type="button">Sign up</button></p>
       <button id="loginPhoneOrderRecoveryBtn" class="login-text-button" type="button">Recover guest orders with your phone</button>
     </section>
+    </div>
   </div>
 </main>
 
@@ -939,6 +940,21 @@
       <button type="button" data-rider-portal-tab="profile"><span aria-hidden="true">●</span>Profile</button>
     </nav>
     <section id="riderActivePortalView" class="rider-portal-view" aria-labelledby="riderOperationalOrdersHeading">
+      <div class="rider-live-dashboard">
+        <div class="rider-live-dashboard-heading"><div><span>LIVE RIDER OVERVIEW</span><h2>Today’s delivery performance</h2></div><small id="riderDashboardUpdated">Loading cloud data…</small></div>
+        <div class="rider-live-kpi-grid">
+          <article class="rider-live-kpi rider-kpi-blue"><span>▤</span><div><small>Active deliveries</small><strong id="riderLiveActive">0</strong></div></article>
+          <article class="rider-live-kpi rider-kpi-green"><span>✓</span><div><small>Completed today</small><strong id="riderLiveCompleted">0</strong></div></article>
+          <article class="rider-live-kpi rider-kpi-orange"><span>◉</span><div><small>Offers waiting</small><strong id="riderLiveOffers">0</strong></div></article>
+          <article class="rider-live-kpi rider-kpi-purple"><span>＄</span><div><small>Commission today</small><strong id="riderLiveCommission">UGX 0</strong></div></article>
+          <article class="rider-live-kpi rider-kpi-red"><span>!</span><div><small>Late / exception</small><strong id="riderLiveLate">0</strong></div></article>
+          <article class="rider-live-kpi rider-kpi-cyan"><span>⌖</span><div><small>Availability</small><strong id="riderLiveAvailability">Offline</strong></div></article>
+        </div>
+        <div class="rider-live-chart-grid">
+          <article class="rider-live-chart-card"><div><span>DELIVERY VOLUME</span><h3>7-day completed trips</h3></div><svg id="riderTripTrendSvg" viewBox="0 0 640 220" role="img" aria-label="Rider 7-day completed trip trend"></svg></article>
+          <article class="rider-live-chart-card"><div><span>WORK STATUS</span><h3>Current delivery mix</h3></div><div id="riderStatusChart" class="rider-status-chart"></div><div id="riderStatusLegend" class="rider-status-legend"></div></article>
+        </div>
+      </div>
       <div class="rider-operational-availability">
         <div><strong id="riderOperationalAvailability">Offline</strong><p id="riderOperationalLocationStatus" role="status" aria-live="polite">Go online to share your device location or use your saved service area.</p></div>
         <div class="rider-service-area-card">
@@ -1725,8 +1741,23 @@
       <p>Server-backed orders assigned to this business. Only its linked merchant account can view or update them.</p>
       <div id="merchantLiveOrderList" class="merchant-active-order-list" aria-live="polite">Loading orders…</div>
     </section>
-    <p class="merchant-demo-note">The dashboard metrics and records below are local demo previews. The live order inbox above is server-backed and scoped to the signed-in business.</p>
-    <section class="merchant-metrics" aria-label="Business overview">
+    <section class="merchant-live-dashboard" aria-label="Live business overview">
+      <div class="merchant-live-dashboard-heading"><div><span>LIVE BUSINESS OVERVIEW</span><h2>Today’s performance</h2></div><small id="merchantDashboardUpdated">Loading cloud data…</small></div>
+      <div class="merchant-live-kpi-grid">
+        <article class="merchant-live-kpi merchant-kpi-blue"><span class="merchant-live-kpi-icon">▤</span><span>Orders today</span><strong id="merchantLiveOrdersToday">0</strong><small>Server-backed orders</small></article>
+        <article class="merchant-live-kpi merchant-kpi-green"><span class="merchant-live-kpi-icon">UGX</span><span>Delivered revenue</span><strong id="merchantLiveRevenue">UGX 0</strong><small>Delivered orders only</small></article>
+        <article class="merchant-live-kpi merchant-kpi-orange"><span class="merchant-live-kpi-icon">◉</span><span>Needs action</span><strong id="merchantLiveNeedsAction">0</strong><small>New / preparing / ready</small></article>
+        <article class="merchant-live-kpi merchant-kpi-purple"><span class="merchant-live-kpi-icon">🛵</span><span>Active assignments</span><strong id="merchantLiveAssignments">0</strong><small>Offered to in transit</small></article>
+        <article class="merchant-live-kpi merchant-kpi-red"><span class="merchant-live-kpi-icon">×</span><span>Cancelled / failed</span><strong id="merchantLiveCancelled">0</strong><small>Exception orders</small></article>
+        <article class="merchant-live-kpi merchant-kpi-cyan"><span class="merchant-live-kpi-icon">☷</span><span>Available menu</span><strong id="merchantLiveMenuCount">0</strong><small>Live menu items</small></article>
+      </div>
+      <div class="merchant-live-chart-grid">
+        <article class="merchant-live-chart-card"><div><span>ORDER VOLUME</span><h3>7-day order trend</h3></div><svg id="merchantOrderTrendSvg" viewBox="0 0 640 220" role="img" aria-label="Merchant 7-day order trend"></svg></article>
+        <article class="merchant-live-chart-card"><div><span>ORDER STATUS</span><h3>Current order mix</h3></div><div id="merchantStatusChart" class="merchant-status-chart"></div><div id="merchantStatusLegend" class="merchant-status-legend"></div></article>
+      </div>
+    </section>
+    <div class="merchant-legacy-metrics" hidden>
+    <section class="merchant-metrics" aria-label="Legacy business overview">
       <article class="merchant-metric-card"><span class="merchant-metric-label">Order value in register</span><strong id="merchantSalesTotal">UGX 0</strong><small>Based on recorded orders</small></article>
       <article class="merchant-metric-card"><span class="merchant-metric-label">Orders in register</span><strong id="merchantOrdersTotal">0</strong><small>Active and past orders</small></article>
       <article class="merchant-metric-card"><span class="merchant-metric-label">Customers</span><strong id="merchantCustomerMetric">0</strong><small>Registered customers</small></article>

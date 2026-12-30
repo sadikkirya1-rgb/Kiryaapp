@@ -17,12 +17,66 @@ if (appVersion) {
     });
 }
 
+function renderMerchantLiveDashboard(orders) {
+    const today = new Date().toDateString();
+    const todayOrders = orders.filter(order => new Date(order.createdAt || 0).toDateString() === today);
+    const delivered = orders.filter(order => order.status === 'delivered');
+    const revenue = delivered.reduce((sum, order) => sum + (Number(order.total) || 0), 0);
+    const needsAction = orders.filter(order => ['new','preparing','ready'].includes(order.status)).length;
+    const assignments = orders.filter(order => ['offered','accepted','picked-up','in-transit'].includes(order.status)).length;
+    const cancelled = orders.filter(order => ['cancelled','incident','failed'].includes(order.status)).length;
+    const set = (id,value) => { const element=document.getElementById(id); if(element) element.textContent=value; };
+    set('merchantLiveOrdersToday', String(todayOrders.length));
+    set('merchantLiveRevenue', formatMerchantCurrency(revenue));
+    set('merchantLiveNeedsAction', String(needsAction));
+    set('merchantLiveAssignments', String(assignments));
+    set('merchantLiveCancelled', String(cancelled));
+    set('merchantLiveMenuCount', String(merchantMenuItems.filter(item => item.active).length));
+    set('merchantDashboardUpdated', `Cloud refreshed ${new Date().toLocaleTimeString('en-UG')}`);
+    const days = Array.from({length:7},(_,index) => {
+        const date=new Date(); date.setDate(date.getDate()-(6-index)); return date.toDateString();
+    });
+    const values = days.map(day => orders.filter(order => new Date(order.createdAt || 0).toDateString() === day).length);
+    const svg=document.getElementById('merchantOrderTrendSvg');
+    if(svg) {
+        const max=Math.max(...values,1), points=values.map((value,index)=>[22+index*99.3,198-(value/max*170)]);
+        const path=points.map((point,index)=>`${index?'L':'M'}${point[0]},${point[1]}`).join(' ');
+        svg.innerHTML=`<defs><linearGradient id="merchantTrend" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#2563eb" stop-opacity=".28"/><stop offset="1" stop-color="#2563eb" stop-opacity="0"/></linearGradient></defs><path d="${path} L618,198 L22,198 Z" fill="url(#merchantTrend)"/><path d="${path}" fill="none" stroke="#2563eb" stroke-width="4" stroke-linecap="round"/>${points.map((point,index)=>`<circle cx="${point[0]}" cy="${point[1]}" r="4" fill="#2563eb"><title>${days[index]}: ${values[index]} orders</title></circle>`).join('')}`;
+    }
+    const counts={}; orders.forEach(order=>{const status=order.status||'unknown'; counts[status]=(counts[status]||0)+1;});
+    const colors=['#2563eb','#059669','#f59e0b','#ef4444','#8b5cf6','#64748b'];
+    let cursor=0; const segments=Object.entries(counts).map(([status,count],index)=>{const start=cursor; cursor+=count/Math.max(orders.length,1)*100; return `${colors[index%colors.length]} ${start}% ${cursor}%`;});
+    const chart=document.getElementById('merchantStatusChart'); if(chart) chart.style.background=orders.length?`conic-gradient(${segments.join(',')})`:'#e2e8f0';
+    const legend=document.getElementById('merchantStatusLegend'); if(legend) legend.innerHTML=Object.entries(counts).map(([status,count],index)=>`<span><i style="background:${colors[index%colors.length]}"></i>${escapeHtml(status)} · ${count}</span>`).join('')||'<span>No orders</span>';
+}
+
 function highlightNotificationOrder(orderId) {
     const target = document.querySelector(`[data-order-id="${CSS.escape(orderId)}"]`);
     if (!target) return;
     target.scrollIntoView({ behavior: 'smooth', block: 'center' });
     target.classList.add('notification-order-highlight');
     window.setTimeout(() => target.classList.remove('notification-order-highlight'), 4000);
+}
+
+function renderRiderLiveDashboard(orders, status) {
+    const today=new Date().toDateString();
+    const completed=orders.filter(order=>order.status==='delivered' && new Date(order.updatedAt||order.createdAt||0).toDateString()===today);
+    const active=orders.filter(order=>['offered','accepted','picked-up','in-transit'].includes(order.status)).length;
+    const offers=orders.filter(order=>order.status==='offered').length;
+    const commission=completed.reduce((sum,order)=>sum+(Number(order.commissionAmount)||0),0);
+    const late=orders.filter(order=>['accepted','picked-up','in-transit'].includes(order.status)&&Date.now()-new Date(order.updatedAt||order.createdAt||0).getTime()>30*60*1000).length;
+    const set=(id,value)=>{const element=document.getElementById(id);if(element)element.textContent=value;};
+    set('riderLiveActive',String(active)); set('riderLiveCompleted',String(completed.length)); set('riderLiveOffers',String(offers));
+    set('riderLiveCommission',formatMerchantCurrency(commission)); set('riderLiveLate',String(late));
+    set('riderLiveAvailability',status?.availability==='online'?'Online':'Offline');
+    set('riderDashboardUpdated',`Cloud refreshed ${new Date().toLocaleTimeString('en-UG')}`);
+    const days=Array.from({length:7},(_,index)=>{const date=new Date();date.setDate(date.getDate()-(6-index));return date.toDateString();});
+    const values=days.map(day=>orders.filter(order=>order.status==='delivered'&&new Date(order.updatedAt||order.createdAt||0).toDateString()==day).length);
+    const svg=document.getElementById('riderTripTrendSvg'); if(svg){const max=Math.max(...values,1),points=values.map((value,index)=>[22+index*99.3,198-(value/max*170)]),path=points.map((p,i)=>`${i?'L':'M'}${p[0]},${p[1]}`).join(' ');svg.innerHTML=`<defs><linearGradient id="riderTrend" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#059669" stop-opacity=".28"/><stop offset="1" stop-color="#059669" stop-opacity="0"/></linearGradient></defs><path d="${path} L618,198 L22,198 Z" fill="url(#riderTrend)"/><path d="${path}" fill="none" stroke="#059669" stroke-width="4" stroke-linecap="round"/>${points.map((p,i)=>`<circle cx="${p[0]}" cy="${p[1]}" r="4" fill="#059669"><title>${days[i]}: ${values[i]} trips</title></circle>`).join('')}`;}
+    const counts={};orders.forEach(order=>{const statusName=order.status||'unknown';counts[statusName]=(counts[statusName]||0)+1;});
+    const colors=['#2563eb','#059669','#f59e0b','#ef4444','#8b5cf6','#64748b'];let cursor=0;const segments=Object.entries(counts).map(([name,count],index)=>{const start=cursor;cursor+=count/Math.max(orders.length,1)*100;return `${colors[index%colors.length]} ${start}% ${cursor}%`;});
+    const chart=document.getElementById('riderStatusChart');if(chart)chart.style.background=orders.length?`conic-gradient(${segments.join(',')})`:'#e2e8f0';
+    const legend=document.getElementById('riderStatusLegend');if(legend)legend.innerHTML=Object.entries(counts).map(([name,count],index)=>`<span><i style="background:${colors[index%colors.length]}"></i>${escapeHtml(name)} · ${count}</span>`).join('')||'<span>No deliveries</span>';
 }
 
 const appActivityStatus = document.getElementById('appActivityStatus');
@@ -4364,6 +4418,7 @@ async function refreshRiderOperationalWorkspace() {
             listRiderOperationalOrders()
         ]);
         riderOperationalState.orders = orders;
+        renderRiderLiveDashboard(orders, riderStatus);
         riderOperationalState.online = riderStatus.availability === 'online';
         updateRiderOperationalAvailabilityButton();
         populateRiderOperationalServiceAreas(riderStatus.serviceArea);
@@ -7612,6 +7667,7 @@ async function refreshMerchantLiveOrders() {
     try {
         const { listMerchantOrders } = await import('./modules/customer-auth.js');
         const orders = await listMerchantOrders();
+        renderMerchantLiveDashboard(orders);
         observeNewOrderArrivals('merchant', orders);
         const activeOrderCount = orders.filter(order => ['new', 'preparing', 'ready'].includes(order.status)).length;
         const activeOrdersBadge = document.getElementById('merchantMobileOrdersBadge');
