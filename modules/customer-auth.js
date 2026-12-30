@@ -28,11 +28,18 @@ async function getAuthContext() {
     return authContextPromise;
 }
 
-async function callAppFunction(name, data) {
+async function callAppFunction(name, data, requireAuth = false) {
     const [app, functionsSdk] = await Promise.all([
         getFirebaseApp(),
         import(`${firebaseSdkUrl}/firebase-functions.js`)
     ]);
+    if (requireAuth) {
+        const { auth } = await getAuthContext();
+        await auth.authStateReady();
+        if (!auth.currentUser) {
+            throw new Error('Sign in with an active admin/staff account before opening the dashboard.');
+        }
+    }
     const functions = functionsSdk.getFunctions(app, 'africa-south1');
     const callable = functionsSdk.httpsCallable(functions, name);
     const result = await callable(data);
@@ -365,11 +372,11 @@ export async function listStaffAccounts() {
 }
 
 export async function listAdminAudit() {
-    return callAppFunction('listAdminAudit');
+    return callAppFunction('listAdminAudit', undefined, true);
 }
 
-export async function getAdminDashboardSummary() {
-    return callAppFunction('getAdminDashboardSummary');
+export async function getAdminDashboardSummary(range = 7) {
+    return callAppFunction('getAdminDashboardSummary', { range }, true);
 }
 
 export async function registerRider(profile) {

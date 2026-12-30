@@ -7243,7 +7243,10 @@ function bindAdminDashboardControls() {
     if (!range || range.dataset.bound === 'true') return;
     range.dataset.bound = 'true';
     const refreshDashboard = () => window.renderAdminDashboard?.(adminOperationalOrders, adminOperationalRiders);
-    range.addEventListener('change', refreshDashboard);
+    range.addEventListener('change', () => {
+        refreshDashboard();
+        void loadAdminDashboardSummary(Number(range.value));
+    });
     refresh?.addEventListener('click', () => void refreshAdminLiveOperations());
     exportButton?.addEventListener('click', () => window.exportAdminDashboardCsv?.());
     auditRefresh?.addEventListener('click', () => void loadAdminAudit());
@@ -7277,13 +7280,13 @@ function bindAdminDashboardControls() {
     void loadAdminAudit();
 }
 
-async function loadAdminDashboardSummary() {
+async function loadAdminDashboardSummary(range = 7) {
     const host = document.getElementById('adminDirectoryGrid');
     if (!host) return;
     const set = (id, value) => { const element = document.getElementById(id); if (element) element.textContent = value; };
     try {
         const { getAdminDashboardSummary } = await import('./modules/customer-auth.js');
-        let result = await getAdminDashboardSummary();
+        let result = await getAdminDashboardSummary(range);
         const count = result?.counts || {};
         const summaryIsEmpty = !Object.entries(count)
             .filter(([key]) => key !== 'customerProfiles')

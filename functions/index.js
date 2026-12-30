@@ -152,7 +152,7 @@ export const getPlatformSettings = onCall({ region, maxInstances: 5 }, async req
 });
 
 export const savePlatformSettings = onCall({ region, maxInstances: 5 }, async request => {
-    const administrator = await requireStaffAccount(request, 'admin');
+    const administrator = await requireAdminPermission(request, 'settings');
     const data = request.data || {};
     const deliveryFee = data.deliveryFee;
     const minimumOrder = data.minimumOrder;
@@ -198,6 +198,50 @@ function getKampalaDateTime(date = new Date()) {
         date: `${parts.year}-${parts.month}-${parts.day}`,
         time: `${parts.hour}:${parts.minute}`
     };
+}
+
+function getKampalaDateKey(date = new Date()) {
+    return getKampalaDateTime(date).date;
+}
+
+function getOrderCreatedDateKey(order) {
+    const createdAt = order?.createdAt?.toDate?.() || (order?.createdAt ? new Date(order.createdAt) : null);
+    return createdAt && !Number.isNaN(createdAt.getTime())
+        ? getKampalaDateKey(createdAt)
+        : getKampalaDateKey();
+}
+
+function updateDailyOrderAggregate(transaction, db, dateKey, deltas = {}) {
+    const ref = db.collection('analyticsDaily').doc(dateKey);
+    const fields = {
+        timezone: 'Africa/Kampala',
+        updatedAt: FieldValue.serverTimestamp(),
+        createdAt: FieldValue.serverTimestamp()
+    };
+    for (const [key, value] of Object.entries(deltas)) {
+        if (key.startsWith('statusCounts.')) fields[key] = FieldValue.increment(value);
+        else if (['ordersCreated', 'deliveredOrders', 'cancelledOrders', 'deliveredRevenue', 'averageOrderValue'].includes(key)) {
+            fields[key] = FieldValue.increment(value);
+        }
+    }
+    transaction.set(ref, fields, { merge: true });
+}
+
+function updateOrderStatusAggregate(transaction, db, order, nextStatus) {
+    const createdDate = getOrderCreatedDateKey(order);
+    const previousStatus = String(order.status || 'new');
+    if (previousStatus !== nextStatus) {
+        updateDailyOrderAggregate(transaction, db, createdDate, {
+            [`statusCounts.${previousStatus}`]: -1,
+            [`statusCounts.${nextStatus}`]: 1
+        });
+    }
+    if (nextStatus === 'delivered' && previousStatus !== 'delivered') {
+        updateDailyOrderAggregate(transaction, db, getKampalaDateKey(), {
+            deliveredOrders: 1,
+            deliveredRevenue: Number(order.total) || 0
+        });
+    }
 }
 
 function isMerchantOpenNow(orderingOpen, specialHours) {
@@ -315,7 +359,7 @@ export const saveDeliveryLocation = onCall({ region, maxInstances: 5 }, async re
 });
 
 export const setDeliveryLocationStatus = onCall({ region, maxInstances: 5 }, async request => {
-    await requireStaffAccount(request, 'admin');
+    await requireAdminPermission(request, 'settings');
     const { id, active } = request.data || {};
     if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,120}$/.test(id) || typeof active !== 'boolean') {
         throw new HttpsError('invalid-argument', 'A valid location ID and status are required.');
@@ -506,7 +550,7 @@ export const saveCategory = onCall({ region, maxInstances: 5 }, async request =>
 });
 
 export const setCategoryStatus = onCall({ region, maxInstances: 5 }, async request => {
-    await requireStaffAccount(request, 'admin');
+    await requireAdminPermission(request, 'settings');
     const { id, active } = request.data || {};
     if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,120}$/.test(id) || typeof active !== 'boolean') {
         throw new HttpsError('invalid-argument', 'A valid category ID and status are required.');
@@ -2457,7 +2501,7 @@ export const activateMerchantOrdering = onCall({ region, maxInstances: 5 }, asyn
 });
 
 export const setMerchantApprovalStatus = onCall({ region, maxInstances: 5 }, async request => {
-    await requireStaffAccount(request, 'admin');
+    await requireAdminPermission(request, 'merchants');
     const merchantId = request.data?.merchantId;
     const decision = request.data?.decision;
     if (typeof merchantId !== 'string' || !/^[A-Za-z0-9_-]{1,120}$/.test(merchantId) ||
@@ -2924,6 +2968,10 @@ export const createCashOnDeliveryOrder = onCall({ region, maxInstances: 10 }, as
             updatedAt: FieldValue.serverTimestamp()
         };
         transaction.create(orderRef, orderRecord);
+        updateDailyOrderAggregate(transaction, db, getKampalaDateKey(), {
+            ordersCreated: 1,
+            'statusCounts.new': 1
+        });
         transaction.create(idempotencyRef, {
             orderId: orderRef.id,
             payloadHash,
@@ -3123,6 +3171,10 @@ export const createStaffManualOrder = onCall({ region, maxInstances: 10 }, async
             }]
         };
         transaction.create(orderRef, orderRecord);
+        updateDailyOrderAggregate(transaction, db, getKampalaDateKey(), {
+            ordersCreated: 1,
+            'statusCounts.new': 1
+        });
         transaction.create(requestRef, {
             orderId: orderRef.id,
             merchantId,
@@ -3327,6 +3379,7 @@ export const updateMerchantOrderStatus = onCall({ region, maxInstances: 10 }, as
             statusHistory: appendOrderStatusHistory(order, status, request.auth.uid, 'merchant', reason),
             updatedAt: FieldValue.serverTimestamp()
         });
+        updateOrderStatusAggregate(transaction, db, order, status);
         appendOrderActionLog(transaction, orderRef, {
             action: status,
             actorUid: request.auth.uid,
@@ -3394,6 +3447,16 @@ export const listAdminOperationalOrders = onCall({ region, maxInstances: 5 }, as
 export const getAdminDashboardSummary = onCall({ region, maxInstances: 5 }, async request => {
     await requireAdminPermission(request, 'dashboard');
     const db = getFirestore();
+    const range = [7, 30, 90].includes(Number(request.data?.range))
+        ? Number(request.data.range)
+        : 7;
+    const rangeStart = new Date();
+    rangeStart.setDate(rangeStart.getDate() - (range - 1));
+    const rangeKeys = Array.from({ length: range }, (_, index) => {
+        const date = new Date(rangeStart);
+        date.setDate(rangeStart.getDate() + index);
+        return getKampalaDateKey(date);
+    });
     const count = async query => (await query.count().get()).data().count;
     const [
         staff, admins, riders, merchants, activeMerchants, pendingMerchants,
@@ -3402,7 +3465,8 @@ export const getAdminDashboardSummary = onCall({ region, maxInstances: 5 }, asyn
         locations, activeLocations, globalMenu, activeGlobalMenu,
         merchantMenu, payoutRequests, pendingPayouts,
         ordersSnapshot,
-        merchantMenuSnapshot
+        merchantMenuSnapshot,
+        analyticsSnapshot
     ] = await Promise.all([
         count(db.collection('staffDirectory')),
         count(db.collection('staffDirectory').where('role', '==', 'admin')),
@@ -3426,12 +3490,18 @@ export const getAdminDashboardSummary = onCall({ region, maxInstances: 5 }, asyn
         count(db.collection('staffPayoutRequests')),
         count(db.collection('staffPayoutRequests').where('status', '==', 'pending_admin_review')),
         db.collection('orders').orderBy('createdAt', 'desc').limit(200).get(),
-        db.collectionGroup('menuItems').get()
+        db.collectionGroup('menuItems').get(),
+        db.collection('analyticsDaily').where('__name__', '>=', rangeKeys[0])
+            .where('__name__', '<=', rangeKeys.at(-1)).get()
     ]);
     const activeMerchantMenu = merchantMenuSnapshot.docs.filter(document =>
         document.data().active === true
     ).length;
     const orders = ordersSnapshot.docs.map(document => ({ id: document.id, ...document.data() }));
+    const analytics = analyticsSnapshot.docs.map(document => ({
+        date: document.id,
+        ...document.data()
+    })).sort((left, right) => left.date.localeCompare(right.date));
     const delivered = orders.filter(order => order.status === 'delivered');
     const liveStatuses = ['new', 'preparing', 'ready', 'offered', 'accepted', 'picked-up', 'in-transit'];
     const now = Date.now();
@@ -3458,6 +3528,7 @@ export const getAdminDashboardSummary = onCall({ region, maxInstances: 5 }, asyn
                 ? Math.round(orders.reduce((sum, order) => sum + (Number(order.total) || 0), 0) / orders.length)
                 : 0
         },
+        analytics,
         generatedAt: new Date().toISOString(),
         sourceLimit: 200
     };
@@ -3514,7 +3585,7 @@ export const listAdminOrderActionLogs = onCall({ region, maxInstances: 5 }, asyn
 });
 
 export const confirmManualPayment = onCall({ region, maxInstances: 10 }, async request => {
-    const administrator = await requireStaffAccount(request, 'admin');
+    const administrator = await requireAdminPermission(request, 'orders');
     const orderId = request.data?.orderId;
     const decision = request.data?.decision;
     const reference = typeof request.data?.reference === 'string' ? request.data.reference.trim() : '';
@@ -3616,6 +3687,7 @@ export const adminOverrideOrder = onCall({ region, maxInstances: 5 }, async requ
             statusHistory: appendOrderStatusHistory(order, nextStatus, request.auth.uid, 'admin', reason),
             updatedAt: FieldValue.serverTimestamp()
         });
+        updateOrderStatusAggregate(transaction, db, order, nextStatus);
         const actionLogId = appendOrderActionLog(transaction, orderRef, {
             action,
             actorUid: request.auth.uid,
@@ -3779,7 +3851,7 @@ export const uploadAdminRiderKycDocument = onCall({ region, maxInstances: 5 }, a
 });
 
 export const reviewOperationalRider = onCall({ region, maxInstances: 10 }, async request => {
-    const administrator = await requireStaffAccount(request, 'admin');
+    const administrator = await requireAdminPermission(request, 'riders');
     const riderUid = request.data?.riderUid;
     const decision = request.data?.decision;
     if (typeof riderUid !== 'string' || riderUid.length < 1 || riderUid.length > 128 ||
@@ -4090,6 +4162,7 @@ export const dispatchOrderToRider = onCall({ region, maxInstances: 10 }, async r
             statusHistory: appendOrderStatusHistory(order, 'offered', request.auth.uid, 'admin'),
             updatedAt: FieldValue.serverTimestamp()
         });
+        updateOrderStatusAggregate(transaction, db, order, 'offered');
         appendOrderActionLog(transaction, orderRef, {
             action: riderIsOnline ? 'rider_offer_sent' : 'rider_force_assigned_offline',
             actorUid: request.auth.uid,
@@ -4153,6 +4226,7 @@ export const respondToRiderOffer = onCall({ region, maxInstances: 10 }, async re
                 statusHistory: appendOrderStatusHistory(order, 'ready', request.auth.uid, 'rider', 'Offer expired.'),
                 updatedAt: FieldValue.serverTimestamp()
             });
+            updateOrderStatusAggregate(transaction, db, order, 'ready');
             transaction.update(profileRef, {
                 activeOrderId: FieldValue.delete(),
                 updatedAt: FieldValue.serverTimestamp()
@@ -4180,6 +4254,7 @@ export const respondToRiderOffer = onCall({ region, maxInstances: 10 }, async re
             statusHistory: appendOrderStatusHistory(order, nextStatus, request.auth.uid, 'rider', reason),
             updatedAt: FieldValue.serverTimestamp()
         });
+        updateOrderStatusAggregate(transaction, db, order, nextStatus);
         appendOrderActionLog(transaction, orderRef, {
             action: action === 'accept' ? 'rider_offer_accepted' : 'rider_offer_declined',
             actorUid: request.auth.uid,
@@ -4278,6 +4353,7 @@ export const updateRiderOrderStatus = onCall({ region, maxInstances: 10 }, async
             statusHistory: appendOrderStatusHistory(order, nextStatus, request.auth.uid, 'rider'),
             updatedAt: FieldValue.serverTimestamp()
         });
+        updateOrderStatusAggregate(transaction, db, order, nextStatus);
         appendOrderActionLog(transaction, orderRef, {
             action: nextStatus,
             actorUid: request.auth.uid,
@@ -4712,7 +4788,7 @@ export const listAdminStaffPayoutRequests = onCall({ region, maxInstances: 5 }, 
 });
 
 export const recordAdminManualPayout = onCall({ region, maxInstances: 5 }, async request => {
-    const administrator = await requireStaffAccount(request, 'admin');
+    const administrator = await requireAdminPermission(request, 'payouts');
     const data = request.data || {};
     const requestId = data.requestId;
     const recipient = typeof data.recipient === 'string' ? data.recipient.trim() : '';
@@ -4761,7 +4837,7 @@ export const recordAdminManualPayout = onCall({ region, maxInstances: 5 }, async
 });
 
 export const reviewStaffPayoutRequest = onCall({ region, maxInstances: 10 }, async request => {
-    const administrator = await requireStaffAccount(request, 'admin');
+    const administrator = await requireAdminPermission(request, 'payouts');
     const requestId = request.data?.requestId;
     const decision = request.data?.decision;
     const reference = typeof request.data?.reference === 'string' ? request.data.reference.trim() : '';
