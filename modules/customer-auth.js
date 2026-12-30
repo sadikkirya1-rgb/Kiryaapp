@@ -368,6 +368,10 @@ export async function listAdminAudit() {
     return callAppFunction('listAdminAudit');
 }
 
+export async function getAdminDashboardSummary() {
+    return callAppFunction('getAdminDashboardSummary');
+}
+
 export async function registerRider(profile) {
     return callAppFunction('registerRider', profile);
 }

@@ -7273,7 +7273,111 @@ function bindAdminDashboardControls() {
         }
     });
     loadSavedDashboardFilters();
+    void loadAdminDashboardSummary();
     void loadAdminAudit();
+}
+
+async function loadAdminDashboardSummary() {
+    const host = document.getElementById('adminDirectoryGrid');
+    if (!host) return;
+    const set = (id, value) => { const element = document.getElementById(id); if (element) element.textContent = value; };
+    try {
+        const { getAdminDashboardSummary } = await import('./modules/customer-auth.js');
+        let result = await getAdminDashboardSummary();
+        const count = result?.counts || {};
+        const summaryIsEmpty = !Object.entries(count)
+            .filter(([key]) => key !== 'customerProfiles')
+            .some(([, value]) => Number(value) > 0);
+        if (summaryIsEmpty) {
+            const api = await import('./modules/customer-auth.js');
+            const [
+                staffResult, merchantResult, customerResult, riderResult,
+                categoryResult, locationResult, globalMenuResult,
+                merchantMenuResult, payoutResult
+            ] = await Promise.allSettled([
+                api.listStaffAccounts(),
+                api.listAdminMerchantCatalog(),
+                api.listAdminCustomerRecords(),
+                api.listAdminOperationalRiders(),
+                api.listAdminCategories(),
+                api.listAdminDeliveryLocations(),
+                api.listAdminGlobalMenuItems(),
+                api.listAdminMerchantMenu(),
+                api.listAdminStaffPayoutRequests()
+            ]);
+            const value = settled => settled.status === 'fulfilled' ? settled.value : null;
+            const staff = value(staffResult)?.accounts || [];
+            const merchants = value(merchantResult) || [];
+            const customers = value(customerResult)?.customers || [];
+            const riders = value(riderResult) || [];
+            const categories = value(categoryResult) || [];
+            const locations = value(locationResult) || [];
+            const globalMenu = value(globalMenuResult)?.items || [];
+            const merchantMenuValue = value(merchantMenuResult);
+            const merchantMenu = Array.isArray(merchantMenuValue)
+                ? merchantMenuValue
+                : merchantMenuValue?.items || [];
+            const payoutValue = value(payoutResult);
+            const payouts = payoutValue?.requests || payoutValue?.records || [];
+            result = {
+                counts: {
+                    staff: staff.length,
+                    admins: staff.filter(item => item.role === 'admin').length,
+                    riders: staff.filter(item => item.role === 'rider').length,
+                    merchants: merchants.length,
+                    activeMerchants: merchants.filter(item => item.status === 'active').length,
+                    pendingMerchants: merchants.filter(item => item.status === 'pending').length,
+                    customers: customers.length,
+                    onlineRiders: riders.filter(item => item.availability === 'online').length,
+                    verifiedRiders: riders.filter(item => item.verificationStatus === 'verified').length,
+                    businessCategories: categories.filter(item => item.kind === 'business').length,
+                    activeBusinessCategories: categories.filter(item => item.kind === 'business' && item.active === true).length,
+                    menuCategories: categories.filter(item => item.kind === 'cuisine').length,
+                    activeMenuCategories: categories.filter(item => item.kind === 'cuisine' && item.active === true).length,
+                    locations: locations.length,
+                    activeLocations: locations.filter(item => item.active === true).length,
+                    globalMenu: globalMenu.length,
+                    activeGlobalMenu: globalMenu.filter(item => item.active === true).length,
+                    merchantMenu: merchantMenu.length,
+                    activeMerchantMenu: merchantMenu.filter(item => item.active === true).length,
+                    payoutRequests: payouts.length,
+                    pendingPayouts: payouts.filter(item =>
+                        item.status === 'pending_admin_review' || item.status === 'pending'
+                    ).length
+                },
+                generatedAt: new Date().toISOString(),
+                fallback: true
+            };
+        }
+        const fallbackCount = result?.counts || {};
+        set('adminCountStaff', String(fallbackCount.staff || 0));
+        set('adminCountAdmins', `${fallbackCount.admins || 0} admins`);
+        set('adminCountMerchants', String(fallbackCount.merchants || 0));
+        set('adminCountActiveMerchants', `${fallbackCount.activeMerchants || 0} active`);
+        set('adminCountCustomers', String(fallbackCount.customers || 0));
+        set('adminCountCustomerProfiles', String(fallbackCount.customerProfiles || 0));
+        set('adminCountRiders', String(fallbackCount.riders || 0));
+        set('adminCountOnlineRiders', `${fallbackCount.onlineRiders || 0} online`);
+        set('adminCountBusinessCategories', String(fallbackCount.businessCategories || 0));
+        set('adminCountActiveBusinessCategories', `${fallbackCount.activeBusinessCategories || 0} active`);
+        set('adminCountMenuCategories', String(fallbackCount.menuCategories || 0));
+        set('adminCountActiveMenuCategories', `${fallbackCount.activeMenuCategories || 0} active`);
+        set('adminCountGlobalMenu', String(fallbackCount.globalMenu || 0));
+        set('adminCountActiveGlobalMenu', `${fallbackCount.activeGlobalMenu || 0} active`);
+        set('adminCountMerchantMenu', String(fallbackCount.merchantMenu || 0));
+        set('adminCountActiveMerchantMenu', `${fallbackCount.activeMerchantMenu || 0} active`);
+        set('adminCountLocations', String(fallbackCount.locations || 0));
+        set('adminCountActiveLocations', `${fallbackCount.activeLocations || 0} active`);
+        set('adminCountVerifiedRiders', String(fallbackCount.verifiedRiders || 0));
+        set('adminCountPayoutRequests', String(fallbackCount.payoutRequests || 0));
+        set('adminCountPendingPayouts', `${fallbackCount.pendingPayouts || 0} pending`);
+        set('adminCountPendingMerchants', String(fallbackCount.pendingMerchants || 0));
+        set('adminDirectoryGenerated', result?.generatedAt ? `Live · ${new Date(result.generatedAt).toLocaleTimeString('en-UG')}` : 'Live');
+    } catch (error) {
+        console.error('Unable to load dashboard summary.', error);
+        host.querySelectorAll('strong').forEach(element => { element.textContent = '—'; });
+        set('adminDirectoryGenerated', 'Unavailable');
+    }
 }
 
 function loadSavedDashboardFilters() {

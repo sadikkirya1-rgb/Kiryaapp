@@ -3391,6 +3391,74 @@ export const listAdminOperationalOrders = onCall({ region, maxInstances: 5 }, as
     };
 });
 
+export const getAdminDashboardSummary = onCall({ region, maxInstances: 5 }, async request => {
+    await requireAdminPermission(request, 'dashboard');
+    const db = getFirestore();
+    const count = async query => (await query.count().get()).data().count;
+    const [
+        staff, admins, riders, merchants, activeMerchants, pendingMerchants,
+        customers, customerProfiles, onlineRiders, verifiedRiders,
+        businessCategories, activeBusinessCategories, menuCategories, activeMenuCategories,
+        locations, activeLocations, globalMenu, activeGlobalMenu,
+        merchantMenu, activeMerchantMenu, payoutRequests, pendingPayouts,
+        ordersSnapshot
+    ] = await Promise.all([
+        count(db.collection('staffDirectory')),
+        count(db.collection('staffDirectory').where('role', '==', 'admin')),
+        count(db.collection('staffDirectory').where('role', '==', 'rider')),
+        count(db.collection('merchants')),
+        count(db.collection('merchants').where('status', '==', 'active')),
+        count(db.collection('merchants').where('status', '==', 'pending')),
+        count(db.collection('adminCustomerDirectory')),
+        count(db.collection('customerProfiles')),
+        count(db.collection('riderProfiles').where('availability', '==', 'online')),
+        count(db.collection('riderProfiles').where('verificationStatus', '==', 'verified')),
+        count(db.collection(categoryCollection).where('kind', '==', 'business')),
+        count(db.collection(categoryCollection).where('kind', '==', 'business').where('active', '==', true)),
+        count(db.collection(categoryCollection).where('kind', '==', 'cuisine')),
+        count(db.collection(categoryCollection).where('kind', '==', 'cuisine').where('active', '==', true)),
+        count(db.collection(deliveryLocationCollection)),
+        count(db.collection(deliveryLocationCollection).where('active', '==', true)),
+        count(db.collection('globalMenuItems')),
+        count(db.collection('globalMenuItems').where('active', '==', true)),
+        count(db.collectionGroup('menuItems')),
+        count(db.collectionGroup('menuItems').where('active', '==', true)),
+        count(db.collection('staffPayoutRequests')),
+        count(db.collection('staffPayoutRequests').where('status', '==', 'pending_admin_review')),
+        db.collection('orders').orderBy('createdAt', 'desc').limit(200).get()
+    ]);
+    const orders = ordersSnapshot.docs.map(document => ({ id: document.id, ...document.data() }));
+    const delivered = orders.filter(order => order.status === 'delivered');
+    const liveStatuses = ['new', 'preparing', 'ready', 'offered', 'accepted', 'picked-up', 'in-transit'];
+    const now = Date.now();
+    return {
+        counts: {
+            staff, admins, riders, merchants, activeMerchants, pendingMerchants,
+            customers, customerProfiles, onlineRiders, verifiedRiders,
+            businessCategories, activeBusinessCategories, menuCategories, activeMenuCategories,
+            locations, activeLocations, globalMenu, activeGlobalMenu,
+            merchantMenu, activeMerchantMenu, payoutRequests, pendingPayouts
+        },
+        operational: {
+            latestOrders: orders.length,
+            liveOrders: orders.filter(order => liveStatuses.includes(order.status)).length,
+            readyOrders: orders.filter(order => ['ready', 'offered'].includes(order.status)).length,
+            deliveredOrders: delivered.length,
+            cancelledOrders: orders.filter(order => ['cancelled', 'incident', 'failed'].includes(order.status)).length,
+            lateOrders: orders.filter(order =>
+                liveStatuses.includes(order.status) &&
+                now - (order.updatedAt?.toMillis?.() || order.createdAt?.toMillis?.() || now) > 30 * 60 * 1000
+            ).length,
+            deliveredRevenue: delivered.reduce((sum, order) => sum + (Number(order.total) || 0), 0),
+            averageOrderValue: orders.length
+                ? Math.round(orders.reduce((sum, order) => sum + (Number(order.total) || 0), 0) / orders.length)
+                : 0
+        },
+        generatedAt: new Date().toISOString(),
+        sourceLimit: 200
+    };
+});
+
 export const listAdminAudit = onCall({ region, maxInstances: 5 }, async request => {
     await requireAdminPermission(request, 'audit');
     const snapshot = await getFirestore().collection('adminAuditLog')
