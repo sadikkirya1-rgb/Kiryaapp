@@ -224,8 +224,8 @@ try {
         localStorage.setItem(legacyPrototypeStorageKey, 'complete');
     }
 } catch (error) {
-    console.error('Unable to clear legacy browser-only prototype records.', error);
-    showToast('Old local demo records could not be cleared from this browser.');
+    console.error('Unable to clear legacy browser records.', error);
+    showToast('Legacy browser records could not be cleared from this browser.');
 }
 
 const defaultAdminSettings = {
@@ -5401,7 +5401,9 @@ function getOrderWhatsAppUrl(phone, order, recipient) {
 function getAdminOrderOverrideActions(order) {
     const availableActions = {
         new: [['accept', 'Accept order for store'], ['cancelled', 'Cancel order']],
-        preparing: [['ready', 'Mark ready for pickup'], ['cancelled', 'Cancel order']],
+        preparing: order.adminAccepted
+            ? [['ready', 'Mark ready for pickup'], ['cancelled', 'Cancel order']]
+            : [['accept', 'Accept order for store'], ['ready', 'Mark ready for pickup'], ['cancelled', 'Cancel order']],
         ready: [['cancelled', 'Cancel order']],
         offered: [['cancelled', 'Cancel order']],
         accepted: [['arrived', 'Mark arrived at store']],
@@ -7969,6 +7971,74 @@ function bindMerchantLiveOrderInbox() {
     refreshMerchantLiveOrders();
 }
 
+let merchantServerActiveOrders = [];
+let merchantServerActiveOrdersLoaded = false;
+
+function renderMerchantServerActiveOrders() {
+    const list = document.getElementById('merchantActiveOrderList');
+    if (!list) return;
+    const query = (document.getElementById('merchantActiveOrderSearch')?.value || '').trim().toLocaleLowerCase();
+    const status = document.getElementById('merchantActiveOrderFilter')?.value || 'all';
+    const activeOrders = merchantServerActiveOrders.filter(order =>
+        ['new', 'preparing', 'ready'].includes(order.status)
+    );
+    const filteredOrders = activeOrders.filter(order =>
+        (status === 'all' || order.status === status) &&
+        `${order.id} ${order.customerName} ${order.items?.map(item => item.name).join(' ') || ''}`
+            .toLocaleLowerCase().includes(query)
+    );
+    const activeCount = activeOrders.length;
+    const badge = document.getElementById('merchantActiveOrdersBadge');
+    const navCount = document.getElementById('merchantActiveOrdersNavCount');
+    const mobileBadge = document.getElementById('merchantMobileOrdersBadge');
+    if (badge) badge.textContent = String(activeCount);
+    if (navCount) navCount.textContent = String(activeCount);
+    if (mobileBadge) {
+        mobileBadge.textContent = String(activeCount);
+        mobileBadge.hidden = activeCount === 0;
+    }
+    if (!filteredOrders.length) {
+        list.innerHTML = `<div class="merchant-active-orders-empty">${query || status !== 'all' ? 'No active orders match these filters.' : 'No live orders are assigned to this business.'}</div>`;
+        return;
+    }
+    list.innerHTML = `<div class="table-wrap merchant-record-table-wrap"><table class="merchant-record-table"><thead><tr><th>Order</th><th>Customer</th><th>Received</th><th>Items</th><th>Delivery address</th><th>Status</th><th>Total</th><th>Actions</th></tr></thead><tbody>${filteredOrders.map(order => {
+        const items = formatOrderItems(order.items);
+        const actions = order.status === 'new'
+            ? '<span class="merchant-muted">Waiting for app admin acceptance.</span>'
+            : order.status === 'preparing' && order.adminAccepted
+                ? `<button class="primary" type="button" data-live-order-id="${escapeMerchantText(order.id)}" data-live-order-status="ready">Mark ready</button><button class="danger" type="button" data-live-order-id="${escapeMerchantText(order.id)}" data-live-order-status="cancelled">Cancel</button>`
+                : order.status === 'preparing'
+                    ? '<span class="merchant-muted">Waiting for app admin acceptance.</span>'
+                    : '<span class="merchant-muted">Waiting for rider dispatch.</span>';
+        const statusLabel = { new: 'New order', preparing: 'Preparing', ready: 'Ready for pickup' }[order.status];
+        return `<tr data-order-id="${escapeMerchantText(order.id)}">
+          <td><strong>${escapeMerchantText(order.id)}</strong></td>
+          <td>${escapeMerchantText(order.customerName || 'Customer')}</td>
+          <td>${escapeMerchantText(order.createdAt ? new Date(order.createdAt).toLocaleString() : '—')}</td>
+          <td>${items || 'No order items recorded'}</td>
+          <td>${escapeMerchantText(order.deliveryAddress || 'Delivery address unavailable')}</td>
+          <td><span class="merchant-status-pill ${order.status === 'ready' ? 'delivered' : 'pending'}">${escapeMerchantText(statusLabel)}</span><small>${escapeMerchantText(getOrderQueueProjection(order.status).queueLabel)} · ${escapeMerchantText(getOrderQueueProjection(order.status).nextAction)}</small></td>
+          <td>${formatMerchantCurrency(order.total)}</td>
+          <td><div class="merchant-active-order-actions">${actions}</div></td>
+        </tr>`;
+    }).join('')}</tbody></table></div>`;
+}
+
+async function refreshMerchantServerActiveOrders() {
+    const list = document.getElementById('merchantActiveOrderList');
+    if (!list) return;
+    list.textContent = 'Loading live orders…';
+    try {
+        const { listMerchantOrders } = await import('./modules/customer-auth.js');
+        merchantServerActiveOrders = await listMerchantOrders();
+        merchantServerActiveOrdersLoaded = true;
+        renderMerchantServerActiveOrders();
+    } catch (error) {
+        console.error('Unable to load merchant active orders.', error);
+        list.innerHTML = `<div class="merchant-active-orders-empty">${escapeMerchantText(error.message || 'Live orders could not be loaded.')}</div>`;
+    }
+}
+
 async function refreshMerchantLiveOrders() {
     const list = document.getElementById('merchantLiveOrderList');
     const refreshButton = document.getElementById('merchantLiveOrderRefresh');
@@ -7986,6 +8056,7 @@ async function refreshMerchantLiveOrders() {
             activeOrdersBadge.textContent = String(activeOrderCount);
             activeOrdersBadge.hidden = activeOrderCount === 0;
         }
+
         const sidebarOrdersCount = document.getElementById('merchantActiveOrdersNavCount');
         if (sidebarOrdersCount) sidebarOrdersCount.textContent = String(activeOrderCount);
         if (!orders.length) {
@@ -7995,10 +8066,12 @@ async function refreshMerchantLiveOrders() {
         list.innerHTML = orders.map(order => {
             const items = formatOrderItems(order.items);
             const actions = order.status === 'new'
-                ? `<button class="mini-btn" type="button" data-live-order-id="${escapeMerchantText(order.id)}" data-live-order-status="preparing">Accept · preparing</button><button class="mini-btn danger" type="button" data-live-order-id="${escapeMerchantText(order.id)}" data-live-order-status="cancelled">Cancel</button>`
-                : order.status === 'preparing'
+                ? '<span class="merchant-muted">Waiting for app admin acceptance.</span>'
+                : order.status === 'preparing' && order.adminAccepted
                     ? `<button class="mini-btn" type="button" data-live-order-id="${escapeMerchantText(order.id)}" data-live-order-status="ready">Mark ready</button><button class="mini-btn danger" type="button" data-live-order-id="${escapeMerchantText(order.id)}" data-live-order-status="cancelled">Cancel</button>`
-                    : '';
+                    : order.status === 'preparing'
+                        ? '<span class="merchant-muted">Waiting for app admin acceptance.</span>'
+                        : '';
             return `<article class="merchant-active-order-card">
               <div class="merchant-active-order-heading"><strong>${escapeMerchantText(order.id)} · ${escapeMerchantText(order.customerName || 'Customer')}</strong><span>${escapeMerchantText(order.status)}</span></div>
               <p>${items}</p>
@@ -9704,7 +9777,7 @@ function recordMarketplacePayout(deliveryId) {
     renderAdminMarketplacePayouts();
     renderAdminMarketplaceAudit();
     renderMerchantMarketplaceNotifications();
-    showToast('Manual payout record saved. This prototype did not transfer funds.');
+    showToast('Manual payout record saved. The payout provider is not configured.');
 }
 
 function reviewAdminRider(partnerId, action) {
@@ -12381,7 +12454,7 @@ function recordMerchantDeliveryStatus(delivery, status, actor = 'Merchant staff'
             status: 'Delivered',
             statusHistory: [
                 ...(order.statusHistory || []),
-                { status: 'Delivered', at: updatedAt, actor: 'Rider (simulated)' }
+                { status: 'Delivered', at: updatedAt, actor: 'Rider' }
             ],
             date: `Today, ${order.received}`,
             statusColor: '#019E81',
@@ -12544,7 +12617,7 @@ function renderMerchantDeliveries() {
             const partner = merchantAssignmentPartner(delivery);
             const isAwaitingResponse = delivery.status === 'offered';
             const statusActions = isAwaitingResponse
-                ? `<button class="merchant-record-action" type="button" data-delivery-status="${delivery.id}" data-next-status="accepted" data-actor="Rider (simulated)">Accept offer (demo)</button><button class="merchant-record-action danger" type="button" data-delivery-status="${delivery.id}" data-next-status="declined" data-actor="Rider (simulated)">Decline offer (demo)</button>${overdue ? `<button class="merchant-record-action danger" type="button" data-delivery-status="${delivery.id}" data-next-status="declined" data-actor="Merchant staff">No response - reassign</button>` : ''}`
+                ? `${overdue ? `<button class="merchant-record-action danger" type="button" data-delivery-status="${delivery.id}" data-next-status="declined" data-actor="Merchant staff">No response - reassign</button>` : ''}`
                 : nextStatuses.length
                     ? `<select aria-label="Update ${escapeMerchantText(delivery.order)} status" data-delivery-status="${delivery.id}"><option value="">Update status</option>${nextStatuses.map(status => `<option value="${status}">${merchantDeliveryStatusLabels[status]}</option>`).join('')}</select>`
                     : '';
@@ -12888,7 +12961,7 @@ document.getElementById('merchantDeliveryForm').addEventListener('submit', event
     renderMerchantPartners();
     renderMerchantActiveOrders();
     updateMerchantOrderMetrics();
-    showToast(existingDelivery ? 'Rider offer updated.' : 'Delivery offer sent to rider (demo).');
+    showToast(existingDelivery ? 'Rider offer updated.' : 'Delivery offer sent to rider.');
 });
 
 document.getElementById('merchantDeliveryRows').addEventListener('click', event => {
@@ -13339,10 +13412,28 @@ function renderMerchantActiveOrders() {
     });
 }
 
-document.getElementById('merchantActiveOrderSearch').addEventListener('input', renderMerchantActiveOrders);
-document.getElementById('merchantActiveOrderFilter').addEventListener('change', renderMerchantActiveOrders);
+function refreshMerchantActiveOrderView() {
+    if (merchantServerActiveOrdersLoaded) renderMerchantServerActiveOrders();
+    else renderMerchantActiveOrders();
+}
+
+document.getElementById('merchantActiveOrderSearch').addEventListener('input', refreshMerchantActiveOrderView);
+document.getElementById('merchantActiveOrderFilter').addEventListener('change', refreshMerchantActiveOrderView);
 
 document.getElementById('merchantActiveOrderList')?.addEventListener('click', event => {
+    const liveButton = event.target.closest('[data-live-order-status]');
+    if (liveButton) {
+        const orderId = liveButton.dataset.liveOrderId;
+        const status = liveButton.dataset.liveOrderStatus;
+        if (status === 'cancelled') {
+            popupConfirm('Cancel this order?', `Order ${orderId} will be cancelled.`, 'Cancel order', 'destructive').then(confirmed => {
+                if (confirmed) void updateMerchantServerActiveOrder(orderId, status);
+            });
+        } else {
+            void updateMerchantServerActiveOrder(orderId, status);
+        }
+        return;
+    }
     const button = event.target.closest('[data-active-order-action]');
     const card = button?.closest('[data-order-id]');
     if (!button || !card) return;
@@ -13410,6 +13501,21 @@ document.getElementById('merchantActiveOrderList')?.addEventListener('click', ev
     updateMerchantOrderMetrics();
     showToast(`Order ${order.id} ${action === 'decline' ? 'declined' : action === 'complete' ? 'completed' : nextStatus === 'ready' ? 'marked ready' : 'accepted'}.`);
 });
+
+async function updateMerchantServerActiveOrder(orderId, status) {
+    const finishActivity = beginAppActivity('Updating the order…');
+    try {
+        const { updateMerchantOrderStatus } = await import('./modules/customer-auth.js');
+        await updateMerchantOrderStatus(orderId, status);
+        showToast(`Order ${orderId} updated.`);
+        await refreshMerchantServerActiveOrders();
+    } catch (error) {
+        console.error('Unable to update merchant active order.', error);
+        showToast(error.message || 'The order status could not be updated.');
+    } finally {
+        finishActivity();
+    }
+}
 
 let dummyPastOrders = loadMerchantCollection('kiryaMerchantPastOrders', [], order =>
     order && typeof order.id === 'string' && typeof order.date === 'string' &&
@@ -13502,27 +13608,41 @@ function updateMerchantOrderMetrics() {
     if (dailySalesChartInstance || topItemsChartInstance || orderStatusChartInstance) updateMerchantAnalytics();
 }
 
-function renderMerchantOrders() {
+async function renderMerchantOrders() {
     merchantOrdersList.innerHTML = '';
     const search = document.getElementById('merchantPastOrderSearch').value.trim().toLowerCase();
     const status = document.getElementById('merchantPastOrderFilter').value;
-    const filtered = dummyPastOrders.filter(order =>
-        (status === 'all' || order.status === status) &&
-        `${order.id} ${order.date} ${order.customer || ''} ${order.items}`.toLowerCase().includes(search)
-    );
+    let orders;
+    try {
+        const { listMerchantOrders } = await import('./modules/customer-auth.js');
+        orders = await listMerchantOrders();
+    } catch (error) {
+        console.error('Unable to load merchant order history.', error);
+        merchantOrdersList.innerHTML = `<tr><td class="merchant-record-empty" colspan="7">${escapeMerchantText(error.message || 'Order history could not be loaded.')}</td></tr>`;
+        return;
+    }
+    const filtered = orders.filter(order => {
+        const orderStatus = order.status === 'delivered' ? 'Delivered' : order.status === 'cancelled' ? 'Cancelled' : '';
+        const items = formatOrderItems(order.items);
+        return (status === 'all' || orderStatus === status) &&
+            `${order.id} ${order.createdAt || ''} ${order.customerName || ''} ${items}`.toLowerCase().includes(search) &&
+            ['delivered', 'cancelled'].includes(order.status);
+    });
     merchantOrdersList.innerHTML = filtered.length
         ? filtered.map(order => {
             const orderTimeline = (order.statusHistory || []).map(item => {
-                const labels = { new: 'New', preparing: 'Preparing', ready: 'Ready', completed: 'Delivered', declined: 'Cancelled' };
-                return `<li><strong>${escapeMerchantText(labels[item.status] || item.status)}</strong> - ${escapeMerchantText(new Date(item.at).toLocaleString())}<span>${escapeMerchantText(item.actor || 'Merchant staff')}</span>${item.reason ? `<p>${escapeMerchantText(item.reason)}</p>` : ''}</li>`;
+                const labels = { new: 'New', preparing: 'Preparing', ready: 'Ready', delivered: 'Delivered', cancelled: 'Cancelled' };
+                return `<li><strong>${escapeMerchantText(labels[item.status] || item.status)}</strong> - ${escapeMerchantText(item.at ? new Date(item.at).toLocaleString() : 'Timestamp pending')}<span>${escapeMerchantText(item.actorRole || 'Merchant staff')}</span>${item.reason ? `<p>${escapeMerchantText(item.reason)}</p>` : ''}</li>`;
             }).join('');
+            const orderStatus = order.status === 'delivered' ? 'Delivered' : 'Cancelled';
+            const items = formatOrderItems(order.items);
             return `
             <tr>
-              <td>${escapeMerchantText(order.id)}</td><td>${escapeMerchantText(order.date)}</td>
-              <td>${escapeMerchantText(order.customer || '—')}</td>
-              <td>${escapeMerchantText(order.fulfillment === 'delivery' ? 'Delivery' : order.table ? `Dine-in (table ${order.table})` : '—')}</td>
-              <td>${escapeMerchantText(order.items)}</td><td>${escapeMerchantText(order.total)}</td>
-              <td><span class="merchant-status-pill ${order.status === 'Delivered' ? 'delivered' : 'cancelled'}">${escapeMerchantText(order.status)}</span>${orderTimeline ? `<details class="merchant-customer-history"><summary>Order timeline</summary><ul>${orderTimeline}</ul></details>` : ''}${order.cancellationReason ? `<p>${escapeMerchantText(order.cancellationReason)}</p>` : ''}</td>
+              <td>${escapeMerchantText(order.id)}</td><td>${escapeMerchantText(order.createdAt ? new Date(order.createdAt).toLocaleString() : '—')}</td>
+              <td>${escapeMerchantText(order.customerName || '—')}</td>
+              <td>${escapeMerchantText(order.fulfillment === 'delivery' ? 'Delivery' : 'Dine-in')}</td>
+              <td>${items || '—'}</td><td>${formatMerchantCurrency(order.total)}</td>
+              <td><span class="merchant-status-pill ${orderStatus === 'Delivered' ? 'delivered' : 'cancelled'}">${escapeMerchantText(orderStatus)}</span>${orderTimeline ? `<details class="merchant-customer-history"><summary>Order timeline</summary><ul>${orderTimeline}</ul></details>` : ''}${order.cancellationReason ? `<p>${escapeMerchantText(order.cancellationReason)}</p>` : ''}</td>
             </tr>
         `}).join('')
         : '<tr><td class="merchant-record-empty" colspan="7">No orders match your filters.</td></tr>';
@@ -13542,7 +13662,7 @@ function openMerchantActiveOrders() {
         .forEach(screen => screen?.classList.remove('active'));
     setMerchantNavView('active-orders');
     merchantActiveOrdersScreen?.classList.add('active');
-    renderMerchantActiveOrders();
+    void refreshMerchantServerActiveOrders();
 }
 
 renderMerchantActiveOrders();

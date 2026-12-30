@@ -10,7 +10,6 @@ const orderTransitions = Object.freeze({
         'in-transit': ['delivered']
     }),
     merchant: Object.freeze({
-        new: ['preparing', 'cancelled'],
         preparing: ['ready', 'cancelled']
     }),
     rider: Object.freeze({
@@ -40,6 +39,7 @@ const adminOverrideTransitions = Object.freeze({
 });
 
 export function getAdminOverrideStatus(action, currentStatus) {
+    if (action === 'accept' && currentStatus === 'preparing') return 'preparing';
     const transition = adminOverrideTransitions[action];
     if (!transition) return null;
     const allowedCurrentStatuses = Array.isArray(transition.current)

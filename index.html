@@ -715,7 +715,7 @@
     <!-- Content populated by JS -->
   </div>
   <div class="checkout-footer">
-    <p class="checkout-demo-note">Cash on delivery. Review the full price before placing your order. <a href="/customer-terms.html">Terms</a> · <a href="/customer-privacy.html">Privacy</a></p>
+    <p class="checkout-production-note">Cash on delivery. Review the full price before placing your order. <a href="/customer-terms.html">Terms</a> · <a href="/customer-privacy.html">Privacy</a></p>
     <button class="place-order-btn" id="placeOrderBtn" type="button">Place order</button>
   </div>
 </div>
@@ -1092,7 +1092,7 @@
   <section id="riderAccountView" class="rider-secondary-view" hidden>
     <header><span>RIDER PROFILE</span><h2>Account &amp; availability</h2></header>
     <button class="mini-btn" type="button" data-auth-sign-out>Sign out</button>
-    <p class="rider-prototype-note">Your rider identity and delivery assignments are managed by your verified server account.</p>
+    <p class="rider-server-note">Your rider identity and delivery assignments are managed by your verified server account.</p>
     <label for="riderPartnerSelect">Rider account</label>
     <select id="riderPartnerSelect" class="rider-partner-select"></select>
     <div class="rider-account-summary"><span>Vehicle</span><strong id="riderVehicleSummary">—</strong></div>
@@ -1411,22 +1411,6 @@
                 <button class="ghost-btn" id="adminRiderCancel" type="button" hidden>Cancel edit</button>
               </div>
             </form>
-            <p class="admin-rider-review-note" hidden>Legacy local demo rider records are hidden from production operations.</p>
-            <div class="section-header admin-vendor-table-heading" hidden>
-              <h3>Legacy local demo rider records</h3>
-              <div class="admin-vendor-controls">
-                <label class="merchant-visually-hidden" for="adminRiderSearch">Search riders</label>
-                <input id="adminRiderSearch" type="search" placeholder="Search name, phone, vehicle, or area" />
-                <label class="merchant-visually-hidden" for="adminRiderFilter">Filter riders by account status</label>
-                <select id="adminRiderFilter"><option value="all">All account statuses</option><option value="active">Active</option><option value="inactive">Inactive</option></select>
-              </div>
-            </div>
-            <div class="table-wrap admin-vendor-table-wrap" hidden>
-              <table class="admin-table admin-vendor-table">
-                <thead><tr><th>Rider</th><th>Contact</th><th>Vehicle</th><th>Service area</th><th>Verification / account</th><th>Actions</th></tr></thead>
-                <tbody id="adminRiderTableBody" aria-live="polite"></tbody>
-              </table>
-            </div>
             <div class="section-header admin-vendor-table-heading">
               <h3>Cloud rider accounts &amp; KYC</h3>
             </div>
@@ -1443,7 +1427,7 @@
           <div class="dashboard-card">
             <div class="section-header">
               <h3>Delivery marketplace map</h3>
-              <span class="tiny-pill">Uganda demo network</span>
+              <span class="tiny-pill">Live delivery network</span>
             </div>
             <div class="admin-map-controls">
               <label>Job status<select id="adminMapStatusFilter"><option value="all">All jobs</option><option value="available">Available</option><option value="requested">Requested</option><option value="approved">Approved</option></select></label>
@@ -1458,7 +1442,7 @@
               <label><input id="adminMapShowItems" type="checkbox" checked /> Items</label>
               <label><input id="adminMapShowDropoffs" type="checkbox" checked /> Drop-offs</label>
             </div>
-            <p id="adminMapDataStatus" class="admin-map-data-status" role="status">Sample and live map data are labeled on each rider marker.</p>
+            <p id="adminMapDataStatus" class="admin-map-data-status" role="status">Live map data is shown on each rider marker.</p>
             <div id="adminMarketplaceMap" class="admin-marketplace-map" role="region" aria-label="Map of available items, vendors, delivery destinations, and rider partners"></div>
             <div class="admin-marketplace-map-legend" aria-label="Map legend">
               <span><i class="admin-map-icon">🏍️</i> Bike rider</span>
@@ -1868,7 +1852,7 @@
     <section class="merchant-record-panel merchant-pickup-settings" aria-labelledby="merchantPickupAddressHeading">
       <div class="merchant-section-heading"><h2 id="merchantPickupAddressHeading">Vendor registration &amp; delivery areas</h2></div>
       <p>Register your store location and select every town or city you deliver to. Customers will only see your store when their selected delivery town is covered.</p>
-      <p class="merchant-vendor-prototype-note">Business details and catalog are managed through the server-backed admin onboarding process.</p>
+      <p class="merchant-server-note">Business details and catalog are managed through the server-backed admin onboarding process.</p>
       <div class="merchant-profile-grid">
         <label>Business name<input id="merchantBusinessName" type="text" maxlength="120" autocomplete="organization" required></label>
         <label>Business type<select id="merchantBusinessCategory" required><option value="">Select business type</option><option value="Restaurant">Restaurant</option><option value="Pharmacy">Pharmacy</option><option value="Bar">Bar</option><option value="Grocery">Grocery</option><option value="Retail">Retail</option><option value="Other">Other</option></select></label>
@@ -2116,7 +2100,7 @@
       <div class="merchant-section-heading"><h2>Completed-order sales</h2><button class="mini-btn" id="merchantEarningsRefresh" type="button">Refresh</button></div>
       <p id="merchantEarningsStatus" role="status" aria-live="polite">Loading completed orders…</p>
       <strong id="merchantCompletedSales" class="merchant-earnings-total">UGX —</strong>
-      <p class="merchant-vendor-prototype-note">This is gross completed-order value, not a payout statement. Mobile Money or bank payouts are unavailable until the platform payout provider and commission policy are configured.</p>
+      <p class="merchant-server-note">This is gross completed-order value, not a payout statement. Mobile Money or bank payouts are unavailable until the platform payout provider and commission policy are configured.</p>
     </section>
   </div>
 </div>
@@ -2133,7 +2117,7 @@
     </section>
     <section class="merchant-record-panel">
       <div class="merchant-section-heading"><h2>Store offers</h2></div>
-      <p class="merchant-vendor-prototype-note">Offers are stored in Firebase. They do not change customer checkout prices until discount redemption rules are enabled.</p>
+      <p class="merchant-server-note">Offers are stored in Firebase. They do not change customer checkout prices until discount redemption rules are enabled.</p>
       <div class="merchant-record-table-wrap"><table class="merchant-record-table"><thead><tr><th>Offer</th><th>Discount</th><th>Minimum spend</th><th>Status</th></tr></thead><tbody id="merchantStoreOfferRows"><tr><td colspan="4">Use Refresh offers to load cloud records.</td></tr></tbody></table></div>
     </section>
   </div>

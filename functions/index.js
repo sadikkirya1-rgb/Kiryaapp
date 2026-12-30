@@ -692,6 +692,21 @@ async function requireStaffAccount(request, role) {
     return staff;
 }
 
+async function resolveMerchantStaffBusinessId(request, merchantStaff) {
+    if (typeof merchantStaff.merchantId === 'string' && merchantStaff.merchantId) {
+        return merchantStaff.merchantId;
+    }
+    const privateSnapshot = await getFirestore()
+        .collection('merchantPrivate')
+        .where('ownerUid', '==', request.auth.uid)
+        .limit(2)
+        .get();
+    if (privateSnapshot.size !== 1) {
+        throw new HttpsError('failed-precondition', 'This merchant account is not linked to one business.');
+    }
+    return privateSnapshot.docs[0].id;
+}
+
 async function requireAdminPermission(request, permission) {
     const staff = await requireStaffAccount(request, 'admin');
     const permissions = Array.isArray(staff.permissions) ? staff.permissions : adminPermissionNames;
@@ -721,6 +736,14 @@ function appendOrderStatusHistory(order, status, actorUid, actorRole, reason) {
         actorRole,
         ...(reason ? { reason } : {})
     }];
+}
+
+function wasAdminAcceptedOrder(order) {
+    if (order?.adminAcceptedAt || order?.adminAcceptedByUid) return true;
+    return Array.isArray(order?.statusHistory) && order.statusHistory.some(entry =>
+        entry?.status === 'preparing' &&
+        entry?.actorRole === 'admin'
+    );
 }
 
 function appendOrderActionLog(transaction, orderRef, {
@@ -3420,6 +3443,7 @@ export const listCustomerOrders = onCall({ region, maxInstances: 10 }, async req
                     })) : []
                 })) : [],
                 deliveryAddress: order.deliveryAddress || '',
+                fulfillment: order.fulfillment || 'delivery',
                 deliveryLocationRegion: order.deliveryLocationRegion || '',
                 deliveryLocationDistrict: order.deliveryLocationDistrict || '',
                 deliveryLocationTown: order.deliveryLocationTown || '',
@@ -3449,11 +3473,12 @@ export const listCustomerOrders = onCall({ region, maxInstances: 10 }, async req
 });
 
 export const listMerchantOrders = onCall({ region, maxInstances: 10 }, async request => {
-    await requireStaffAccount(request, 'merchant');
+    const merchantStaff = await requireStaffAccount(request, 'merchant');
+    const merchantId = await resolveMerchantStaffBusinessId(request, merchantStaff);
 
     const snapshot = await getFirestore()
         .collection('orders')
-        .where('merchantOwnerUid', '==', request.auth.uid)
+        .where('merchantId', '==', merchantId)
         .orderBy('createdAt', 'desc')
         .limit(100)
         .get();
@@ -3467,6 +3492,7 @@ export const listMerchantOrders = onCall({ region, maxInstances: 10 }, async req
                 contactPhone: order.contactPhone || '',
                 items: Array.isArray(order.items) ? order.items : [],
                 deliveryAddress: order.deliveryAddress || '',
+                fulfillment: order.fulfillment || 'delivery',
                 deliveryLocationRegion: order.deliveryLocationRegion || '',
                 deliveryLocationDistrict: order.deliveryLocationDistrict || '',
                 deliveryLocationTown: order.deliveryLocationTown || '',
@@ -3480,6 +3506,16 @@ export const listMerchantOrders = onCall({ region, maxInstances: 10 }, async req
                 total: order.total,
                 currency: order.currency || 'UGX',
                 status: order.status || 'new',
+                cancellationReason: order.cancellationReason || '',
+                statusHistory: Array.isArray(order.statusHistory)
+                    ? order.statusHistory.slice(-20).map(entry => ({
+                        status: entry.status || '',
+                        at: entry.at || null,
+                        actorRole: entry.actorRole || '',
+                        reason: entry.reason || ''
+                    }))
+                    : [],
+                adminAccepted: wasAdminAcceptedOrder(order),
                 createdAt: order.createdAt?.toDate?.().toISOString() || null
             };
         })
@@ -3488,6 +3524,7 @@ export const listMerchantOrders = onCall({ region, maxInstances: 10 }, async req
 
 export const updateMerchantOrderStatus = onCall({ region, maxInstances: 10 }, async request => {
     const merchantStaff = await requireStaffAccount(request, 'merchant');
+    const merchantId = await resolveMerchantStaffBusinessId(request, merchantStaff);
 
     const data = request.data;
     if (!data || typeof data !== 'object' || Array.isArray(data)) {
@@ -3510,13 +3547,16 @@ export const updateMerchantOrderStatus = onCall({ region, maxInstances: 10 }, as
         const orderSnapshot = await transaction.get(orderRef);
         if (!orderSnapshot.exists) throw new HttpsError('not-found', 'This order does not exist.');
         const order = orderSnapshot.data();
-        if (order.merchantOwnerUid !== request.auth.uid) {
+        if (order.merchantId !== merchantId) {
             throw new HttpsError('permission-denied', 'This order belongs to another business.');
         }
         if (order.status === status) return { orderId, status, repeated: true };
 
         if (!canTransitionOrderStatus('merchant', order.status, status)) {
             throw new HttpsError('failed-precondition', `An order cannot move from ${order.status} to ${status}.`);
+        }
+        if (order.status === 'preparing' && !wasAdminAcceptedOrder(order)) {
+            throw new HttpsError('failed-precondition', 'A merchant can continue this order only after an app admin accepts it.');
         }
         transaction.update(orderRef, {
             status,
@@ -3587,6 +3627,7 @@ export const listAdminOperationalOrders = onCall({ region, maxInstances: 5 }, as
                 currency: order.currency || 'UGX',
                 paymentMethod: order.paymentMethod || '',
                 status: order.status || 'new',
+                adminAccepted: wasAdminAcceptedOrder(order),
                 riderUid: order.riderUid || '',
                 adminForcedAssignment: order.adminForcedAssignment === true,
                 riderOfferExpiresAt: timestampToIso(order.riderOfferExpiresAt),
@@ -3796,6 +3837,12 @@ export const adminOverrideOrder = onCall({ region, maxInstances: 5 }, async requ
         if (!nextStatus) {
             throw new HttpsError('failed-precondition', `The ${action} override is not valid while the order is ${order.status}.`);
         }
+        if (action === 'accept' && order.status === 'preparing' && nextStatus === 'preparing') {
+            const alreadyAccepted = wasAdminAcceptedOrder(order);
+            if (alreadyAccepted) {
+                throw new HttpsError('failed-precondition', 'This order has already been accepted by an app admin.');
+            }
+        }
         const riderUid = typeof order.riderUid === 'string' ? order.riderUid : '';
         const mustReleaseRider = ['cancelled', 'delivered'].includes(nextStatus) && riderUid;
         const riderProfileRef = mustReleaseRider ? db.collection('riderProfiles').doc(riderUid) : null;
@@ -3827,6 +3874,12 @@ export const adminOverrideOrder = onCall({ region, maxInstances: 5 }, async requ
 
         transaction.update(orderRef, {
             status: nextStatus,
+            ...(action === 'accept'
+                ? {
+                    adminAcceptedAt: FieldValue.serverTimestamp(),
+                    adminAcceptedByUid: request.auth.uid
+                }
+                : {}),
             ...getOrderQueueFields(nextStatus),
             ...(nextStatus === 'cancelled' ? { cancellationReason: reason } : {}),
             ...(nextStatus === 'delivered' && isCashOnDelivery
