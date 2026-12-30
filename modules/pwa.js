@@ -485,7 +485,7 @@ function placeNotificationLauncher(role) {
                 : role === 'rider' ? document.getElementById('riderPortalNavigation')
                     : document.getElementById('adminMobileBottomNav');
     } else {
-        target = role === 'user' ? ensureCustomerDesktopRail()
+        target = role === 'user' ? document.getElementById('customerBottomNav')
             : role === 'merchant' ? document.querySelector('.merchant-side-nav')
                 : role === 'rider' ? document.getElementById('riderPortalNavigation')
                     : document.getElementById('adminSidebarNav');

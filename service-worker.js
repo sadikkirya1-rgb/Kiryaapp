@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'ingofood-pwa-';
-const CACHE_NAME = `${CACHE_PREFIX}v1.1.28`;
+const CACHE_NAME = `${CACHE_PREFIX}v1.1.29`;
 const isPreviewOrigin = ['github.dev', 'githubpreview.dev', 'app.github.dev'].some(hostname =>
     self.location.hostname === hostname || self.location.hostname.endsWith(`.${hostname}`)
 );

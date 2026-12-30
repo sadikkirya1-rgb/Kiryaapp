@@ -4963,6 +4963,7 @@ function openAdmin() {
     document.getElementById('adminScreen').classList.add('active');
     document.body.classList.add('admin-portal-active');
     rememberLastScreen('admin');
+    bindAdminDashboard();
     bindAdminOrderManagement();
     bindAdminLiveOperations();
     bindAdminBusinessCatalogManagement();
@@ -5563,6 +5564,7 @@ function bindAdminOrderManagement() {
 document.getElementById('adminBackBtn')?.addEventListener('click', () => {
     document.getElementById('adminScreen').classList.remove('active');
     document.body.classList.remove('admin-portal-active');
+    document.body.dataset.adminDashboardBound = 'false';
     if (getSavedDeliveryLocation()) {
         showDeliveryHome();
         rememberLastScreen('newHome');
@@ -7505,6 +7507,9 @@ function bindAdminBusinessCatalogManagement() {
 }
 
 function bindAdminDashboard() {
+    if (!document.body.classList.contains('admin-portal-active')) return;
+    if (document.body.dataset.adminDashboardBound === 'true') return;
+    document.body.dataset.adminDashboardBound = 'true';
     bindAdminDashboardControls();
     const adminSearchInput = document.getElementById('adminSearchInput');
     const adminSortSelect = document.getElementById('adminSortSelect');
@@ -8500,6 +8505,34 @@ document.getElementById('profileSignInBtn')?.addEventListener('click', () => {
     setSignupMode(false);
     showLoginForRole(null, 'Sign in or create a customer account. Staff accounts open their assigned workspace automatically.');
 });
+function setupCustomerDesktopSidebar() {
+    const collapseButton = document.getElementById('customerSidebarCollapse');
+    if (!collapseButton) return;
+    try {
+        if (localStorage.getItem('kiryaCustomerSidebarCollapsed') === 'true') {
+            document.body.classList.add('customer-nav-collapsed');
+            collapseButton.setAttribute('aria-expanded', 'false');
+            collapseButton.setAttribute('aria-label', 'Expand customer sidebar');
+            collapseButton.title = 'Expand sidebar';
+            collapseButton.textContent = '›';
+        }
+    } catch (error) {
+        console.warn('Unable to restore customer sidebar preference.', error);
+    }
+    collapseButton.addEventListener('click', () => {
+        const collapsed = document.body.classList.toggle('customer-nav-collapsed');
+        collapseButton.setAttribute('aria-expanded', String(!collapsed));
+        collapseButton.setAttribute('aria-label', collapsed ? 'Expand customer sidebar' : 'Collapse customer sidebar');
+        collapseButton.title = collapsed ? 'Expand sidebar' : 'Collapse sidebar';
+        collapseButton.textContent = collapsed ? '›' : '‹';
+        try {
+            localStorage.setItem('kiryaCustomerSidebarCollapsed', String(collapsed));
+        } catch (error) {
+            console.warn('Unable to save customer sidebar preference.', error);
+        }
+    });
+}
+setupCustomerDesktopSidebar();
 setupAdminMobileSidebar();
 setupGlobalNavigation();
 document.querySelectorAll('[data-auth-sign-out]').forEach(button => {
