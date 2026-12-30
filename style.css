@@ -4764,25 +4764,52 @@ body.merchant-nav-open .merchant-nav-backdrop { opacity: 1; pointer-events: auto
 .admin-order-detail-heading > div > span { color: #168457; font-size: .68rem; font-weight: 850; letter-spacing: .14em; }
 .admin-order-detail-heading h2 { margin-top: 5px; font-size: 1.25rem; overflow-wrap: anywhere; }
 .admin-order-detail-heading > button { width: 44px; min-height: 44px; flex: none; border: 0; border-radius: 12px; background: #eef4f0; color: #284638; font-size: 1.5rem; cursor: pointer; }
+.admin-order-summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-bottom: 16px; }
+.admin-order-summary > div { display: grid; gap: 5px; min-width: 0; padding: 14px; border: 1px solid #dce9e1; border-radius: 12px; background: #f6fbf8; }
+.admin-order-summary span,
+.admin-order-section-heading span { color: #6d7c74; font-size: .66rem; font-weight: 850; letter-spacing: .08em; text-transform: uppercase; }
+.admin-order-summary strong { color: #173b2b; font-size: .95rem; overflow-wrap: anywhere; }
+.admin-order-summary small { color: #64756c; font-size: .72rem; }
+.admin-order-action-panel,
+.admin-order-section { margin-top: 14px; padding: 16px; border: 1px solid #dde9e2; border-radius: 14px; background: #fff; }
+.admin-order-action-panel { border-color: #a8d8bf; background: linear-gradient(135deg, #f4fbf7, #ecf8f1); }
+.admin-order-section-heading { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; margin-bottom: 13px; }
+.admin-order-section-heading h3 { margin: 4px 0 0; color: #173b2b; font-size: 1rem; }
+.admin-order-section-heading small { color: #64756c; font-size: .72rem; }
+.admin-order-primary-slot { display: flex; }
+.admin-order-primary-action,
+.admin-order-secondary-action,
+.admin-order-danger-action { min-height: 44px; padding: 10px 14px; border: 0; border-radius: 10px; font: inherit; font-weight: 800; cursor: pointer; }
+.admin-order-primary-action { background: #087a67; color: #fff; }
+.admin-order-secondary-action { border: 1px solid #cdded5; background: #fff; color: #284638; }
+.admin-order-danger-action { border: 1px solid #fecaca; background: #fff; color: #b91c1c; }
+.admin-order-no-primary { color: #64756c; font-size: .82rem; }
+.admin-order-secondary-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 14px; padding-top: 14px; border-top: 1px solid #dce9e1; }
+.admin-order-secondary-actions > span { flex: 1 0 100%; color: #6d7c74; font-size: .68rem; font-weight: 850; letter-spacing: .08em; text-transform: uppercase; }
 .admin-order-detail-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
 .admin-order-detail-grid > p { display: grid; gap: 4px; min-width: 0; padding: 11px; border: 1px solid #e8efeb; border-radius: 11px; background: #fbfdfc; overflow-wrap: anywhere; }
 .admin-order-detail-grid > p strong { color: #76837b; font-size: .69rem; text-transform: uppercase; letter-spacing: .04em; }
 .admin-order-detail-grid > p span { font-size: .88rem; line-height: 1.45; }
-.admin-order-override-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0; }
-.admin-order-override-actions .mini-btn,
-.admin-order-force-assign .mini-btn { display: inline-flex; min-height: 44px; align-items: center; justify-content: center; padding: 9px 12px; text-decoration: none; }
-.admin-order-force-assign { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; padding: 13px; border: 1px solid #dce9e1; border-radius: 12px; background: #f6fbf8; }
+.admin-order-force-assign { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; margin-top: 14px; padding: 14px; border: 1px solid #dce9e1; border-radius: 12px; background: #f6fbf8; }
 .admin-order-force-assign label { flex: 1 0 100%; color: #42594c; font-size: .82rem; font-weight: 750; }
 .admin-order-force-assign select { min-width: 0; min-height: 44px; flex: 1 1 220px; padding: 8px 10px; border: 1px solid #cedbd3; border-radius: 9px; background: white; color: inherit; font: inherit; }
+.admin-order-force-assign .mini-btn { display: inline-flex; min-height: 44px; align-items: center; justify-content: center; padding: 9px 12px; text-decoration: none; }
+.admin-order-contact-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.admin-order-contact-link { display: inline-flex; min-height: 44px; align-items: center; padding: 9px 12px; border: 1px solid #cdded5; border-radius: 10px; background: #fff; color: #087a67; font-size: .82rem; font-weight: 800; text-decoration: none; }
 .admin-order-contact-missing { align-self: center; color: #77847c; font-size: .78rem; }
 .admin-order-audit-section { margin-top: 22px; padding-top: 16px; border-top: 1px solid #e8efeb; }
-.admin-order-audit-section h3 { margin-bottom: 10px; font-size: 1rem; }
+.admin-order-audit-section summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; cursor: pointer; list-style: none; }
+.admin-order-audit-section summary::-webkit-details-marker { display: none; }
+.admin-order-audit-section summary span { color: #173b2b; font-size: 1rem; font-weight: 800; }
+.admin-order-audit-section summary small { color: #64756c; font-size: .72rem; }
+.admin-order-audit-section[open] summary { margin-bottom: 12px; }
 .admin-order-audit-entry { display: grid; gap: 4px; padding: 11px 0; border-bottom: 1px solid #edf1ef; font-size: .82rem; }
 .admin-order-audit-entry > span,
 .admin-order-audit-entry > small { color: #68776e; }
 .admin-order-audit-entry > p { margin: 3px 0 0; color: #47594e; overflow-wrap: anywhere; }
 @media (max-width: 520px) {
   .admin-order-detail-dialog { padding: 16px; border-radius: 15px; }
+  .admin-order-summary { grid-template-columns: minmax(0, 1fr); }
   .admin-order-detail-grid { grid-template-columns: minmax(0, 1fr); }
   .admin-order-force-assign { align-items: stretch; flex-direction: column; }
   .admin-order-force-assign select,
@@ -4979,6 +5006,14 @@ body.merchant-nav-open .merchant-nav-backdrop { opacity: 1; pointer-events: auto
   .merchant-live-order-actions { width: 100%; }
   .admin-live-operations-actions button,
   .merchant-live-order-actions button { flex: 1 1 auto; }
+}
+
+/* Universal button hover fallback for all customer, merchant, rider, and admin apps. */
+button:not(:disabled):hover {
+  filter: brightness(.96);
+}
+button:not(:disabled):active {
+  filter: brightness(.90);
 }
 
 @media (min-width:1024px) {

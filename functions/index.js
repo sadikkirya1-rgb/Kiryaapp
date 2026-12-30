@@ -207,6 +207,28 @@ function getKampalaDateKey(date = new Date()) {
     return getKampalaDateTime(date).date;
 }
 
+function getKampalaDisplayDateKey(date = new Date()) {
+    const [year, month, day] = getKampalaDateKey(date).split('-');
+    return `${day}${month}${year}`;
+}
+
+function getOrderQueueFields(status) {
+    const queue = {
+        new: { queueType: 'merchant_prep', queueOwner: 'merchant', queueLabel: 'Merchant prep', queueNextAction: 'Accept / start preparation', queueSlaMinutes: 15 },
+        preparing: { queueType: 'merchant_prep', queueOwner: 'merchant', queueLabel: 'Merchant prep', queueNextAction: 'Mark ready', queueSlaMinutes: 30 },
+        ready: { queueType: 'rider_offer', queueOwner: 'system', queueLabel: 'Rider offer', queueNextAction: 'Dispatch rider', queueSlaMinutes: 15 },
+        offered: { queueType: 'rider_offer', queueOwner: 'system', queueLabel: 'Rider offer', queueNextAction: 'Await rider response', queueSlaMinutes: 10 },
+        accepted: { queueType: 'rider_task', queueOwner: 'rider', queueLabel: 'Rider task', queueNextAction: 'Arrived at store', queueSlaMinutes: 15 },
+        arrived: { queueType: 'rider_task', queueOwner: 'rider', queueLabel: 'Rider task', queueNextAction: 'Confirm pickup', queueSlaMinutes: 15 },
+        'picked-up': { queueType: 'rider_task', queueOwner: 'rider', queueLabel: 'Rider task', queueNextAction: 'Start delivery', queueSlaMinutes: 15 },
+        'in-transit': { queueType: 'rider_task', queueOwner: 'rider', queueLabel: 'Rider task', queueNextAction: 'Mark delivered', queueSlaMinutes: 45 },
+        delivered: { queueType: 'completed', queueOwner: 'system', queueLabel: 'Completed', queueNextAction: 'Closed', queueSlaMinutes: null },
+        cancelled: { queueType: 'completed', queueOwner: 'system', queueLabel: 'Closed', queueNextAction: 'Closed', queueSlaMinutes: null },
+        failed: { queueType: 'admin_exception', queueOwner: 'admin', queueLabel: 'Admin exception', queueNextAction: 'Review exception', queueSlaMinutes: 15 }
+    }[status] || { queueType: 'admin_exception', queueOwner: 'admin', queueLabel: 'Admin exception', queueNextAction: 'Review exception', queueSlaMinutes: 15 };
+    return { ...queue, queueEnteredAt: FieldValue.serverTimestamp(), queueVersion: 1 };
+}
+
 function getOrderCreatedDateKey(order) {
     const createdAt = order?.createdAt?.toDate?.() || (order?.createdAt ? new Date(order.createdAt) : null);
     return createdAt && !Number.isNaN(createdAt.getTime())
@@ -2942,7 +2964,8 @@ export const createCashOnDeliveryOrder = onCall({ region, maxInstances: 10 }, as
     const merchantRef = db.collection('merchants').doc(merchantId);
     const merchantPrivateRef = db.collection('merchantPrivate').doc(merchantId);
     const idempotencyRef = db.collection('orderRequests').doc(`${request.auth.uid}_${requestId}`);
-    const orderRef = db.collection('orders').doc();
+    const sequenceDateKey = getKampalaDisplayDateKey();
+    const sequenceRef = db.collection('orderSequences').doc(sequenceDateKey);
 
     const order = await db.runTransaction(async transaction => {
         const previousRequest = await transaction.get(idempotencyRef);
@@ -2960,6 +2983,16 @@ export const createCashOnDeliveryOrder = onCall({ region, maxInstances: 10 }, as
                 total: previousData.total
             };
         }
+
+        const sequenceSnapshot = await transaction.get(sequenceRef);
+        const nextSequence = (Number(sequenceSnapshot.data()?.count) || 0) + 1;
+        const orderId = `${sequenceDateKey}-${String(nextSequence).padStart(4, '0')}`;
+        const orderRef = db.collection('orders').doc(orderId);
+        transaction.set(sequenceRef, {
+            count: nextSequence,
+            dateKey: sequenceDateKey,
+            updatedAt: FieldValue.serverTimestamp()
+        }, { merge: true });
 
         const currentKampalaTime = getKampalaDateTime();
         const [merchantSnapshot, merchantPrivateSnapshot, specialHoursSnapshot] = await Promise.all([
@@ -3022,6 +3055,7 @@ export const createCashOnDeliveryOrder = onCall({ region, maxInstances: 10 }, as
                 : 'pending_manual_confirmation',
             status: 'new',
             riderUid: null,
+            ...getOrderQueueFields('new'),
             createdAt: FieldValue.serverTimestamp(),
             updatedAt: FieldValue.serverTimestamp()
         };
@@ -3129,7 +3163,8 @@ export const createStaffManualOrder = onCall({ region, maxInstances: 10 }, async
     const merchantRef = db.collection('merchants').doc(merchantId);
     const merchantPrivateRef = db.collection('merchantPrivate').doc(merchantId);
     const requestRef = db.collection('manualOrderRequests').doc(`${request.auth.uid}_${requestId}`);
-    const orderRef = db.collection('orders').doc();
+    const sequenceDateKey = getKampalaDisplayDateKey();
+    const sequenceRef = db.collection('orderSequences').doc(sequenceDateKey);
     const outcome = await db.runTransaction(async transaction => {
         const previousRequest = await transaction.get(requestRef);
         if (previousRequest.exists) {
@@ -3139,6 +3174,15 @@ export const createStaffManualOrder = onCall({ region, maxInstances: 10 }, async
             }
             return { ...previous, repeated: true };
         }
+        const sequenceSnapshot = await transaction.get(sequenceRef);
+        const nextSequence = (Number(sequenceSnapshot.data()?.count) || 0) + 1;
+        const orderId = `${sequenceDateKey}-${String(nextSequence).padStart(4, '0')}`;
+        const orderRef = db.collection('orders').doc(orderId);
+        transaction.set(sequenceRef, {
+            count: nextSequence,
+            dateKey: sequenceDateKey,
+            updatedAt: FieldValue.serverTimestamp()
+        }, { merge: true });
         const [merchantSnapshot, privateSnapshot, menuSnapshot] = await Promise.all([
             transaction.get(merchantRef),
             transaction.get(merchantPrivateRef),
@@ -3219,6 +3263,7 @@ export const createStaffManualOrder = onCall({ region, maxInstances: 10 }, async
             createdByUid: request.auth.uid,
             status: 'new',
             riderUid: null,
+            ...getOrderQueueFields('new'),
             createdAt: FieldValue.serverTimestamp(),
             updatedAt: FieldValue.serverTimestamp(),
             statusHistory: [{
@@ -3433,6 +3478,7 @@ export const updateMerchantOrderStatus = onCall({ region, maxInstances: 10 }, as
         }
         transaction.update(orderRef, {
             status,
+            ...getOrderQueueFields(status),
             ...(status === 'cancelled' ? { cancellationReason: reason || 'Cancelled by merchant.' } : {}),
             statusHistory: appendOrderStatusHistory(order, status, request.auth.uid, 'merchant', reason),
             updatedAt: FieldValue.serverTimestamp()
@@ -3732,6 +3778,7 @@ export const adminOverrideOrder = onCall({ region, maxInstances: 5 }, async requ
 
         transaction.update(orderRef, {
             status: nextStatus,
+            ...getOrderQueueFields(nextStatus),
             ...(nextStatus === 'cancelled' ? { cancellationReason: reason } : {}),
             ...(nextStatus === 'delivered' && isCashOnDelivery
                 ? { codCashCollected: true, codCashCollectedAt: FieldValue.serverTimestamp() }
@@ -4193,6 +4240,7 @@ export const dispatchOrderToRider = onCall({ region, maxInstances: 10 }, async r
             if (staleOffer) {
                 transaction.update(activeOrderRef, {
                     status: 'ready',
+                    ...getOrderQueueFields('ready'),
                     riderUid: null,
                     riderOfferExpiresAt: FieldValue.delete(),
                     statusHistory: appendOrderStatusHistory(activeOrder, 'ready', request.auth.uid, 'admin', 'Rider offer expired.'),
@@ -4213,6 +4261,7 @@ export const dispatchOrderToRider = onCall({ region, maxInstances: 10 }, async r
         });
         transaction.update(orderRef, {
             status: 'offered',
+            ...getOrderQueueFields('offered'),
             riderUid,
             ...(riderIsOnline
                 ? { riderOfferExpiresAt: new Date(now + 5 * 60 * 1000), adminForcedAssignment: false }
@@ -4279,6 +4328,7 @@ export const respondToRiderOffer = onCall({ region, maxInstances: 10 }, async re
         if (!order.adminForcedAssignment && expiresAt <= Date.now()) {
             transaction.update(orderRef, {
                 status: 'ready',
+                ...getOrderQueueFields('ready'),
                 riderUid: null,
                 riderOfferExpiresAt: FieldValue.delete(),
                 statusHistory: appendOrderStatusHistory(order, 'ready', request.auth.uid, 'rider', 'Offer expired.'),
@@ -4306,6 +4356,7 @@ export const respondToRiderOffer = onCall({ region, maxInstances: 10 }, async re
         }
         transaction.update(orderRef, {
             status: nextStatus,
+            ...getOrderQueueFields(nextStatus),
             ...(action === 'decline' ? { riderUid: null, riderDeclineReason: reason } : {}),
             riderOfferExpiresAt: FieldValue.delete(),
             adminForcedAssignment: false,
@@ -4405,6 +4456,7 @@ export const updateRiderOrderStatus = onCall({ region, maxInstances: 10 }, async
 
         transaction.update(orderRef, {
             status: nextStatus,
+            ...getOrderQueueFields(nextStatus),
             ...(nextStatus === 'delivered' && isCashOnDelivery
                 ? { codCashCollected: true, codCashCollectedAt: FieldValue.serverTimestamp() }
                 : {}),
@@ -4970,6 +5022,7 @@ export const expireRiderOffers = onSchedule({
                     : null;
                 transaction.update(offerDocument.ref, {
                     status: 'ready',
+                    ...getOrderQueueFields('ready'),
                     riderUid: null,
                     riderOfferExpiresAt: FieldValue.delete(),
                     statusHistory: appendOrderStatusHistory(order, 'ready', 'system', 'system', 'Rider offer expired.'),

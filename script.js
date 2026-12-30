@@ -4716,8 +4716,10 @@ function renderRiderOperationalOrders(orders) {
                         ? `<button class="rider-operational-action" type="button" data-rider-live-action="delivered" data-order-id="${escapeMerchantText(order.id)}">Mark delivered</button>`
                         : '';
         const offerNote = expired ? '<p>This offer has expired. Dispatch will release it shortly.</p>' : '';
+        const queue = getOrderQueueProjection(order.status);
         return `<article class="rider-operational-order-card" data-order-id="${escapeMerchantText(order.id)}">
           <div class="rider-operational-order-heading"><strong>${escapeMerchantText(order.id)} · ${escapeMerchantText(order.merchantName || 'Business')}</strong><span>${escapeMerchantText(statusLabels[order.status] || order.status)}</span></div>
+          <p><strong>${escapeMerchantText(queue.queueLabel)}</strong> · ${escapeMerchantText(queue.nextAction)}</p>
           <p><strong>Pickup:</strong> ${escapeMerchantText(order.merchantAddress || 'Pickup address unavailable')}</p>
           ${pickupLink}
           <p><strong>Items:</strong> ${items}</p>
@@ -4892,6 +4894,7 @@ async function renderCustomerOrders() {
                     delivered: 'Delivered'
                 })[step]}</span>`
             ).join('');
+        const queue = getOrderQueueProjection(order.status);
         const status = ({
             new: 'Order received',
             preparing: 'Being prepared',
@@ -4908,6 +4911,7 @@ async function renderCustomerOrders() {
             : '';
         return `<article class="customer-order-card" data-order-id="${escapeMerchantText(order.id)}">
           <div class="customer-order-heading"><span>${escapeMerchantText(order.id)} · ${escapeMerchantText(order.merchant || 'Restaurant')}</span><span class="customer-order-status">${escapeMerchantText(status)}</span></div>
+          <p><strong>${escapeMerchantText(queue.queueLabel)}</strong> · ${escapeMerchantText(queue.nextAction)}</p>
           <p>${escapeMerchantText(order.items || '')}<br>${escapeMerchantText(order.total || '')}</p>
           ${order.deliveryAddress ? `<p>Delivering to ${escapeMerchantText(order.deliveryAddress)}</p>` : ''}
           ${order.createdAt ? `<p>Placed ${escapeMerchantText(new Date(order.createdAt).toLocaleString())}</p>` : ''}
@@ -5025,7 +5029,7 @@ function bindAdminLiveOperations() {
         });
         window.setInterval(() => {
             if (document.getElementById('adminScreen')?.classList.contains('active')) {
-                void refreshAdminLiveOperations();
+                void refreshAdminLiveOperations({ preserveDialog: true });
             }
         }, 15000);
     }
@@ -5033,10 +5037,12 @@ function bindAdminLiveOperations() {
     void refreshAdminLiveOperations();
 }
 
-async function refreshAdminLiveOperations() {
+async function refreshAdminLiveOperations({ preserveDialog = false } = {}) {
     const status = document.getElementById('adminLiveOperationsStatus');
     const list = document.getElementById('adminLiveOperationsList');
     const refreshButton = document.getElementById('adminLiveOperationsRefresh');
+    const detailDialog = document.getElementById('adminOrderDetailDialog');
+    if (preserveDialog && detailDialog?.open) return;
     if (!status || !list || list.dataset.loading === 'true') return;
 
     list.dataset.loading = 'true';
@@ -5291,8 +5297,10 @@ function renderAdminLiveOperations(orders, riders) {
                     ? '<p>Standby rider assigned by admin; waiting for rider response.</p>'
                     : `<p>Rider offer expires ${escapeMerchantText(new Date(order.riderOfferExpiresAt).toLocaleTimeString())}.</p>`
                 : '';
+        const queue = getOrderQueueProjection(order.status);
         return `<article class="admin-live-order-card">
           <div class="admin-live-order-heading"><strong>${escapeMerchantText(order.id)} · ${escapeMerchantText(order.merchantName || 'Business')}</strong><span>${escapeMerchantText(order.status)}</span></div>
+          <span class="admin-action-needed-badge">${escapeMerchantText(queue.queueLabel)} · ${escapeMerchantText(queue.nextAction)}</span>
           ${needsAdminAction ? '<span class="admin-action-needed-badge">Admin action needed</span>' : ''}
           <p>${escapeMerchantText(order.customerName || 'Customer')} · ${escapeMerchantText(order.contactPhone || 'No contact number')}</p>
           <p>${items}</p>
@@ -5303,7 +5311,7 @@ function renderAdminLiveOperations(orders, riders) {
           <p>${escapeMerchantText(order.deliveryAddress || 'Delivery address missing')}</p>
           ${order.status === 'offered' && order.riderUid ? `<p>Assigned rider account: ${escapeMerchantText(order.riderUid)}</p>` : ''}
           ${riderControls}
-          <button class="mini-btn" type="button" data-admin-view-order="${escapeMerchantText(order.id)}">View &amp; override</button>
+          <button class="mini-btn" type="button" data-admin-view-order="${escapeMerchantText(order.id)}">View / manage</button>
         </article>`;
     }).join('');
     updateAdminOrdersBadge(activeOrderCount);
@@ -5346,7 +5354,7 @@ function renderAdminOrderTable() {
           <td>${escapeMerchantText(order.paymentMethod || '—')}</td>
           <td><span class="status-badge ${order.status === 'delivered' ? 'success' : ['cancelled', 'failed'].includes(order.status) ? 'danger' : 'pending'}">${escapeMerchantText(order.status)}</span></td>
           <td>${escapeMerchantText(createdAt)}</td>
-          <td class="admin-vendor-actions"><button class="mini-btn" type="button" data-admin-view-order="${escapeMerchantText(order.id)}">View &amp; override</button>${order.paymentStatus === 'pending_manual_confirmation' ? `<button class="mini-btn" type="button" data-admin-confirm-payment="${escapeMerchantText(order.id)}">Confirm payment</button>` : ''}</td>
+          <td class="admin-vendor-actions"><button class="mini-btn" type="button" data-admin-view-order="${escapeMerchantText(order.id)}">View / manage</button></td>
         </tr>`;
     }).join('') : '<tr><td colspan="10" class="empty-state">No live orders match these filters.</td></tr>';
 }
@@ -5410,11 +5418,21 @@ async function openAdminOrderDetail(orderId) {
     currentAdminOrder = order;
     const rider = adminOperationalRiders.find(item => item.uid === order.riderUid);
     const isCodDelivery = order.paymentMethod === 'cash_on_delivery' && order.status === 'in-transit';
-    const adminActions = getAdminOrderOverrideActions(order).map(([action, label]) => {
+    const queue = getOrderQueueProjection(order.status);
+    const actionButton = ([action, label], className = '') => {
         const codAmount = action === 'delivered' && isCodDelivery ? ` data-cod-amount="${Number(order.total)}"` : '';
         const actionLabel = codAmount ? `Mark delivered &amp; log ${formatMerchantCurrency(order.total)} COD` : label;
-        return `<button class="mini-btn" type="button" data-admin-order-action="${action}"${codAmount}>${actionLabel}</button>`;
-    }).join('');
+        return `<button class="${className || 'mini-btn'}" type="button" data-admin-order-action="${action}"${codAmount}>${actionLabel}</button>`;
+    };
+    const availableActions = getAdminOrderOverrideActions(order);
+    const primaryAction = availableActions.find(([action]) => action !== 'cancelled');
+    const secondaryActions = availableActions.filter(([action]) => action !== primaryAction?.[0]);
+    const primaryActionHtml = primaryAction
+        ? actionButton(primaryAction, 'admin-order-primary-action')
+        : '<span class="admin-order-no-primary">No status action is available. Review the order or use a secondary action.</span>';
+    const secondaryActionHtml = secondaryActions.map(action =>
+        actionButton(action, action[0] === 'cancelled' ? 'admin-order-danger-action' : 'admin-order-secondary-action')
+    ).join('');
     const availableRiders = adminOperationalRiders.filter(item =>
         item.status === 'active' && !item.activeOrderId
     );
@@ -5431,26 +5449,43 @@ async function openAdminOrderDetail(orderId) {
     const riderWhatsApp = getOrderWhatsAppUrl(rider?.phoneNumber, order, 'Rider');
     const storeWhatsApp = getOrderWhatsAppUrl(order.merchantPhone, order, 'Store');
     const itemSummary = formatOrderItems(order.items);
+    const paymentConfirm = order.paymentStatus === 'pending_manual_confirmation'
+        ? `<button class="admin-order-secondary-action" type="button" data-admin-confirm-payment="${escapeMerchantText(order.id)}">Confirm manual payment</button>`
+        : '';
     content.innerHTML = `
-      <div class="admin-order-detail-grid">
-        <p><strong>Status</strong><span>${escapeMerchantText(order.status)}</span></p>
-        <p><strong>Customer</strong><span>${escapeMerchantText(order.customerName || 'Customer')} · ${escapeMerchantText(order.contactPhone || 'No phone')}</span></p>
-        <p><strong>Store</strong><span>${escapeMerchantText(order.merchantName || 'Business')} · ${escapeMerchantText(order.managementMode || 'self_serve')}</span></p>
-        <p><strong>Rider</strong><span>${escapeMerchantText(rider?.name || 'Unassigned')}</span></p>
-        <p><strong>Items</strong><span>${itemSummary || 'No order items recorded'}</span></p>
-        <p><strong>Drop-off</strong><span>${escapeMerchantText(order.deliveryAddress || 'Address unavailable')}</span></p>
-        <p><strong>Payment</strong><span>${escapeMerchantText(order.paymentMethod || '—')}</span></p>
-        <p><strong>Total</strong><span>${formatMerchantCurrency(order.total)}</span></p>
+      <div class="admin-order-summary">
+        <div><span>Queue phase</span><strong>${escapeMerchantText(queue.queueLabel)}</strong><small>${escapeMerchantText(queue.nextAction)}</small></div>
+        <div><span>Current status</span><strong>${escapeMerchantText(order.status)}</strong><small>${escapeMerchantText(order.managementMode === 'admin_managed' ? 'Admin-managed' : 'Self-serve')}</small></div>
+        <div><span>Order total</span><strong>${formatMerchantCurrency(order.total)}</strong><small>${escapeMerchantText(order.paymentMethod || 'Payment pending')}</small></div>
       </div>
-      <div class="admin-order-override-actions">${adminActions}
-        ${customerWhatsApp ? `<a class="mini-btn admin-order-whatsapp" href="${escapeMerchantText(customerWhatsApp)}" target="_blank" rel="noopener noreferrer">WhatsApp customer</a>` : ''}
-        ${storeWhatsApp ? `<a class="mini-btn admin-order-whatsapp" href="${escapeMerchantText(storeWhatsApp)}" target="_blank" rel="noopener noreferrer">Send order to store</a>` : '<span class="admin-order-contact-missing">Store WhatsApp not available</span>'}
-        ${riderWhatsApp ? `<a class="mini-btn admin-order-whatsapp" href="${escapeMerchantText(riderWhatsApp)}" target="_blank" rel="noopener noreferrer">Send job to rider</a>` : ''}
-      </div>
-      ${dispatchControls}`;
+      <section class="admin-order-action-panel">
+        <div class="admin-order-section-heading"><div><span>Next action</span><h3>${escapeMerchantText(primaryAction?.[1] || 'Review order')}</h3></div><small>${escapeMerchantText(queue.nextAction)}</small></div>
+        <div class="admin-order-primary-slot">${primaryActionHtml}</div>
+        ${secondaryActionHtml || paymentConfirm ? `<div class="admin-order-secondary-actions"><span>Secondary actions</span>${secondaryActionHtml}${paymentConfirm}</div>` : ''}
+      </section>
+      ${dispatchControls}
+      <section class="admin-order-section">
+        <div class="admin-order-section-heading"><div><span>Order details</span><h3>Customer and fulfilment</h3></div></div>
+        <div class="admin-order-detail-grid">
+          <p><strong>Customer</strong><span>${escapeMerchantText(order.customerName || 'Customer')} · ${escapeMerchantText(order.contactPhone || 'No phone')}</span></p>
+          <p><strong>Store</strong><span>${escapeMerchantText(order.merchantName || 'Business')}</span></p>
+          <p><strong>Rider</strong><span>${escapeMerchantText(rider?.name || 'Unassigned')}</span></p>
+          <p><strong>Payment</strong><span>${escapeMerchantText(order.paymentMethod || '—')} · ${escapeMerchantText(order.paymentStatus || 'pending')}</span></p>
+          <p><strong>Items</strong><span>${itemSummary || 'No order items recorded'}</span></p>
+          <p><strong>Drop-off</strong><span>${escapeMerchantText(order.deliveryAddress || 'Address unavailable')}</span></p>
+        </div>
+      </section>
+      <section class="admin-order-section">
+        <div class="admin-order-section-heading"><div><span>Contacts</span><h3>Customer, store and rider</h3></div></div>
+        <div class="admin-order-contact-actions">
+          ${customerWhatsApp ? `<a class="admin-order-contact-link" href="${escapeMerchantText(customerWhatsApp)}" target="_blank" rel="noopener noreferrer">WhatsApp customer</a>` : '<span class="admin-order-contact-missing">Customer WhatsApp unavailable</span>'}
+          ${storeWhatsApp ? `<a class="admin-order-contact-link" href="${escapeMerchantText(storeWhatsApp)}" target="_blank" rel="noopener noreferrer">Send order to store</a>` : '<span class="admin-order-contact-missing">Store WhatsApp unavailable</span>'}
+          ${riderWhatsApp ? `<a class="admin-order-contact-link" href="${escapeMerchantText(riderWhatsApp)}" target="_blank" rel="noopener noreferrer">Send job to rider</a>` : '<span class="admin-order-contact-missing">Rider WhatsApp unavailable</span>'}
+        </div>
+      </section>`;
     document.getElementById('adminOrderDetailTitle').textContent = `Order ${order.id}`;
     timeline.innerHTML = '<p class="empty-state">Loading audit history…</p>';
-    dialog.showModal();
+    if (!dialog.open) dialog.showModal();
     try {
         const { listAdminOrderActionLogs } = await import('./modules/customer-auth.js');
         const actions = await listAdminOrderActionLogs(orderId);
@@ -5546,9 +5581,29 @@ function bindAdminOrderManagement() {
     }
     if (!dialog || dialog.dataset.bound === 'true') return;
     dialog.dataset.bound = 'true';
+    dialog.addEventListener('close', () => {
+        void refreshAdminLiveOperations();
+    });
     dialog.addEventListener('click', async event => {
         if (event.target.closest('[data-admin-order-close]')) {
             dialog.close();
+            return;
+        }
+        const paymentButton = event.target.closest('[data-admin-confirm-payment]');
+        if (paymentButton) {
+            const reference = window.prompt('Enter the verified MTN/Airtel transaction reference:');
+            if (!reference?.trim()) return;
+            paymentButton.disabled = true;
+            try {
+                const auth = await import('./modules/customer-auth.js');
+                await auth.confirmManualPayment(paymentButton.dataset.adminConfirmPayment, 'confirmed', reference.trim());
+                showToast('Manual Mobile Money payment confirmed.');
+                await refreshAdminLiveOperations();
+                await openAdminOrderDetail(paymentButton.dataset.adminConfirmPayment);
+            } catch (error) {
+                paymentButton.disabled = false;
+                showToast(error.message || 'Manual payment could not be confirmed.');
+            }
             return;
         }
         const actionButton = event.target.closest('[data-admin-order-action]');
@@ -10973,6 +11028,23 @@ function formatMerchantCurrency(value) {
     return `UGX ${Number(value).toLocaleString('en-UG')}`;
 }
 
+function getOrderQueueProjection(status) {
+    const queue = {
+        new: ['Merchant prep', 'Accept / start preparation'],
+        preparing: ['Merchant prep', 'Mark ready'],
+        ready: ['Rider offer', 'Dispatch rider'],
+        offered: ['Rider offer', 'Await rider response'],
+        accepted: ['Rider task', 'Arrived at store'],
+        arrived: ['Rider task', 'Confirm pickup'],
+        'picked-up': ['Rider task', 'Start delivery'],
+        'in-transit': ['Rider task', 'Mark delivered'],
+        delivered: ['Completed', 'Closed'],
+        cancelled: ['Closed', 'Closed'],
+        failed: ['Admin exception', 'Review exception']
+    }[status] || ['Admin exception', 'Review exception'];
+    return { queueLabel: queue[0], nextAction: queue[1] };
+}
+
 function loadMerchantCollection(key, fallback, isValidRecord) {
     try {
         const saved = localStorage.getItem(key);
@@ -13228,6 +13300,7 @@ function renderMerchantActiveOrders() {
 
     filteredOrders.forEach(order => {
         const statusLabel = { new: 'New order', preparing: 'Preparing', ready: 'Ready for pickup' }[order.status];
+        const queue = getOrderQueueProjection(order.status);
         const activeDelivery = merchantDeliveries.find(delivery =>
             delivery.order === order.id && merchantActiveDeliveryStatuses.includes(delivery.status)
         );
@@ -13250,6 +13323,7 @@ function renderMerchantActiveOrders() {
                 ${order.fulfillment === 'delivery' ? `<div class="merchant-active-order-details">${escapeMerchantText(order.deliveryAddress || 'Delivery address required')}</div>` : ''}
             </div>
             <span class="merchant-order-status ${order.status}">${statusLabel}</span>
+            <span class="merchant-order-status">${escapeMerchantText(queue.queueLabel)} · ${escapeMerchantText(queue.nextAction)}</span>
             <div class="merchant-active-order-total">${escapeMerchantText(order.total)}</div>
             <div class="merchant-active-order-actions">${actions}</div>
         `;
