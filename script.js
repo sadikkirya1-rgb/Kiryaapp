@@ -4755,6 +4755,7 @@ async function refreshAdminLiveOperations() {
         adminOperationalOrders = orders;
         adminOperationalRiders = riders;
         renderAdminLiveOperations(orders, riders);
+        window.renderAdminDashboard?.(orders, riders);
         renderAdminOrderTable();
         const onlineCount = riders.filter(rider =>
             rider.status === 'active' && rider.availability === 'online' && !rider.activeOrderId
@@ -4773,6 +4774,8 @@ async function refreshAdminLiveOperations() {
 function renderAdminLiveOperations(orders, riders) {
     const list = document.getElementById('adminLiveOperationsList');
     if (!list) return;
+    window.renderAdminDashboard = renderAdminDashboard;
+    renderAdminDashboard(orders, riders);
     const activeOrderCount = orders.filter(order =>
         ['new', 'preparing', 'ready', 'offered', 'accepted', 'picked-up', 'in-transit'].includes(order.status)
     ).length;
@@ -4780,6 +4783,184 @@ function renderAdminLiveOperations(orders, riders) {
     if (ordersBadge) {
         ordersBadge.textContent = String(activeOrderCount);
         ordersBadge.hidden = activeOrderCount === 0;
+    }
+
+    function getKampalaDateKey(value) {
+        const date = value ? new Date(value) : new Date();
+        if (Number.isNaN(date.getTime())) return '';
+        return new Intl.DateTimeFormat('en-CA', {
+            timeZone: 'Africa/Kampala',
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit'
+        }).format(date);
+    }
+
+    function getRangeOrders(orders, days) {
+        const start = Date.now() - (days * 24 * 60 * 60 * 1000);
+        return orders.filter(order => {
+            const time = new Date(order.createdAt || 0).getTime();
+            return time >= start;
+        });
+    }
+
+    function formatCompactCurrency(value) {
+        return `UGX ${Number(value || 0).toLocaleString('en-UG', { maximumFractionDigits: 0 })}`;
+    }
+
+    function renderTrendSvg(svg, values, color, labelFormatter) {
+        if (!svg) return;
+        const width = 640;
+        const height = 220;
+        const padding = 22;
+        const max = Math.max(...values, 1);
+        const points = values.map((value, index) => {
+            const x = padding + (index * (width - padding * 2) / Math.max(values.length - 1, 1));
+            const y = height - padding - (value / max * (height - padding * 2));
+            return [x, y];
+        });
+        const path = points.map((point, index) => `${index ? 'L' : 'M'}${point[0].toFixed(1)},${point[1].toFixed(1)}`).join(' ');
+        const area = `${path} L${points.at(-1)?.[0] || padding},${height - padding} L${points[0]?.[0] || padding},${height - padding} Z`;
+        const grid = [0.25, 0.5, 0.75].map(ratio =>
+            `<line x1="${padding}" y1="${height - padding - ratio * (height - padding * 2)}" x2="${width - padding}" y2="${height - padding - ratio * (height - padding * 2)}" stroke="#e2e8f0" stroke-width="1"/>`
+        ).join('');
+        const circles = points.map((point, index) =>
+            `<circle cx="${point[0]}" cy="${point[1]}" r="3" fill="${color}"><title>${labelFormatter(values[index], index)}</title></circle>`
+        ).join('');
+        svg.innerHTML = `<defs><linearGradient id="adminTrendGradient-${color.replace('#','')}" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="${color}" stop-opacity=".28"/><stop offset="1" stop-color="${color}" stop-opacity="0"/></linearGradient></defs>${grid}<path d="${area}" fill="url(#adminTrendGradient-${color.replace('#','')})"/><path d="${path}" fill="none" stroke="${color}" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>${circles}`;
+    }
+
+    function renderAdminDashboard(orders, riders) {
+        const range = Number(document.getElementById('adminDashboardRange')?.value || 7);
+        const rangeOrders = getRangeOrders(orders, range);
+        const delivered = rangeOrders.filter(order => order.status === 'delivered');
+        const revenue = delivered.reduce((sum, order) => sum + (Number(order.total) || 0), 0);
+        const ready = rangeOrders.filter(order => ['ready', 'offered'].includes(order.status)).length;
+        const available = riders.filter(rider =>
+            rider.status === 'active' && rider.availability === 'online' && !rider.activeOrderId
+        ).length;
+        const late = rangeOrders.filter(order =>
+            ['new', 'preparing', 'ready', 'offered', 'accepted', 'picked-up', 'in-transit'].includes(order.status) &&
+            Date.now() - new Date(order.updatedAt || order.createdAt || 0).getTime() > 30 * 60 * 1000
+        ).length;
+        const failed = rangeOrders.filter(order => ['cancelled', 'incident', 'failed'].includes(order.status)).length;
+        const pendingStores = (adminVendors || []).filter(vendor => vendor.status === 'pending').length;
+        const alerts = buildAdminLiveAlerts(orders, riders);
+
+        const set = (id, value) => { const element = document.getElementById(id); if (element) element.textContent = value; };
+        set('adminKpiOrders', String(rangeOrders.length));
+        set('adminKpiRevenue', formatCompactCurrency(revenue));
+        set('adminKpiReady', String(ready));
+        set('adminKpiRiders', String(available));
+        set('adminKpiLate', String(late));
+        set('adminKpiFailed', String(failed));
+        set('adminKpiPendingStores', String(pendingStores));
+        set('adminKpiAlerts', String(alerts.length));
+        set('adminAlertCount', String(alerts.length));
+        set('adminKpiOrdersNote', `${range}-day live order count`);
+        set('adminKpiRevenueNote', `${delivered.length} delivered order${delivered.length === 1 ? '' : 's'}`);
+        set('adminKpiReadyNote', ready ? 'Needs rider assignment' : 'Queue is clear');
+        set('adminKpiRidersNote', `${riders.filter(rider => rider.status === 'active' && rider.availability === 'online').length} online`);
+        set('adminKpiLateNote', late ? 'Review SLA breaches' : 'No SLA breaches');
+        set('adminKpiFailedNote', failed ? 'Review failed records' : 'No failed records');
+        set('adminKpiPendingStores', String(pendingStores));
+        set('adminKpiAlertsNote', alerts.length ? 'Action required' : 'No critical alerts');
+        set('adminDashboardUpdated', `Cloud refreshed ${new Date().toLocaleTimeString('en-UG')} · Kampala time`);
+
+        const days = Array.from({ length: range }, (_, index) => {
+            const date = new Date();
+            date.setDate(date.getDate() - (range - index - 1));
+            return getKampalaDateKey(date);
+        });
+        const volume = days.map(day => rangeOrders.filter(order => getKampalaDateKey(order.createdAt) === day).length);
+        const dailyRevenue = days.map(day => rangeOrders.filter(order =>
+            order.status === 'delivered' && getKampalaDateKey(order.createdAt) === day
+        ).reduce((sum, order) => sum + (Number(order.total) || 0), 0));
+        renderTrendSvg(document.getElementById('adminOrderTrendSvg'), volume, '#2563eb', (value, index) => `${days[index]}: ${value} orders`);
+        renderTrendSvg(document.getElementById('adminRevenueTrendSvg'), dailyRevenue, '#059669', (value, index) => `${days[index]}: ${formatCompactCurrency(value)}`);
+        set('adminOrderTrendTotal', `${rangeOrders.length} orders`);
+        set('adminRevenueTrendTotal', formatCompactCurrency(revenue));
+
+        const statusCounts = {};
+        rangeOrders.forEach(order => { statusCounts[order.status || 'unknown'] = (statusCounts[order.status || 'unknown'] || 0) + 1; });
+        const colors = ['#2563eb','#059669','#f59e0b','#ef4444','#8b5cf6','#64748b','#0ea5e9'];
+        let cursor = 0;
+        const segments = Object.entries(statusCounts).map(([status, count], index) => {
+            const start = cursor;
+            cursor += count / Math.max(rangeOrders.length, 1) * 100;
+            return `${colors[index % colors.length]} ${start}% ${cursor}%`;
+        });
+        const chart = document.getElementById('adminStatusChart');
+        if (chart) chart.style.background = rangeOrders.length ? `conic-gradient(${segments.join(',')})` : '#e2e8f0';
+        const legend = document.getElementById('adminStatusLegend');
+        if (legend) legend.innerHTML = Object.entries(statusCounts).map(([status, count], index) =>
+            `<span><i style="background:${colors[index % colors.length]}"></i>${escapeHtml(status)} · ${count}</span>`
+        ).join('') || '<span>No orders in range</span>';
+
+        const regionCounts = {};
+        rangeOrders.forEach(order => {
+            const area = order.deliveryLocationTown || order.deliveryLocationDistrict || order.deliveryLocationRegion || order.deliveryAddress || 'Unknown';
+            regionCounts[area] = (regionCounts[area] || 0) + 1;
+        });
+        const regionEntries = Object.entries(regionCounts).sort((a,b) => b[1]-a[1]).slice(0,6);
+        const regionMax = Math.max(...regionEntries.map(entry => entry[1]), 1);
+        const regionHost = document.getElementById('adminRegionalMix');
+        if (regionHost) regionHost.innerHTML = regionEntries.map(([area,count]) =>
+            `<div class="region-item"><span>${escapeHtml(area)}</span><div class="bar-track"><i style="width:${count / regionMax * 100}%"></i></div><strong>${count}</strong></div>`
+        ).join('') || '<div class="admin-dashboard-empty">No regional order data.</div>';
+
+        renderAdminLiveAlerts(alerts);
+        renderAdminRecentOrders(rangeOrders);
+    }
+
+    function buildAdminLiveAlerts(orders, riders) {
+        const alerts = [];
+        const readyNoRider = orders.filter(order => order.status === 'ready' && !order.riderUid).length;
+        if (readyNoRider) alerts.push({ tone:'warning', icon:'!', title:`${readyNoRider} ready order${readyNoRider === 1 ? '' : 's'} need a rider`, detail:'Review the live queue and dispatch an available rider.', section:'orders' });
+        const late = orders.filter(order =>
+            ['new','preparing','ready','offered','accepted','picked-up','in-transit'].includes(order.status) &&
+            Date.now() - new Date(order.updatedAt || order.createdAt || 0).getTime() > 30 * 60 * 1000
+        ).length;
+        if (late) alerts.push({ tone:'warning', icon:'!', title:`${late} order${late === 1 ? '' : 's'} breached SLA`, detail:'Orders have not moved for more than 30 minutes.', section:'orders' });
+        const failed = orders.filter(order => ['cancelled','incident','failed'].includes(order.status)).length;
+        if (failed) alerts.push({ tone:'danger', icon:'×', title:`${failed} cancelled / failed order${failed === 1 ? '' : 's'}`, detail:'Review exception records and customer impact.', section:'orders' });
+        const pendingRiders = riders.filter(rider => rider.verificationStatus === 'pending').length;
+        if (pendingRiders) alerts.push({ tone:'info', icon:'i', title:`${pendingRiders} rider verification${pendingRiders === 1 ? '' : 's'} pending`, detail:'Review KYC and dispatch eligibility.', section:'riders' });
+        const pendingStores = (adminVendors || []).filter(vendor => vendor.status === 'pending').length;
+        if (pendingStores) alerts.push({ tone:'info', icon:'i', title:`${pendingStores} store approval${pendingStores === 1 ? '' : 's'} pending`, detail:'Review business and catalogue verification.', section:'merchants' });
+        return alerts;
+    }
+
+    function renderAdminLiveAlerts(alerts) {
+        const host = document.getElementById('adminLiveAlerts');
+        if (!host) return;
+        host.innerHTML = alerts.length ? alerts.map(alert =>
+            `<div class="alert-item ${alert.tone}"><div class="alert-icon">${alert.icon}</div><div><strong>${escapeHtml(alert.title)}</strong><p>${escapeHtml(alert.detail)}</p></div><button class="mini-btn admin-alert-action" type="button" data-admin-alert-section="${alert.section}">Review</button></div>`
+        ).join('') : '<div class="admin-dashboard-empty">No live alerts. Operations are clear.</div>';
+    }
+
+    function renderAdminRecentOrders(orders) {
+        const body = document.getElementById('adminTableBody');
+        if (!body) return;
+        const rows = [...orders].sort((a,b) => new Date(b.createdAt || 0)-new Date(a.createdAt || 0)).slice(0,10);
+        body.innerHTML = rows.length ? rows.map(order => {
+            const ageMs = Date.now() - new Date(order.createdAt || 0).getTime();
+            const age = ageMs < 60*60*1000 ? `${Math.max(0, Math.floor(ageMs/60000))}m` : `${Math.floor(ageMs/3600000)}h`;
+            return `<tr><td>${escapeHtml(order.merchantName || order.merchantId || '—')}</td><td>${escapeHtml(order.id)}</td><td>${formatCompactCurrency(order.total)}</td><td><span class="status-badge ${getStatusClass(order.status)}">${escapeHtml(order.status || 'unknown')}</span></td><td>${age}</td></tr>`;
+        }).join('') : '<tr><td colspan="5" class="empty-row">No orders in this range.</td></tr>';
+    }
+
+    function exportAdminDashboardCsv() {
+        const rows = getRangeOrders(adminOperationalOrders, Number(document.getElementById('adminDashboardRange')?.value || 7));
+        const csv = [['Order','Merchant','Status','Total','Created','Area'].join(','), ...rows.map(order =>
+            [order.id, order.merchantName || order.merchantId || '', order.status || '', order.total || 0, order.createdAt || '', order.deliveryLocationTown || order.deliveryLocationDistrict || order.deliveryAddress || '']
+                .map(value => `"${String(value).replace(/"/g,'""')}"`).join(',')
+        )].join('\n');
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(new Blob([csv], { type:'text/csv;charset=utf-8' }));
+        link.download = `ingofood-orders-${getKampalaDateKey()}.csv`;
+        link.click();
+        URL.revokeObjectURL(link.href);
     }
     const sidebarOrdersBadge = document.querySelector('.admin-nav-item[data-section="orders"] .admin-nav-badge');
     if (sidebarOrdersBadge) sidebarOrdersBadge.textContent = String(activeOrderCount);
@@ -5420,7 +5601,7 @@ observeResponsiveTables();
 
 function getStatusClass(status) {
     if (status === 'Cleared' || status === 'Verified' || status === 'Active') return 'success';
-    if (status === 'Pending') return 'pending';
+    if (status === 'Pending' || status === 'pending' || status === 'delivered') return status === 'delivered' ? 'success' : 'pending';
     return 'danger';
 }
 
@@ -5428,28 +5609,14 @@ function renderAdminTable() {
     const tableBody = document.getElementById('adminTableBody');
     if (!tableBody) return;
 
-    const search = (document.getElementById('adminSearchInput')?.value || '').trim().toLowerCase();
-    const selectedFilter = document.querySelector('.admin-chip.active')?.dataset.filter || 'all';
-    const sortValue = document.getElementById('adminSortSelect')?.value || 'newest';
-
-    let rows = [...adminDashboardData].filter((row) => {
-        const haystack = `${row.merchant} ${row.order} ${row.area || ''} ${row.status} ${row.type}`.toLowerCase();
-        const matchesSearch = !search || haystack.includes(search);
-        const matchesFilter = selectedFilter === 'all' || row.type === selectedFilter || row.role === selectedFilter;
-        return matchesSearch && matchesFilter;
-    });
-
-    rows.sort((a, b) => {
-        if (sortValue === 'amount') return b.amount - a.amount;
-        if (sortValue === 'merchant') return a.merchant.localeCompare(b.merchant);
-        if (sortValue === 'status') return a.status.localeCompare(b.status);
-        return b.amount - a.amount;
-    });
+    const rows = [...adminOperationalOrders].sort((a, b) =>
+        new Date(b.createdAt || 0) - new Date(a.createdAt || 0)
+    ).slice(0, 25);
 
     if (!rows.length) {
         tableBody.innerHTML = `
             <tr>
-                <td colspan="4" class="empty-row">No transactions match this filter.</td>
+                <td colspan="5" class="empty-row">No live orders are available.</td>
             </tr>
         `;
         return;
@@ -5457,10 +5624,11 @@ function renderAdminTable() {
 
     tableBody.innerHTML = rows.map((row) => `
         <tr>
-            <td>${escapeHtml(row.merchant)}${row.area ? `<small class="admin-table-area">${escapeHtml(row.area)}</small>` : ''}</td>
-            <td>${escapeHtml(row.order)}</td>
-            <td>${row.amount >= 1000000 ? `UGX ${escapeHtml((row.amount / 1000000).toFixed(2))}M` : `UGX ${escapeHtml(Number(row.amount).toLocaleString('en-UG'))}`}</td>
+            <td>${escapeHtml(row.merchantName || row.merchantId || '—')}</td>
+            <td>${escapeHtml(row.id)}</td>
+            <td>${formatCompactCurrency(row.total)}</td>
             <td><span class="status-badge ${getStatusClass(row.status)}">${escapeHtml(row.status)}</span></td>
+            <td>${row.createdAt ? new Date(row.createdAt).toLocaleString('en-UG') : '—'}</td>
         </tr>
     `).join('');
 }
@@ -6861,6 +7029,8 @@ function bindAdminStaffAccountProvisioning() {
     const merchantIdField = document.getElementById('adminStaffMerchantId');
     const syncMerchantField = () => {
         const isMerchant = roleField.value === 'merchant';
+        const permissionField = document.getElementById('adminStaffPermissions');
+        permissionField.hidden = roleField.value !== 'admin';
         merchantField.hidden = !isMerchant;
         merchantIdField.required = isMerchant;
         if (!isMerchant) merchantIdField.value = '';
@@ -6884,7 +7054,10 @@ function bindAdminStaffAccountProvisioning() {
                 email: String(fields.get('email') || '').trim(),
                 phoneNumber: String(fields.get('phoneNumber') || '').trim(),
                 role: String(fields.get('role') || ''),
-                merchantId: String(fields.get('merchantId') || '').trim()
+                merchantId: String(fields.get('merchantId') || '').trim(),
+                permissions: roleField.value === 'admin'
+                    ? fields.getAll('permissions').map(String)
+                    : undefined
             });
             if (String(fields.get('role') || '') === 'merchant') await refreshAdminVendors();
             status.textContent = `${account.role} account ${account.email} is ready${account.merchantId ? ` for business ${account.merchantId}` : ''}. The staff member can choose Forgot password on the shared login page to set a password.`;
@@ -6920,9 +7093,10 @@ async function loadStaffAccounts() {
                 <td>${escapeHtml(account.role)}</td>
                 <td>${account.phoneNumber ? `<span>${escapeHtml(account.phoneNumber)}</span>` : '—'}${account.email ? `<small class="admin-table-area">${escapeHtml(account.email)}</small>` : ''}</td>
                 <td>${account.merchantId ? `<span>Business ${escapeHtml(account.merchantId)}</span>` : ''}${account.serviceArea ? `<small class="admin-table-area">${escapeHtml(account.serviceArea)}</small>` : ''}${!account.merchantId && !account.serviceArea ? '—' : ''}</td>
+                <td>${account.role === 'admin' ? escapeHtml((account.permissions || []).join(', ') || 'full') : '—'}</td>
                 <td><span class="status-badge ${account.status === 'active' ? 'success' : 'danger'}">${escapeHtml(account.status || 'unknown')}</span></td>
             </tr>
-        `).join('') : '<tr><td colspan="5" class="empty-state">No Firebase staff accounts exist yet.</td></tr>';
+        `).join('') : '<tr><td colspan="6" class="empty-state">No Firebase staff accounts exist yet.</td></tr>';
     } catch (error) {
         console.error('Unable to load Firebase staff accounts.', error);
         count.textContent = 'Staff count unavailable';
@@ -7034,6 +7208,7 @@ function bindAdminBusinessCatalogManagement() {
 }
 
 function bindAdminDashboard() {
+    bindAdminDashboardControls();
     const adminSearchInput = document.getElementById('adminSearchInput');
     const adminSortSelect = document.getElementById('adminSortSelect');
     const adminChips = document.querySelectorAll('.admin-chip');
@@ -7056,6 +7231,74 @@ function bindAdminDashboard() {
     });
 
     refreshAdminDashboard();
+}
+
+function bindAdminDashboardControls() {
+    const range = document.getElementById('adminDashboardRange');
+    const refresh = document.getElementById('adminDashboardRefresh');
+    const exportButton = document.getElementById('adminDashboardExport');
+    const saveFilter = document.getElementById('adminDashboardSaveFilter');
+    const savedFilter = document.getElementById('adminDashboardSavedFilter');
+    const auditRefresh = document.getElementById('adminAuditRefresh');
+    if (!range || range.dataset.bound === 'true') return;
+    range.dataset.bound = 'true';
+    const refreshDashboard = () => window.renderAdminDashboard?.(adminOperationalOrders, adminOperationalRiders);
+    range.addEventListener('change', refreshDashboard);
+    refresh?.addEventListener('click', () => void refreshAdminLiveOperations());
+    exportButton?.addEventListener('click', exportAdminDashboardCsv);
+    auditRefresh?.addEventListener('click', () => void loadAdminAudit());
+    document.getElementById('adminRecentOrdersViewAll')?.addEventListener('click', () => activateAdminSection('orders'));
+    document.getElementById('adminLiveAlerts')?.addEventListener('click', event => {
+        const button = event.target.closest('[data-admin-alert-section]');
+        if (button) activateAdminSection(button.dataset.adminAlertSection);
+    });
+    document.querySelectorAll('.admin-kpi[data-section]').forEach(card =>
+        card.addEventListener('click', () => activateAdminSection(card.dataset.section))
+    );
+    saveFilter?.addEventListener('click', () => {
+        const name = window.prompt('Name this dashboard filter:');
+        if (!name?.trim()) return;
+        const filters = JSON.parse(localStorage.getItem('kiryaAdminDashboardFilters') || '{}');
+        filters[name.trim()] = { range: range.value };
+        localStorage.setItem('kiryaAdminDashboardFilters', JSON.stringify(filters));
+        loadSavedDashboardFilters();
+        showToast('Dashboard filter saved.');
+    });
+    savedFilter?.addEventListener('change', () => {
+        const filters = JSON.parse(localStorage.getItem('kiryaAdminDashboardFilters') || '{}');
+        const selected = filters[savedFilter.value];
+        if (selected?.range) {
+            range.value = selected.range;
+            refreshDashboard();
+        }
+    });
+    loadSavedDashboardFilters();
+    void loadAdminAudit();
+}
+
+function loadSavedDashboardFilters() {
+    const select = document.getElementById('adminDashboardSavedFilter');
+    if (!select) return;
+    const filters = JSON.parse(localStorage.getItem('kiryaAdminDashboardFilters') || '{}');
+    select.replaceChildren(new Option('No saved filter', ''));
+    Object.keys(filters).sort().forEach(name => select.add(new Option(name, name)));
+}
+
+async function loadAdminAudit() {
+    const host = document.getElementById('adminAuditHistory');
+    if (!host) return;
+    host.innerHTML = '<div class="admin-dashboard-empty">Loading cloud audit history…</div>';
+    try {
+        const { listAdminAudit } = await import('./modules/customer-auth.js');
+        const result = await listAdminAudit();
+        const actions = Array.isArray(result?.actions) ? result.actions : [];
+        host.innerHTML = actions.length ? actions.slice(0, 20).map(action =>
+            `<div class="admin-audit-row"><div><strong>${escapeHtml(action.action.replace(/_/g,' '))}</strong><small>${escapeHtml(action.target)} · ${escapeHtml(action.actorRole)} · ${action.createdAt ? new Date(action.createdAt).toLocaleString('en-UG') : 'Pending timestamp'}</small></div></div>`
+        ).join('') : '<div class="admin-dashboard-empty">No administrative audit records yet.</div>';
+    } catch (error) {
+        console.error('Unable to load admin audit history.', error);
+        host.innerHTML = `<div class="admin-dashboard-empty">${escapeHtml(error.message || 'Audit history could not be loaded.')}</div>`;
+    }
 }
 
 function openShopPortal() {

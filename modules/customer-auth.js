@@ -364,6 +364,10 @@ export async function listStaffAccounts() {
     return callAppFunction('listStaffAccounts');
 }
 
+export async function listAdminAudit() {
+    return callAppFunction('listAdminAudit');
+}
+
 export async function registerRider(profile) {
     return callAppFunction('registerRider', profile);
 }

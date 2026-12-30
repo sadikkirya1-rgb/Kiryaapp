@@ -1163,8 +1163,7 @@
           <section class="dashboard-card admin-live-operations" aria-labelledby="adminLiveOperationsHeading">
             <div class="section-header">
               <div>
-                <h3 id="adminLiveOperationsHeading">Live order operations</h3>
-                <p class="admin-vendor-description">Server-backed orders and currently available verified riders. Dispatching a ready order creates a five-minute rider offer.</p>
+                <h3 id="adminLiveOperationsHeading"><span class="admin-card-icon admin-card-icon-live">⚡</span> Live order operations</h3>
               </div>
               <div class="admin-live-operations-actions">
                 <button class="mini-btn" id="adminSoundAlerts" type="button" aria-pressed="false">Sound Alerts: OFF</button>
@@ -1175,156 +1174,72 @@
             <div id="adminLiveOperationsList" class="admin-live-operations-list" aria-live="polite"></div>
           </section>
 
-          <div class="admin-toolbar">
-            <div class="admin-chip-row">
-              <button class="admin-chip active" data-filter="all" type="button">All</button>
-              <button class="admin-chip" data-filter="revenue" type="button">Revenue</button>
-              <button class="admin-chip" data-filter="orders" type="button">Orders</button>
-              <button class="admin-chip" data-filter="users" type="button">Users</button>
-              <button class="admin-chip" data-filter="compliance" type="button">Compliance</button>
+          <div class="admin-dashboard-toolbar">
+            <div>
+              <h2>Production command center</h2>
+              <p id="adminDashboardUpdated">Loading cloud operations…</p>
             </div>
-            <div class="admin-sort-controls">
-              <label for="adminSortSelect">Sort by</label>
-              <select id="adminSortSelect">
-                <option value="newest">Newest</option>
-                <option value="amount">Highest amount</option>
-                <option value="merchant">Merchant A–Z</option>
-                <option value="status">Status</option>
-              </select>
+            <div class="admin-dashboard-toolbar-actions">
+              <label for="adminDashboardRange">Range</label>
+              <select id="adminDashboardRange"><option value="7">7 days</option><option value="30">30 days</option><option value="90">90 days</option></select>
+              <label for="adminDashboardSavedFilter">Saved filter</label>
+              <select id="adminDashboardSavedFilter"><option value="">No saved filter</option></select>
+              <button class="mini-btn" id="adminDashboardSaveFilter" type="button">Save filter</button>
+              <button class="mini-btn" id="adminDashboardExport" type="button">Export CSV</button>
+              <button class="mini-btn" id="adminDashboardRefresh" type="button">Refresh</button>
             </div>
           </div>
 
-          <div class="admin-summary-grid" id="adminSummaryGrid">
-            <div class="dashboard-card stat-card accent">
-              <div class="stat-label">Delivered order value</div>
-              <div class="stat-value" data-metric="revenue">UGX 0</div>
-              <div class="stat-trend neutral" id="adminRevenueSampleNote">Live delivered orders</div>
-            </div>
-            <div class="dashboard-card stat-card">
-              <div class="stat-label">Rider partners</div>
-              <div class="stat-value" data-metric="riders">0</div>
-              <div class="stat-trend neutral" id="adminRiderSampleNote">0 available now</div>
-            </div>
-            <div class="dashboard-card stat-card">
-              <div class="stat-label">Operational orders</div>
-              <div class="stat-value" data-metric="orders">0</div>
-              <div class="stat-trend neutral" id="adminOrderSampleNote">Live records from Firebase</div>
-            </div>
-            <div class="dashboard-card stat-card warning">
-              <div class="stat-label">Open alerts</div>
-              <div class="stat-value" data-metric="alerts">0</div>
-              <div class="stat-trend neutral" id="adminAlertSampleNote">Pending rider reviews</div>
-            </div>
+          <div class="admin-summary-grid admin-production-grid" id="adminSummaryGrid">
+            <button class="dashboard-card stat-card admin-kpi admin-kpi-orders" data-section="orders" type="button"><span class="admin-kpi-icon">▤</span><span class="stat-label">Orders in range</span><strong class="stat-value" id="adminKpiOrders">0</strong><span class="admin-kpi-arrow">→</span></button>
+            <button class="dashboard-card stat-card admin-kpi admin-kpi-revenue" data-section="orders" type="button"><span class="admin-kpi-icon">UGX</span><span class="stat-label">Delivered revenue</span><strong class="stat-value" id="adminKpiRevenue">UGX 0</strong><span class="admin-kpi-arrow">→</span></button>
+            <button class="dashboard-card stat-card admin-kpi admin-kpi-ready" data-section="orders" type="button"><span class="admin-kpi-icon">◉</span><span class="stat-label">Ready / offered</span><strong class="stat-value" id="adminKpiReady">0</strong><span class="admin-kpi-arrow">→</span></button>
+            <button class="dashboard-card stat-card admin-kpi admin-kpi-riders" data-section="riders" type="button"><span class="admin-kpi-icon">🛵</span><span class="stat-label">Available riders</span><strong class="stat-value" id="adminKpiRiders">0</strong><span class="admin-kpi-arrow">→</span></button>
+            <button class="dashboard-card stat-card admin-kpi admin-kpi-late" data-section="orders" type="button"><span class="admin-kpi-icon">⏱</span><span class="stat-label">Late orders</span><strong class="stat-value" id="adminKpiLate">0</strong><span class="admin-kpi-arrow">→</span></button>
+            <button class="dashboard-card stat-card admin-kpi admin-kpi-failed" data-section="orders" type="button"><span class="admin-kpi-icon">×</span><span class="stat-label">Cancelled / failed</span><strong class="stat-value" id="adminKpiFailed">0</strong><span class="admin-kpi-arrow">→</span></button>
+            <button class="dashboard-card stat-card admin-kpi admin-kpi-stores" data-section="merchants" type="button"><span class="admin-kpi-icon">🏪</span><span class="stat-label">Pending stores</span><strong class="stat-value" id="adminKpiPendingStores">0</strong><span class="admin-kpi-arrow">→</span></button>
+            <button class="dashboard-card stat-card admin-kpi admin-kpi-alerts" data-section="payouts" type="button"><span class="admin-kpi-icon">!</span><span class="stat-label">Open alerts</span><strong class="stat-value" id="adminKpiAlerts">0</strong><span class="admin-kpi-arrow">→</span></button>
           </div>
 
-          <div class="admin-insight-row">
-            <div class="dashboard-card measure-card">
-              <div class="section-header">
-                <h3>Performance snapshot</h3>
-                <span class="tiny-pill success">+15.2%</span>
-              </div>
-              <svg id="adminSparkline" viewBox="0 0 320 140" preserveAspectRatio="none" aria-label="Admin performance sparkline">
-                <defs>
-                  <linearGradient id="sparkGradient" x1="0" x2="0" y1="0" y2="1">
-                    <stop offset="0%" stop-color="#60a5fa" stop-opacity="0.4" />
-                    <stop offset="100%" stop-color="#60a5fa" stop-opacity="0" />
-                  </linearGradient>
-                </defs>
-                <path d="M0,110 L40,96 L80,88 L120,74 L160,70 L200,54 L240,50 L280,34 L320,18 L320,140 L0,140 Z" fill="url(#sparkGradient)" opacity="0.9"></path>
-                <path d="M0,110 L40,96 L80,88 L120,74 L160,70 L200,54 L240,50 L280,34 L320,18" fill="none" stroke="#2563eb" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"></path>
-              </svg>
-              <div class="stat-inline-row">
-                <span>Week 1</span>
-                <strong>UGX 1.6B</strong>
-                <span>Week 2</span>
-                <strong>UGX 1.9B</strong>
-              </div>
+          <div class="admin-production-chart-grid">
+            <div class="dashboard-card measure-card admin-chart-card">
+              <div class="section-header"><div><h3><span class="admin-card-icon admin-card-icon-blue">▤</span> Order volume</h3></div><span class="tiny-pill" id="adminOrderTrendTotal">Live</span></div>
+              <svg id="adminOrderTrendSvg" class="admin-trend-svg" viewBox="0 0 640 220" role="img" aria-label="Live order volume chart"></svg>
             </div>
-
-            <div class="dashboard-card measure-card">
-              <div class="section-header">
-                <h3>Regional mix</h3>
-                <span class="tiny-pill">Live</span>
-              </div>
-              <div class="region-bars">
-                <div class="region-item"><span>Kampala</span><div class="bar-track"><i style="width: 82%"></i></div><strong>82%</strong></div>
-                <div class="region-item"><span>Mbale</span><div class="bar-track"><i style="width: 64%"></i></div><strong>64%</strong></div>
-                <div class="region-item"><span>Gulu</span><div class="bar-track"><i style="width: 56%"></i></div><strong>56%</strong></div>
-                <div class="region-item"><span>Jinja</span><div class="bar-track"><i style="width: 47%"></i></div><strong>47%</strong></div>
-              </div>
+            <div class="dashboard-card measure-card admin-chart-card">
+              <div class="section-header"><div><h3><span class="admin-card-icon admin-card-icon-green">UGX</span> Delivered revenue</h3></div><span class="tiny-pill success" id="adminRevenueTrendTotal">Live</span></div>
+              <svg id="adminRevenueTrendSvg" class="admin-trend-svg" viewBox="0 0 640 220" role="img" aria-label="Live delivered revenue chart"></svg>
             </div>
-
-            <div class="dashboard-card measure-card">
-              <div class="section-header">
-                <h3>Conversion funnel</h3>
-                <span class="tiny-pill">Target</span>
-              </div>
-              <div class="funnel-list">
-                <div class="funnel-row"><span>Visitors</span><div class="funnel-bar"><i style="width: 100%"></i></div><strong>18.4K</strong></div>
-                <div class="funnel-row"><span>Checkout</span><div class="funnel-bar"><i style="width: 72%"></i></div><strong>13.2K</strong></div>
-                <div class="funnel-row"><span>Orders</span><div class="funnel-bar"><i style="width: 57%"></i></div><strong>10.5K</strong></div>
-                <div class="funnel-row"><span>Returned</span><div class="funnel-bar"><i style="width: 33%"></i></div><strong>6.1K</strong></div>
-              </div>
+            <div class="dashboard-card measure-card admin-chart-card">
+              <div class="section-header"><div><h3><span class="admin-card-icon admin-card-icon-purple">◉</span> Order status</h3></div><span class="tiny-pill">Live</span></div>
+              <div id="adminStatusChart" class="admin-status-chart" role="img" aria-label="Live order status chart"></div>
+              <div id="adminStatusLegend" class="admin-status-legend"></div>
+            </div>
+            <div class="dashboard-card measure-card admin-chart-card">
+              <div class="section-header"><div><h3><span class="admin-card-icon admin-card-icon-orange">🗺</span> Regional mix</h3></div><span class="tiny-pill">Live</span></div>
+              <div id="adminRegionalMix" class="region-bars"></div>
             </div>
           </div>
 
           <div class="admin-two-col">
             <div class="dashboard-card">
-              <div class="section-header">
-                <h3>Recent transactions</h3>
-                <button class="ghost-btn" type="button">Download</button>
-              </div>
-              <div class="table-wrap">
-                <table class="admin-table">
-                  <thead>
-                    <tr>
-                      <th>Merchant</th>
-                      <th>Order</th>
-                      <th>Amount</th>
-                      <th>Status</th>
-                    </tr>
-                  </thead>
-                  <tbody id="adminTableBody"></tbody>
-                </table>
-              </div>
+              <div class="section-header"><div><h3><span class="admin-card-icon admin-card-icon-blue">▤</span> Recent orders</h3></div><button class="ghost-btn" id="adminRecentOrdersViewAll" type="button">View all orders</button></div>
+              <div class="table-wrap"><table class="admin-table"><thead><tr><th>Merchant</th><th>Order</th><th>Amount</th><th>Status</th><th>Age</th></tr></thead><tbody id="adminTableBody"></tbody></table></div>
             </div>
-
             <div class="dashboard-card">
-              <div class="section-header">
-                <h3>User management</h3>
-                <span class="tiny-pill" id="adminUserTotal">24.8K</span>
-              </div>
-              <div class="user-list" id="adminUserList"></div>
+              <div class="section-header"><div><h3><span class="admin-card-icon admin-card-icon-red">!</span> Action required</h3></div><span class="tiny-pill" id="adminAlertCount">0</span></div>
+              <div id="adminLiveAlerts" class="alert-list"></div>
             </div>
           </div>
 
-          <div class="dashboard-card">
-            <div class="section-header">
-              <h3>Active alerts</h3>
-              <span class="tiny-pill">3</span>
+          <div class="admin-two-col">
+            <div class="dashboard-card">
+              <div class="section-header"><div><h3><span class="admin-card-icon admin-card-icon-purple">👥</span> Staff / user snapshot</h3></div><span class="tiny-pill" id="adminUserTotal">0</span></div>
+              <div class="user-list" id="adminUserList"></div>
             </div>
-            <div class="alert-list">
-              <div class="alert-item warning">
-                <div class="alert-icon">⚠</div>
-                <div>
-                  <strong>Payment gateway latency</strong>
-                  <p>Response time above 900ms in East region.</p>
-                </div>
-              </div>
-              <div class="alert-item info">
-                <div class="alert-icon">ℹ</div>
-                <div>
-                  <strong>Merchant onboarding</strong>
-                  <p>Spice Corner approved and live in Kampala.</p>
-                </div>
-              </div>
-              <div class="alert-item success">
-                <div class="alert-icon">✓</div>
-                <div>
-                  <strong>System health</strong>
-                  <p>API, DB and notification services are healthy.</p>
-                </div>
-              </div>
+            <div class="dashboard-card">
+              <div class="section-header"><div><h3><span class="admin-card-icon admin-card-icon-green">✓</span> Cloud audit history</h3></div><button class="ghost-btn" id="adminAuditRefresh" type="button">Refresh</button></div>
+              <div id="adminAuditHistory" class="activity-list"></div>
             </div>
           </div>
         </div>
@@ -1364,6 +1279,7 @@
                 <label>Phone (optional)<input id="adminStaffPhone" name="phoneNumber" type="tel" autocomplete="tel" maxlength="24" /></label>
                 <label>Staff role<select id="adminStaffRole" name="role" required><option value="rider">Rider</option><option value="merchant">Merchant</option><option value="admin">Admin</option></select></label>
                 <label id="adminStaffMerchantField" hidden>Existing Firestore business ID<input id="adminStaffMerchantId" name="merchantId" type="text" maxlength="120" autocomplete="off" /><small>Required for merchant accounts. The business record must already exist.</small></label>
+                <fieldset id="adminStaffPermissions" hidden><legend>Admin permissions</legend><label><input type="checkbox" name="permissions" value="dashboard" checked /> Dashboard</label><label><input type="checkbox" name="permissions" value="orders" checked /> Orders</label><label><input type="checkbox" name="permissions" value="riders" checked /> Riders</label><label><input type="checkbox" name="permissions" value="merchants" checked /> Stores</label><label><input type="checkbox" name="permissions" value="users" checked /> Users</label><label><input type="checkbox" name="permissions" value="payouts" checked /> Payouts</label><label><input type="checkbox" name="permissions" value="settings" checked /> Settings</label><label><input type="checkbox" name="permissions" value="audit" checked /> Audit</label></fieldset>
               </div>
               <div class="admin-vendor-form-actions">
                 <button class="mini-btn" id="adminStaffSubmit" type="submit">Create staff account</button>
@@ -1375,8 +1291,8 @@
             </div>
             <div class="table-wrap admin-vendor-table-wrap">
               <table class="admin-table admin-vendor-table">
-                <thead><tr><th>Staff member</th><th>Role</th><th>Contact</th><th>Business / area</th><th>Status</th></tr></thead>
-                <tbody id="adminStaffAccountTableBody" aria-live="polite"><tr><td colspan="5" class="empty-state">Loading staff accounts…</td></tr></tbody>
+                <thead><tr><th>Staff member</th><th>Role</th><th>Contact</th><th>Business / area</th><th>Permissions</th><th>Status</th></tr></thead>
+                <tbody id="adminStaffAccountTableBody" aria-live="polite"><tr><td colspan="6" class="empty-state">Loading staff accounts…</td></tr></tbody>
               </table>
             </div>
             <form class="admin-vendor-form" id="adminActivateMerchantForm" hidden>

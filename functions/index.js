@@ -45,6 +45,7 @@ const appUrl = 'https://ingofood.web.app';
 const initialAdminEmail = 'sadikkirya@gmail.com';
 const deliveryLocationCollection = 'deliveryLocationDirectory';
 const categoryCollection = 'global_categories';
+const adminPermissionNames = ['dashboard', 'orders', 'riders', 'merchants', 'users', 'payouts', 'settings', 'audit'];
 
 async function uploadMenuImage(merchantId, itemId, dataUrl) {
     if (typeof dataUrl !== 'string' || dataUrl.length > 250_000) {
@@ -66,6 +67,11 @@ async function uploadMenuImage(merchantId, itemId, dataUrl) {
             contentType: 'image/jpeg',
             metadata: { firebaseStorageDownloadTokens: token }
         }
+    });
+    await writeAdminAudit(db, request, 'order_override', orderId, {
+        action,
+        status: result.status || '',
+        reason: typeof request.data?.reason === 'string' ? request.data.reason : ''
     });
     return {
         path,
@@ -93,6 +99,10 @@ async function uploadGlobalMenuImage(itemId, dataUrl) {
             contentType: 'image/jpeg',
             metadata: { firebaseStorageDownloadTokens: token }
         }
+    });
+    await writeAdminAudit(db, request, 'order_dispatched', orderId, {
+        riderUid,
+        status: result.status || 'offered'
     });
     return `https://firebasestorage.googleapis.com/v0/b/${bucket.name}/o/${encodeURIComponent(path)}?alt=media&token=${token}`;
 }
@@ -569,6 +579,26 @@ async function requireStaffAccount(request, role) {
         throw new HttpsError('permission-denied', 'This staff account is not active.');
     }
     return staff;
+}
+
+async function requireAdminPermission(request, permission) {
+    const staff = await requireStaffAccount(request, 'admin');
+    const permissions = Array.isArray(staff.permissions) ? staff.permissions : adminPermissionNames;
+    if (!permissions.includes(permission)) {
+        throw new HttpsError('permission-denied', `This administrator does not have ${permission} permission.`);
+    }
+    return staff;
+}
+
+async function writeAdminAudit(db, request, action, target, details = {}) {
+    await db.collection('adminAuditLog').add({
+        action,
+        target,
+        actorUid: request.auth.uid,
+        actorRole: request.auth.token.role || 'admin',
+        details,
+        createdAt: FieldValue.serverTimestamp()
+    });
 }
 
 function appendOrderStatusHistory(order, status, actorUid, actorRole, reason) {
@@ -1096,7 +1126,7 @@ export const listAdminCustomerRecords = onCall({ region, maxInstances: 5 }, asyn
 });
 
 export const createStaffAccount = onCall({ region, maxInstances: 5 }, async request => {
-    await requireStaffAccount(request, 'admin');
+    await requireAdminPermission(request, 'users');
 
     const data = request.data;
     if (!data || typeof data !== 'object' || Array.isArray(data)) {
@@ -1110,6 +1140,9 @@ export const createStaffAccount = onCall({ region, maxInstances: 5 }, async requ
     const vehicle = typeof data.vehicle === 'string' ? data.vehicle.trim() : '';
     const numberPlate = typeof data.numberPlate === 'string' ? data.numberPlate.trim() : '';
     const serviceArea = typeof data.serviceArea === 'string' ? data.serviceArea.trim() : '';
+    const permissions = Array.isArray(data.permissions)
+        ? [...new Set(data.permissions.filter(permission => adminPermissionNames.includes(permission)))]
+        : adminPermissionNames;
     const cashFloatLimit = data.cashFloatLimit === undefined ? 0 : Number(data.cashFloatLimit);
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) {
         throw new HttpsError('invalid-argument', 'Enter a valid staff email address.');
@@ -1119,6 +1152,9 @@ export const createStaffAccount = onCall({ region, maxInstances: 5 }, async requ
     }
     if (!['merchant', 'rider', 'admin'].includes(staffRole)) {
         throw new HttpsError('invalid-argument', 'Choose merchant, rider, or admin for the staff role.');
+    }
+    if (staffRole !== 'admin' && data.permissions !== undefined) {
+        throw new HttpsError('invalid-argument', 'Admin permissions can only be assigned to admin accounts.');
     }
     if ((staffRole === 'merchant' && !/^[A-Za-z0-9_-]{1,120}$/.test(merchantId)) ||
         (staffRole !== 'merchant' && merchantId)) {
@@ -1195,6 +1231,7 @@ export const createStaffAccount = onCall({ region, maxInstances: 5 }, async requ
                 ...(staffRole === 'rider' && vehicle ? { vehicle } : {}),
                 ...(staffRole === 'rider' && serviceArea ? { serviceArea } : {}),
                 role: staffRole,
+                ...(staffRole === 'admin' ? { permissions } : {}),
                 status: 'active',
                 updatedAt: FieldValue.serverTimestamp(),
                 ...(!originalClaims.role ? { createdAt: FieldValue.serverTimestamp() } : {})
@@ -1239,11 +1276,16 @@ export const createStaffAccount = onCall({ region, maxInstances: 5 }, async requ
         created,
         administratorUid: request.auth.uid
     });
+    await writeAdminAudit(getFirestore(), request, 'staff_account_created', email, {
+        role: staffRole,
+        uid: user.uid,
+        permissions: staffRole === 'admin' ? permissions : []
+    });
     return { uid: user.uid, email, role: staffRole, created, ...(merchantId ? { merchantId } : {}) };
 });
 
 export const listStaffAccounts = onCall({ region, maxInstances: 5 }, async request => {
-    await requireStaffAccount(request, 'admin');
+    await requireAdminPermission(request, 'users');
     const snapshot = await getFirestore().collection('staffDirectory')
         .where('role', 'in', ['merchant', 'rider', 'admin'])
         .limit(500)
@@ -1257,6 +1299,7 @@ export const listStaffAccounts = onCall({ region, maxInstances: 5 }, async reque
                 displayName: String(account.displayName || ''),
                 phoneNumber: String(account.phoneNumber || ''),
                 role: String(account.role || ''),
+                permissions: Array.isArray(account.permissions) ? account.permissions : adminPermissionNames,
                 status: String(account.status || ''),
                 merchantId: String(account.merchantId || ''),
                 vehicle: String(account.vehicle || ''),
@@ -3313,7 +3356,7 @@ export const updateMerchantOrderStatus = onCall({ region, maxInstances: 10 }, as
 });
 
 export const listAdminOperationalOrders = onCall({ region, maxInstances: 5 }, async request => {
-    await requireStaffAccount(request, 'admin');
+    await requireAdminPermission(request, 'dashboard');
     const snapshot = await getFirestore().collection('orders')
         .orderBy('createdAt', 'desc')
         .limit(100)
@@ -3343,6 +3386,28 @@ export const listAdminOperationalOrders = onCall({ region, maxInstances: 5 }, as
                 riderOfferExpiresAt: timestampToIso(order.riderOfferExpiresAt),
                 createdAt: timestampToIso(order.createdAt),
                 updatedAt: timestampToIso(order.updatedAt)
+            };
+        })
+    };
+});
+
+export const listAdminAudit = onCall({ region, maxInstances: 5 }, async request => {
+    await requireAdminPermission(request, 'audit');
+    const snapshot = await getFirestore().collection('adminAuditLog')
+        .orderBy('createdAt', 'desc')
+        .limit(100)
+        .get();
+    return {
+        actions: snapshot.docs.map(document => {
+            const action = document.data();
+            return {
+                id: document.id,
+                action: String(action.action || ''),
+                target: String(action.target || ''),
+                actorUid: String(action.actorUid || ''),
+                actorRole: String(action.actorRole || ''),
+                details: action.details || {},
+                createdAt: timestampToIso(action.createdAt)
             };
         })
     };
@@ -3412,7 +3477,7 @@ export const confirmManualPayment = onCall({ region, maxInstances: 10 }, async r
 });
 
 export const adminOverrideOrder = onCall({ region, maxInstances: 5 }, async request => {
-    const administrator = await requireStaffAccount(request, 'admin');
+    const administrator = await requireAdminPermission(request, 'orders');
     const orderId = validateOrderId(request.data?.orderId);
     const action = request.data?.action;
     const reason = typeof request.data?.reason === 'string' ? request.data.reason.trim() : '';
@@ -3855,7 +3920,7 @@ export const listRiderOperationalOrders = onCall({ region, maxInstances: 10 }, a
 });
 
 export const dispatchOrderToRider = onCall({ region, maxInstances: 10 }, async request => {
-    const administrator = await requireStaffAccount(request, 'admin');
+    const administrator = await requireAdminPermission(request, 'orders');
     const orderId = validateOrderId(request.data?.orderId);
     const riderUid = request.data?.riderUid;
     const allowOffline = request.data?.allowOffline === true;
