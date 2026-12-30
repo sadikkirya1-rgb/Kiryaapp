@@ -5298,7 +5298,7 @@ function renderAdminLiveOperations(orders, riders) {
                     : `<p>Rider offer expires ${escapeMerchantText(new Date(order.riderOfferExpiresAt).toLocaleTimeString())}.</p>`
                 : '';
         const queue = getOrderQueueProjection(order.status);
-        return `<article class="admin-live-order-card">
+        return `<article class="admin-live-order-card" data-status="${escapeMerchantText(order.status)}">
           <div class="admin-live-order-heading"><strong>${escapeMerchantText(order.id)} · ${escapeMerchantText(order.merchantName || 'Business')}</strong><span>${escapeMerchantText(order.status)}</span></div>
           <span class="admin-action-needed-badge">${escapeMerchantText(queue.queueLabel)} · ${escapeMerchantText(queue.nextAction)}</span>
           ${needsAdminAction ? '<span class="admin-action-needed-badge">Admin action needed</span>' : ''}

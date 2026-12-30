@@ -771,13 +771,18 @@ async function sendOperationalNotification(uid, notificationType, title, body, o
         const categoryMap = {
             'customer-order-status': 'customerOrders',
             'customer-delivery-status': 'customerOrders',
+            'customer-rider-assigned': 'customerOrders',
+            'merchant-new-order': 'merchantOrders',
             'merchant-order': 'merchantOrders',
             'merchant-order-update': 'merchantOrders',
             'rider-verification': 'riderVerification',
             'rider-offer': 'riderOffers',
+            'rider-delivery-offer': 'riderOffers',
             'rider-delivery-status': 'riderOffers',
             'rider-incident': 'adminIncidents',
             'rider-sos': 'adminIncidents',
+            'admin-order-queue': 'adminVerification',
+            'staff-payout-request': 'adminPayouts',
             'admin-payout': 'adminPayouts',
             'admin-verification': 'adminVerification'
         };
@@ -808,12 +813,13 @@ async function sendOperationalNotification(uid, notificationType, title, body, o
             typeof document.data().token === 'string' && document.data().token
         );
         const subscriptionRole = tokenDocuments[0]?.data().role || 'user';
-        const notificationRole = notificationType === 'rider-offer' || notificationType === 'rider-verification'
+        const notificationRole = notificationType === 'rider-offer' || notificationType === 'rider-delivery-offer' || notificationType === 'rider-verification'
             ? 'rider'
             : notificationType === 'rider-incident' || notificationType === 'rider-sos' ||
+                notificationType === 'admin-order-queue' || notificationType === 'staff-payout-request' ||
                 notificationType === 'admin-payout' || notificationType === 'admin-verification'
                 ? 'admin'
-                : notificationType === 'merchant-order' || notificationType === 'merchant-order-update'
+                : notificationType === 'merchant-new-order' || notificationType === 'merchant-order' || notificationType === 'merchant-order-update'
                     ? 'merchant'
                     : subscriptionRole === 'merchant' || subscriptionRole === 'rider' || subscriptionRole === 'admin'
                         ? subscriptionRole
@@ -879,6 +885,21 @@ async function sendOperationalNotification(uid, notificationType, title, body, o
             notificationType,
             error
         });
+    }
+}
+
+async function sendAdminQueueNotifications(title, body, orderId) {
+    try {
+        const administrators = await getFirestore().collection('staffDirectory')
+            .where('role', '==', 'admin')
+            .where('status', '==', 'active')
+            .limit(50)
+            .get();
+        await Promise.all(administrators.docs.map(administrator =>
+            sendOperationalNotification(administrator.id, 'admin-order-queue', title, body, orderId)
+        ));
+    } catch (error) {
+        logger.error('Unable to send admin queue notifications.', { orderId, error });
     }
 }
 
@@ -3091,13 +3112,27 @@ export const createCashOnDeliveryOrder = onCall({ region, maxInstances: 10 }, as
         repeated: order.repeated
     });
     if (!order.repeated) {
-        await sendOperationalNotification(
-            order.merchantOwnerUid,
-            'merchant-new-order',
-            'New customer order',
-            `Order ${order.id} is waiting in your live order inbox.`,
-            order.id
-        );
+        await Promise.all([
+            sendOperationalNotification(
+                request.auth.uid,
+                'customer-order-status',
+                'Order placed',
+                `Order ${order.id} was received and is waiting for merchant preparation.`,
+                order.id
+            ),
+            sendOperationalNotification(
+                order.merchantOwnerUid,
+                'merchant-new-order',
+                'New customer order',
+                `Order ${order.id} is waiting in your live order inbox.`,
+                order.id
+            ),
+            sendAdminQueueNotifications(
+                'New customer order',
+                `Order ${order.id} entered the merchant prep queue.`,
+                order.id
+            )
+        ]);
     }
     return {
         id: order.id,
@@ -3304,13 +3339,20 @@ export const createStaffManualOrder = onCall({ region, maxInstances: 10 }, async
         };
     });
     if (!outcome.repeated) {
-        await sendOperationalNotification(
-            outcome.merchantOwnerUid,
-            'merchant-new-order',
-            'New manual order',
-            `Order ${outcome.orderId} is waiting in your live order inbox.`,
-            outcome.orderId
-        );
+        await Promise.all([
+            sendOperationalNotification(
+                outcome.merchantOwnerUid,
+                'merchant-new-order',
+                'New manual order',
+                `Order ${outcome.orderId} is waiting in your live order inbox.`,
+                outcome.orderId
+            ),
+            sendAdminQueueNotifications(
+                'New manual order',
+                `Order ${outcome.orderId} entered the merchant prep queue.`,
+                outcome.orderId
+            )
+        ]);
     }
     return {
         id: outcome.orderId,
@@ -3501,13 +3543,20 @@ export const updateMerchantOrderStatus = onCall({ region, maxInstances: 10 }, as
         };
     });
     if (!outcome.repeated) {
-        await sendOperationalNotification(
-            outcome.customerUid,
-            'customer-order-status',
-            'Order update',
-            `Order ${orderId} is now ${status.replace('-', ' ')}.`,
-            orderId
-        );
+        await Promise.all([
+            sendOperationalNotification(
+                outcome.customerUid,
+                'customer-order-status',
+                'Order update',
+                `Order ${orderId} is now ${status.replace('-', ' ')}.`,
+                orderId
+            ),
+            sendAdminQueueNotifications(
+                'Merchant queue update',
+                `Order ${orderId} moved to ${status.replace('-', ' ')}.`,
+                orderId
+            )
+        ]);
     }
     return { orderId, status, repeated: outcome.repeated };
 });
@@ -3807,16 +3856,31 @@ export const adminOverrideOrder = onCall({ region, maxInstances: 5 }, async requ
             orderId,
             status: nextStatus,
             customerUid: order.customerUid,
+            merchantOwnerUid: order.merchantOwnerUid,
             actionLogId
         };
     });
-    await sendOperationalNotification(
-        outcome.customerUid,
-        'customer-order-status',
-        'Order update',
-        `Order ${orderId} is now ${outcome.status.replace('-', ' ')}.`,
-        orderId
-    );
+    await Promise.all([
+        sendOperationalNotification(
+            outcome.customerUid,
+            'customer-order-status',
+            'Order update',
+            `Order ${orderId} is now ${outcome.status.replace('-', ' ')}.`,
+            orderId
+        ),
+        sendOperationalNotification(
+            outcome.merchantOwnerUid,
+            'merchant-order-update',
+            'Admin order update',
+            `Order ${orderId} moved to ${outcome.status.replace('-', ' ')}.`,
+            orderId
+        ),
+        sendAdminQueueNotifications(
+            'Admin queue update',
+            `Order ${orderId} moved to ${outcome.status.replace('-', ' ')}.`,
+            orderId
+        )
+    ]);
     return outcome;
 });
 
@@ -4279,20 +4343,34 @@ export const dispatchOrderToRider = onCall({ region, maxInstances: 10 }, async r
             toStatus: 'offered',
             ...(!riderIsOnline ? { reason: 'Assigned by an administrator to a standby rider.' } : {})
         });
-        return { orderId, riderUid, status: 'offered', awaitingRiderResponse: true };
+        return { orderId, riderUid, status: 'offered', merchantOwnerUid: order.merchantOwnerUid, awaitingRiderResponse: true };
     });
     logger.info('Admin dispatched an order to a rider.', {
         orderId,
         riderUid,
         administratorUid: request.auth.uid
     });
-    await sendOperationalNotification(
-        riderUid,
-        'rider-delivery-offer',
-        'New delivery offer',
-        `Order ${orderId} is ready for your response.`,
-        orderId
-    );
+    await Promise.all([
+        sendOperationalNotification(
+            riderUid,
+            'rider-delivery-offer',
+            'New delivery offer',
+            `Order ${orderId} is ready for your response.`,
+            orderId
+        ),
+        sendOperationalNotification(
+            result.merchantOwnerUid,
+            'merchant-order-update',
+            'Rider offer sent',
+            `Order ${orderId} is waiting for rider response.`,
+            orderId
+        ),
+        sendAdminQueueNotifications(
+            'Rider offer sent',
+            `Order ${orderId} entered the rider offer queue.`,
+            orderId
+        )
+    ]);
     return result;
 });
 
@@ -4347,7 +4425,7 @@ export const respondToRiderOffer = onCall({ region, maxInstances: 10 }, async re
                 fromStatus: order.status,
                 toStatus: 'ready'
             });
-            return { orderId, status: 'expired' };
+            return { orderId, status: 'expired', customerUid: order.customerUid, merchantOwnerUid: order.merchantOwnerUid };
         }
 
         const nextStatus = action === 'accept' ? 'accepted' : 'ready';
@@ -4379,16 +4457,74 @@ export const respondToRiderOffer = onCall({ region, maxInstances: 10 }, async re
                 updatedAt: FieldValue.serverTimestamp()
             });
         }
-        return { orderId, status: nextStatus, customerUid: order.customerUid };
+        return { orderId, status: nextStatus, customerUid: order.customerUid, merchantOwnerUid: order.merchantOwnerUid };
     });
     if (outcome.status === 'accepted') {
-        await sendOperationalNotification(
-            outcome.customerUid,
-            'customer-rider-assigned',
-            'A rider accepted your order',
-            `A rider is now assigned to order ${orderId}.`,
-            orderId
-        );
+        await Promise.all([
+            sendOperationalNotification(
+                outcome.customerUid,
+                'customer-rider-assigned',
+                'A rider accepted your order',
+                `A rider is now assigned to order ${orderId}.`,
+                orderId
+            ),
+            sendOperationalNotification(
+                outcome.merchantOwnerUid,
+                'merchant-order-update',
+                'Rider accepted order',
+                `Order ${orderId} moved to the rider task queue.`,
+                orderId
+            ),
+            sendAdminQueueNotifications(
+                'Rider accepted order',
+                `Order ${orderId} moved to rider task queue.`,
+                orderId
+            )
+        ]);
+    } else if (outcome.status === 'ready') {
+        await Promise.all([
+            sendOperationalNotification(
+                outcome.customerUid,
+                'customer-order-status',
+                'Rider offer declined',
+                `A rider declined order ${orderId}. The order is waiting for another rider.`,
+                orderId
+            ),
+            sendOperationalNotification(
+                outcome.merchantOwnerUid,
+                'merchant-order-update',
+                'Rider declined order',
+                `Order ${orderId} returned to rider offer queue.`,
+                orderId
+            ),
+            sendAdminQueueNotifications(
+                'Rider declined order',
+                `Order ${orderId} returned to rider offer queue.`,
+                orderId
+            )
+        ]);
+    } else if (outcome.status === 'expired') {
+        await Promise.all([
+            sendOperationalNotification(
+                outcome.customerUid,
+                'customer-order-status',
+                'Rider offer expired',
+                `Order ${orderId} is waiting for another rider.`,
+                orderId
+            ),
+            sendOperationalNotification(
+                outcome.merchantOwnerUid,
+                'merchant-order-update',
+                'Rider offer expired',
+                `Order ${orderId} returned to rider offer queue.`,
+                orderId
+            ),
+            sendAdminQueueNotifications(
+                'Rider offer expired',
+                `Order ${orderId} returned to rider offer queue.`,
+                orderId
+            )
+        ]);
     }
     return { orderId, status: outcome.status };
 });
@@ -4480,16 +4616,30 @@ export const updateRiderOrderStatus = onCall({ region, maxInstances: 10 }, async
                 updatedAt: FieldValue.serverTimestamp()
             });
         }
-        return { orderId, status: nextStatus, customerUid: order.customerUid, repeated: false };
+        return { orderId, status: nextStatus, customerUid: order.customerUid, merchantOwnerUid: order.merchantOwnerUid, repeated: false };
     });
     if (!outcome.repeated) {
-        await sendOperationalNotification(
-            outcome.customerUid,
-            'customer-delivery-status',
-            'Delivery update',
-            `Order ${orderId} is now ${outcome.status.replace('-', ' ')}.`,
-            orderId
-        );
+        await Promise.all([
+            sendOperationalNotification(
+                outcome.customerUid,
+                'customer-delivery-status',
+                'Delivery update',
+                `Order ${orderId} is now ${outcome.status.replace('-', ' ')}.`,
+                orderId
+            ),
+            sendOperationalNotification(
+                outcome.merchantOwnerUid,
+                'merchant-order-update',
+                'Rider delivery update',
+                `Order ${orderId} moved to ${outcome.status.replace('-', ' ')}.`,
+                orderId
+            ),
+            sendAdminQueueNotifications(
+                'Rider queue update',
+                `Order ${orderId} moved to ${outcome.status.replace('-', ' ')}.`,
+                orderId
+            )
+        ]);
     }
     return { orderId, status: outcome.status };
 });
@@ -5037,7 +5187,30 @@ export const expireRiderOffers = onSchedule({
                 }
                 return true;
             });
-            if (didExpire) expiredCount += 1;
+            if (didExpire) {
+                expiredCount += 1;
+                await Promise.all([
+                    sendOperationalNotification(
+                        offerDocument.data().customerUid,
+                        'customer-order-status',
+                        'Rider offer expired',
+                        `Order ${offerDocument.id} is waiting for another rider.`,
+                        offerDocument.id
+                    ),
+                    sendOperationalNotification(
+                        offerDocument.data().merchantOwnerUid,
+                        'merchant-order-update',
+                        'Rider offer expired',
+                        `Order ${offerDocument.id} returned to rider offer queue.`,
+                        offerDocument.id
+                    ),
+                    sendAdminQueueNotifications(
+                        'Rider offer expired',
+                        `Order ${offerDocument.id} returned to rider offer queue.`,
+                        offerDocument.id
+                    )
+                ]);
+            }
         } catch (error) {
             logger.error('Failed to expire a rider offer.', {
                 orderId: offerDocument.id,

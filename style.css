@@ -2638,16 +2638,48 @@ body.merchant-nav-open .merchant-nav-backdrop { opacity: 1; pointer-events: auto
 
 .admin-live-operations-list {
   display:grid;
+  grid-template-columns:repeat(4,minmax(0,1fr));
   gap:12px;
   margin-top:12px;
 }
 .admin-live-order-card {
+  position:relative;
   display:grid;
-  gap:7px;
-  padding:14px;
-  border:1px solid #e1e9e5;
+  align-content:start;
+  gap:8px;
+  min-height:290px;
+  padding:15px;
+  overflow:hidden;
+  border:1px solid #dde7e2;
   border-radius:12px;
   background:#fff;
+  box-shadow:0 5px 16px rgba(31,74,48,.055);
+  transition:transform .18s ease,box-shadow .18s ease,border-color .18s ease;
+}
+.admin-live-order-card::before {
+  position:absolute;
+  top:0;
+  right:0;
+  left:0;
+  height:4px;
+  background:#94a3b8;
+  content:"";
+}
+.admin-live-order-card[data-status="new"]::before { background:#2563eb; }
+.admin-live-order-card[data-status="preparing"]::before { background:#d97706; }
+.admin-live-order-card[data-status="ready"]::before { background:#0891b2; }
+.admin-live-order-card[data-status="offered"]::before { background:#7c3aed; }
+.admin-live-order-card[data-status="accepted"]::before,
+.admin-live-order-card[data-status="arrived"]::before,
+.admin-live-order-card[data-status="picked-up"]::before,
+.admin-live-order-card[data-status="in-transit"]::before { background:#059669; }
+.admin-live-order-card[data-status="delivered"]::before { background:#16a34a; }
+.admin-live-order-card[data-status="cancelled"]::before,
+.admin-live-order-card[data-status="failed"]::before { background:#dc2626; }
+.admin-live-order-card:hover {
+  transform:translateY(-2px);
+  border-color:#b9cec2;
+  box-shadow:0 10px 26px rgba(31,74,48,.10);
 }
 .admin-live-order-card p {
   margin:0;
@@ -2662,6 +2694,12 @@ body.merchant-nav-open .merchant-nav-backdrop { opacity: 1; pointer-events: auto
   align-items:center;
   justify-content:space-between;
   gap:10px;
+}
+.admin-live-order-heading strong {
+  min-width:0;
+  color:#173b2b;
+  font-size:.82rem;
+  overflow-wrap:anywhere;
 }
 .admin-live-order-heading span {
   padding:4px 8px;
@@ -2918,7 +2956,14 @@ body.merchant-nav-open .merchant-nav-backdrop { opacity: 1; pointer-events: auto
   margin:0;
 }
 
+@media (min-width:1600px) {
+  .admin-live-operations-list { grid-template-columns:repeat(6,minmax(0,1fr)); }
+}
+@media (max-width: 1023px) {
+  .admin-live-operations-list { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}
 @media (max-width: 600px) {
+  .admin-live-operations-list { grid-template-columns:minmax(0,1fr); }
   .admin-live-dispatch-controls {
     align-items:stretch;
     flex-direction:column;
