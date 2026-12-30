@@ -355,6 +355,10 @@ export async function createStaffAccount(account) {
     return result.data;
 }
 
+export async function updateOperationalRider(rider) {
+    return callAppFunction('updateOperationalRider', rider, true);
+}
+
 export async function getNotificationPreferences() {
     return callAppFunction('getNotificationPreferences');
 }

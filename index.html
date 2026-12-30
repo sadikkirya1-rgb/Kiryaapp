@@ -1397,7 +1397,7 @@
               </div>
               <span class="tiny-pill" id="adminRiderCount">0 riders</span>
             </div>
-            <form class="admin-vendor-form" id="adminRiderForm">
+            <form class="admin-vendor-form" id="adminRiderForm" hidden>
               <h4 id="adminRiderFormTitle">Register a rider</h4>
               <div class="admin-vendor-form-grid">
                 <label>Full name<input id="adminRiderName" name="name" type="text" autocomplete="name" required /></label>
@@ -1411,9 +1411,9 @@
                 <button class="ghost-btn" id="adminRiderCancel" type="button" hidden>Cancel edit</button>
               </div>
             </form>
-            <p class="admin-rider-review-note">Verification is an admin record only; identity and vehicle documents are not uploaded or independently verified.</p>
-            <div class="section-header admin-vendor-table-heading">
-              <h3>Rider records</h3>
+            <p class="admin-rider-review-note" hidden>Legacy local demo rider records are hidden from production operations.</p>
+            <div class="section-header admin-vendor-table-heading" hidden>
+              <h3>Legacy local demo rider records</h3>
               <div class="admin-vendor-controls">
                 <label class="merchant-visually-hidden" for="adminRiderSearch">Search riders</label>
                 <input id="adminRiderSearch" type="search" placeholder="Search name, phone, vehicle, or area" />
@@ -1421,7 +1421,7 @@
                 <select id="adminRiderFilter"><option value="all">All account statuses</option><option value="active">Active</option><option value="inactive">Inactive</option></select>
               </div>
             </div>
-            <div class="table-wrap admin-vendor-table-wrap">
+            <div class="table-wrap admin-vendor-table-wrap" hidden>
               <table class="admin-table admin-vendor-table">
                 <thead><tr><th>Rider</th><th>Contact</th><th>Vehicle</th><th>Service area</th><th>Verification / account</th><th>Actions</th></tr></thead>
                 <tbody id="adminRiderTableBody" aria-live="polite"></tbody>

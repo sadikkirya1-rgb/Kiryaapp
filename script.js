@@ -5434,15 +5434,15 @@ async function openAdminOrderDetail(orderId) {
         actionButton(action, action[0] === 'cancelled' ? 'admin-order-danger-action' : 'admin-order-secondary-action')
     ).join('');
     const availableRiders = adminOperationalRiders.filter(item =>
-        item.status === 'active' && !item.activeOrderId
+        item.status === 'active' && item.dispatchEligible === true && !item.activeOrderId
     );
     const dispatchControls = ['ready', 'offered'].includes(order.status)
         ? `<div class="admin-order-force-assign">
-            <label for="adminForceRiderSelect">Assign a rider, including standby riders</label>
-            <select id="adminForceRiderSelect"><option value="">Choose rider</option>${availableRiders.map(item =>
+            <label for="adminForceRiderSelect">Assign rider to delivery</label>
+            <select id="adminForceRiderSelect"><option value="">${availableRiders.length ? 'Choose verified rider' : 'No verified available riders'}</option>${availableRiders.map(item =>
                 `<option value="${escapeMerchantText(item.uid)}">${escapeMerchantText(item.name || item.uid)} · ${escapeMerchantText(item.availability || 'offline')}</option>`
             ).join('')}</select>
-            <button class="mini-btn" type="button" data-admin-force-assign="${escapeMerchantText(order.id)}">Force-assign rider</button>
+            <button class="mini-btn" type="button" data-admin-force-assign="${escapeMerchantText(order.id)}" ${availableRiders.length ? '' : 'disabled'}>Assign rider</button>
           </div>`
         : '';
     const customerWhatsApp = getOrderWhatsAppUrl(order.contactPhone, order, 'Customer');
@@ -14191,6 +14191,8 @@ async function refreshAdminCloudCustomers() {
 function renderAdminCloudRiders() {
     const body = document.getElementById('adminCloudRiderRows');
     if (!body) return;
+    const count = document.getElementById('adminRiderCount');
+    if (count) count.textContent = `${adminOperationalRiders.length} cloud rider${adminOperationalRiders.length === 1 ? '' : 's'}`;
     body.innerHTML = adminOperationalRiders.length ? adminOperationalRiders.map(rider => {
         const documents = rider.kycDocuments || {};
         const hasRequiredDocuments = Boolean(documents.nin?.storagePath && documents.permit?.storagePath &&
@@ -14203,7 +14205,7 @@ function renderAdminCloudRiders() {
           <td>${escapeHtml(rider.vehicle || '—')}<small class="admin-table-area">${escapeHtml(rider.numberPlate || 'No plate')}</small></td>
           <td>${escapeHtml(rider.serviceArea || '—')}<small class="admin-table-area">COD float ${formatMerchantCurrency(rider.cashFloatLimit || 0)}</small></td>
           <td>${escapeHtml(docs)}<small class="admin-table-area">${escapeHtml(status)}</small></td>
-          <td>${status === 'pending' ? `<button class="mini-btn" type="button" data-cloud-rider-review="verify" data-rider-uid="${escapeHtml(rider.uid)}" ${hasRequiredDocuments ? '' : 'disabled title="Upload a NIN and current Class A permit before verification"'}>Verify</button> <button class="mini-btn danger" type="button" data-cloud-rider-review="reject" data-rider-uid="${escapeHtml(rider.uid)}">Reject</button>` : escapeHtml(rider.dispatchEligible ? 'Eligible' : 'Not eligible')}</td>
+          <td><button class="mini-btn" type="button" data-cloud-rider-edit="${escapeHtml(rider.uid)}">Edit</button> ${status === 'pending' ? `<button class="mini-btn" type="button" data-cloud-rider-review="verify" data-rider-uid="${escapeHtml(rider.uid)}" title="${hasRequiredDocuments ? 'Verify this rider' : 'NIN or current Class A permit is missing; clicking will show the required documents'}">Verify</button> <button class="mini-btn danger" type="button" data-cloud-rider-review="reject" data-rider-uid="${escapeHtml(rider.uid)}">Reject</button>` : escapeHtml(rider.dispatchEligible ? 'Eligible' : 'Not eligible')}</td>
         </tr>`;
     }).join('') : '<tr><td colspan="6" class="empty-state">No cloud rider accounts found.</td></tr>';
 }
@@ -14228,6 +14230,52 @@ function bindAdminCloudRiderReviews() {
     if (!body || body.dataset.bound === 'true') return;
     body.dataset.bound = 'true';
     body.addEventListener('click', event => {
+        const editButton = event.target.closest('[data-cloud-rider-edit]');
+        if (editButton) {
+            const rider = adminOperationalRiders.find(record => record.uid === editButton.dataset.cloudRiderEdit);
+            if (!rider) return;
+            openFormModal({
+                title: `Edit ${rider.name || 'rider'}`,
+                description: 'Update the server rider account and dispatch profile.',
+                submitLabel: 'Save rider changes',
+                fields: [
+                    actionField('displayName', 'Full name', { required: true, defaultValue: rider.name || '' }),
+                    actionField('email', 'Rider sign-in email', { type: 'email', required: true, defaultValue: rider.email || '' }),
+                    actionField('phoneNumber', 'Phone', { type: 'tel', required: true, defaultValue: rider.phoneNumber || '' }),
+                    actionField('vehicle', 'Vehicle type', {
+                        type: 'select', required: true, defaultValue: rider.vehicle || 'Motorcycle',
+                        options: [
+                            { value: 'Motorcycle', label: 'Boda-Boda' },
+                            { value: 'Car', label: 'Car' },
+                            { value: 'Bicycle', label: 'Bicycle' }
+                        ]
+                    }),
+                    actionField('numberPlate', 'Number plate', { defaultValue: rider.numberPlate || '' }),
+                    actionField('serviceArea', 'Service area', { required: true, defaultValue: rider.serviceArea || '' }),
+                    actionField('cashFloatLimit', 'COD cash float limit (UGX)', {
+                        type: 'number', min: 0, max: 100000000, step: 1, required: true,
+                        defaultValue: Number(rider.cashFloatLimit || 0)
+                    })
+                ],
+                onSave: async values => {
+                    const api = await import('./modules/customer-auth.js');
+                    await api.updateOperationalRider({
+                        riderUid: rider.uid,
+                        displayName: values.displayName,
+                        email: values.email,
+                        phoneNumber: values.phoneNumber,
+                        vehicle: values.vehicle,
+                        numberPlate: values.numberPlate,
+                        serviceArea: values.serviceArea,
+                        cashFloatLimit: Number(values.cashFloatLimit)
+                    });
+                    await refreshAdminCloudRiders();
+                    showToast('Rider account and dispatch profile updated.');
+                    return true;
+                }
+            });
+            return;
+        }
         const button = event.target.closest('[data-cloud-rider-review]');
         if (!button || button.disabled) return;
         const riderUid = button.dataset.riderUid;

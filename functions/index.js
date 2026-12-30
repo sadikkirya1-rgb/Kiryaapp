@@ -4019,6 +4019,63 @@ export const uploadAdminRiderKycDocument = onCall({ region, maxInstances: 5 }, a
     return { documentType, storagePath: path, status: 'pending' };
 });
 
+export const updateOperationalRider = onCall({ region, maxInstances: 10 }, async request => {
+    await requireAdminPermission(request, 'riders');
+    const data = request.data || {};
+    const riderUid = typeof data.riderUid === 'string' ? data.riderUid.trim() : '';
+    const displayName = typeof data.displayName === 'string' ? data.displayName.trim() : '';
+    const email = typeof data.email === 'string' ? data.email.trim().toLowerCase() : '';
+    const phoneNumber = typeof data.phoneNumber === 'string' ? data.phoneNumber.trim() : '';
+    const vehicle = typeof data.vehicle === 'string' ? data.vehicle.trim() : '';
+    const numberPlate = typeof data.numberPlate === 'string' ? data.numberPlate.trim() : '';
+    const serviceArea = typeof data.serviceArea === 'string' ? data.serviceArea.trim() : '';
+    const cashFloatLimit = Number(data.cashFloatLimit);
+    if (!riderUid || riderUid.length > 128 || !displayName || displayName.length > 100 ||
+        !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254 ||
+        !/^[+0-9()\s-]{8,24}$/.test(phoneNumber) || phoneNumber.replace(/\D/g, '').length < 8 ||
+        !['Motorcycle', 'Car', 'Bicycle'].includes(vehicle) || numberPlate.length > 30 ||
+        !serviceArea || serviceArea.length > 160 || !Number.isSafeInteger(cashFloatLimit) ||
+        cashFloatLimit < 0 || cashFloatLimit > 100000000) {
+        throw new HttpsError('invalid-argument', 'Enter valid rider name, email, phone, vehicle, area, and COD float details.');
+    }
+    const auth = getAuth();
+    const db = getFirestore();
+    const staffRef = db.collection('staffDirectory').doc(riderUid);
+    const profileRef = db.collection('riderProfiles').doc(riderUid);
+    const [staffSnapshot, profileSnapshot] = await Promise.all([staffRef.get(), profileRef.get()]);
+    if (!staffSnapshot.exists || staffSnapshot.data().role !== 'rider' || !profileSnapshot.exists) {
+        throw new HttpsError('not-found', 'The rider account could not be found.');
+    }
+    await auth.updateUser(riderUid, { email, displayName, phoneNumber });
+    await db.runTransaction(async transaction => {
+        transaction.set(staffRef, {
+            email,
+            displayName,
+            phoneNumber,
+            vehicle,
+            serviceArea,
+            updatedAt: FieldValue.serverTimestamp()
+        }, { merge: true });
+        transaction.set(profileRef, {
+            vehicle,
+            numberPlate,
+            serviceArea,
+            cashFloatLimit,
+            updatedAt: FieldValue.serverTimestamp()
+        }, { merge: true });
+    });
+    await writeAdminAudit(db, request, 'rider_profile_updated', riderUid, {
+        displayName,
+        email,
+        phoneNumber,
+        vehicle,
+        numberPlate,
+        serviceArea,
+        cashFloatLimit
+    });
+    return { riderUid, updated: true };
+});
+
 export const reviewOperationalRider = onCall({ region, maxInstances: 10 }, async request => {
     const administrator = await requireAdminPermission(request, 'riders');
     const riderUid = request.data?.riderUid;
